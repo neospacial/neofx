@@ -2,6 +2,7 @@
 // In: { id, msg } with msg.cmd 'init' (msg.canvas) or an engine message. Out: { id, reply } or { id, error }.
 
 import { Engine } from './engine.js';
+import { setKernelsModule } from '../mosh/codec/wasm.js';
 
 let engine = null;
 
@@ -20,6 +21,7 @@ self.onmessage = (e) => {
   try {
     let reply;
     if (msg.cmd === 'init') {
+      setKernelsModule(msg.kernels || null);
       engine = new Engine(msg.canvas);
       engine.onLost = () => self.postMessage({ event: 'lost' });
       reply = { cmd: 'caps', ...engine.caps };

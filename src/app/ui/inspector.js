@@ -8,7 +8,7 @@ import { getPath, fixSteps } from '../settings.js';
 import { MAPS } from '../../maps/builtin.js';
 import { curveEditor } from './curve.js';
 import { RANDOM_SECTIONS } from '../random.js';
-import { MOSH_SIZES, MOSH_RATES, MOSH_LOOK } from '../mosh.js';
+import { MOSH_SIZES, MOSH_LOOK, MOSH_DEFAULTS } from '../../mosh/look.js';
 
 export const THUMB_W = 72;
 export const THUMB_H = 40;
@@ -46,7 +46,7 @@ export class Inspector {
     };
     const on = (key) => (v) => this.app.change(key, v);
     // The tab of each section in the narrow layout (plan §12.3).
-    const TABS = { presets: 'presets', mode: 'mode', map: 'map', adjust: 'map', anim: 'map', source: 'map', time: 'time', time2: 'time', warp: 'time', mosh: 'map', moshlook: 'time', moshhist: 'mix', cutout: 'cutout', subject: 'cutout', composite: 'mix', look: 'look' };
+    const TABS = { presets: 'presets', mode: 'mode', map: 'map', adjust: 'map', anim: 'map', source: 'map', time: 'time', time2: 'time', warp: 'time', mosh: 'time', cutout: 'cutout', subject: 'cutout', composite: 'mix', look: 'look' };
     const sec = (name, title, def = true) => {
       const d = section(title, open[name] ?? def);
       d.dataset.name = name;
@@ -84,13 +84,8 @@ export class Inspector {
     if (this.app.presetPanel) this.app.presetPanel(sec('presets', 'Presets', false));
 
     const mode = sec('mode', 'Mode');
-    add(mode, segmented({ key: 'mode', options: [['timemap', 'Time Map'], ['slitscan', 'Slit Scan'], ['datamosh', 'Datamosh']], value: S.mode, onChange: on('mode') }));
+    add(mode, segmented({ key: 'mode', options: [['timemap', 'Time Map'], ['slitscan', 'Slit Scan']], value: S.mode, onChange: on('mode') }));
 
-    if (S.mode === 'datamosh') {
-      this.buildMosh(S, sec, add, num, bool, on);
-      this.tabBar([['presets', 'Presets'], ['mode', 'Mode'], ['map', 'Mosh'], ['time', 'Look'], ['mix', 'History']]);
-      return;
-    }
     if (S.mode === 'timemap') {
       // Map.
       const M = S.map;
@@ -177,7 +172,8 @@ export class Inspector {
       } }));
       add(time, toggle({ key: 'timemap.blend', label: 'Frame blend', value: T.blend, onChange: on('timemap.blend') }));
       add(time, toggle({ key: 'loopPixels', label: 'Loop pixels', value: !!S.loopPixels, onChange: on('loopPixels') }));
-      time.append(el('p', 'note', 'Loop pixels: the delayed pixels at the start take their frames from the end of the video (or of In – Out), not black, so the result loops without a cut. The Max delay is at most the loop length − 1.'));
+      time.append(el('p', 'note', S.timemap.mosh ? 'Loop pixels is off while Mosh is on.' : 'Loop pixels: the delayed pixels at the start take their frames from the end of the video (or of In – Out), not black, so the result loops without a cut. The Max delay is at most the loop length − 1.'));
+      this.moshSection(S, sec, add, num, bool, 'timemap');
     } else {
       // Mode 2, Slit Scan (§8.5).
       const SL = S.slitscan;
@@ -224,6 +220,7 @@ export class Inspector {
       num(wp, 'slitscan.warp.waveLength', 'Wave length', 8, 2000, 1, 120, 'px');
       num(wp, 'slitscan.warp.waveSpeed', 'Wave speed', -40, 40, 0.1, 0, 'px/f');
       wp.append(Object.assign(document.createElement('p'), { className: 'note', textContent: 'Twist turns the trail about the source point, more with the distance. Drift moves it along the line. Spread makes it wider (or narrower) with the distance. Wave bends it; Wave speed moves the wave.' }));
+      this.moshSection(S, sec, add, num, bool, 'slitscan');
     }
 
     // Cutout (§9): the subject mask, and the subject layer on top (Overlay).
@@ -385,98 +382,44 @@ export class Inspector {
     this.setTab(list.some(([id]) => id === this.tab) ? this.tab : 'mode');
   }
 
-  // Mode 3, Datamosh (from neomosh): the session, the encoder look, the history.
-  buildMosh(S, sec, add, num, bool, on) {
-    const M = this.app.mosh ? this.app.mosh() : null;
-    const ses = M && M.session && M.session.frames ? M.session : null;
+  // Mosh (Time Map and Slit Scan): on / off, and the neomosh encoder look. kind: 'timemap' | 'slitscan'.
+  moshSection(S, sec, add, num, bool, kind) {
     const p = (text, cls = 'note') => Object.assign(document.createElement('p'), { className: cls, textContent: text });
-    const button = (text, act, fn) => {
-      const b = Object.assign(document.createElement('button'), { type: 'button', textContent: text });
-      b.dataset.act = act;
-      b.addEventListener('click', fn);
-      return b;
-    };
-    const main = sec('mosh', 'Datamosh');
-    main.append(p('1. Move the playhead to the start of a shot. 2. Touch the red button (R) to record; touch it again to pause. 3. Move the playhead (or open another video) and record again: the new clip has no keyframe, so its motion moves the old picture. Hold BLOOM (B) while paused to repeat the last motion.'));
-    const size = add(main, select({ key: 'mosh.size', label: 'Size (short side)', options: MOSH_SIZES.map((v) => [String(v), String(v)]), value: String(S.mosh.size), onChange: (v) => this.app.change('mosh.size', Number(v)) }));
-    const fps = add(main, select({ key: 'mosh.fps', label: 'Frame rate', options: MOSH_RATES.map((v) => [String(v), `${v} fps`]), value: String(S.mosh.fps), onChange: (v) => this.app.change('mosh.fps', Number(v)) }));
-    for (const row of [size, fps]) {
-      const s = row.querySelector('select');
-      s.disabled = !!ses;
+    const m = sec('mosh', 'Mosh');
+    const sl = S.slitscan;
+    const blocked = kind === 'slitscan' && (sl.source === 'edge' || S.cutout.mode === 'scan' || !sl.time);
+    bool(m, `${kind}.mosh`, kind === 'timemap' ? 'Mosh' : 'Mosh trail');
+    if (blocked) {
+      m.append(p('The Mosh trail works with the Line source and Time On.'));
+      return;
+    }
+    m.append(p(kind === 'timemap'
+      ? 'Each 16 × 16 block takes the motion and the changes (the P-frame) of its delayed time and applies them to the picture of now: no I-frames. Where the delay changes across the picture, the motion drags one time into another. One delay everywhere gives the plain Time Map.'
+      : 'The motion and the changes of each frame (its P-frame) are applied to the trail before it moves on: the trail is datamoshed by the video.'));
+    if (!S[kind].mosh) return;
+    const mp = this.app.moshPass ? this.app.moshPass() : null;
+    if (mp && mp.running) m.append(p(`Mosh analysis ${Math.round(mp.progress * 100)} % (the video is encoded once for this look).`, 'note moshStatus'));
+    const strSel = (key, label, options, numeric) => {
+      const row = add(m, select({ key, label, options, value: String(getPath(S, key)), onChange: (v) => this.app.change(key, numeric ? Number(v) : v) }));
       const set = row.setValue;
       row.setValue = (v) => set(String(v));
-    }
-    if (ses) main.append(p(`This video is ${ses.w}×${ses.h} at ${ses.fps} fps. The size and the frame rate can change before the first recorded frame (New video).`));
-    num(main, 'mosh.guide', 'Guide', 0, 1, 0.01, 0.5);
-    main.append(p('Guide: while paused, the last picture shows over the video at this opacity, to align the next shot.'));
-    bool(main, 'mosh.preview', 'Mosh preview');
-    const row = Object.assign(document.createElement('div'), { className: 'toolRow' });
-    let armed = 0;
-    const fresh = button('New video', 'moshNew', () => {
-      // Two touches (the video is deleted).
-      if (!ses || Date.now() - armed < 4000) return M.revert(-1);
-      armed = Date.now();
-      fresh.textContent = 'Delete the video?';
-      setTimeout(() => (fresh.textContent = 'New video'), 4000);
-    });
-    fresh.disabled = !ses || M.busy;
-    row.append(fresh);
-    main.append(row);
-
-    const look = sec('moshlook', 'Mosh look');
-    num(look, 'mosh.qp', 'Quality (QP)', 16, 44, 1, MOSH_LOOK.qp);
-    const strSel = (key, label, options) => add(look, select({ key, label, options, value: String(S.mosh[key.split('.')[1]]), onChange: (v) => this.app.change(key, key === 'mosh.searchRange' ? Number(v) : v) }));
-    const sr = strSel('mosh.searchRange', 'Search range', [['8', '±8'], ['16', '±16'], ['32', '±32'], ['64', '±64']]);
-    const setSr = sr.setValue;
-    sr.setValue = (v) => setSr(String(v));
+      return row;
+    };
+    strSel('mosh.size', 'Mosh size', MOSH_SIZES.map((v) => [String(v), `${v}p`]), true);
+    num(m, 'mosh.refresh', 'Refresh', 0, 0.5, 0.005, MOSH_DEFAULTS.refresh);
+    num(m, 'mosh.qp', 'Quality (QP)', 16, 44, 1, MOSH_LOOK.qp);
+    strSel('mosh.searchRange', 'Search range', [['8', '±8'], ['16', '±16'], ['32', '±32'], ['64', '±64']], true);
     strSel('mosh.precision', 'Motion', [['full', 'Full'], ['half', 'Half'], ['quarter', 'Quarter']]);
-    num(look, 'mosh.skipBias', 'Skip bias', 0, 100, 1, MOSH_LOOK.skipBias);
+    num(m, 'mosh.skipBias', 'Skip bias', 0, 100, 1, MOSH_LOOK.skipBias);
     strSel('mosh.heal', 'Heal', [['off', 'Off'], ['low', 'Low'], ['high', 'High']]);
     strSel('mosh.denoise', 'Denoise', [['off', 'Off'], ['low', 'Low'], ['high', 'High']]);
     const lr = Object.assign(document.createElement('div'), { className: 'toolRow' });
-    lr.append(button('Default look', 'moshDefault', () => this.app.moshDefault && this.app.moshDefault()));
-    look.append(lr);
-    look.append(p('The look applies to the next clip; each clip keeps its own. QP: high = coarse blocks. Search range: larger = longer smears with fast motion. Motion: Full = blocky steps, Quarter = a smooth smear. Skip bias: high = more old pixels stay. Heal repairs bad areas (a partial mosh).'));
-
-    const hist = sec('moshhist', 'History');
-    if (!ses) {
-      hist.append(p('No clips yet.'));
-      return;
-    }
-    const pr = Object.assign(document.createElement('div'), { className: 'moshScrubRow' });
-    const playing = M.state === 'playing';
-    const play = button(playing ? 'Stop' : 'Play', 'moshPlay', () => (playing ? M.stopPlay() : M.play()));
-    play.disabled = M.busy && !playing;
-    const scrub = Object.assign(document.createElement('input'), { type: 'range', className: 'moshScrub', min: 0, max: ses.durationUs / 1e6, step: 1 / ses.fps, value: (M.lookUs ?? ses.durationUs) / 1e6 });
-    scrub.setAttribute('aria-label', 'Time in the recorded video');
-    scrub.disabled = M.busy;
-    scrub.addEventListener('input', () => M.seek(Number(scrub.value) * 1e6));
-    const end = button('Last picture', 'moshLive', () => M.live());
-    end.disabled = M.busy;
-    pr.append(play, scrub, end);
-    hist.append(pr);
-    const cards = Object.assign(document.createElement('div'), { className: 'moshCards' });
-    const time = (us) => {
-      const ds = Math.floor(us / 100000);
-      return `${Math.floor(ds / 600)}:${String(Math.floor(ds / 10) % 60).padStart(2, '0')}.${ds % 10}`;
-    };
-    ses.points.forEach((pt, i) => {
-      const card = Object.assign(document.createElement('div'), { className: 'moshCard' });
-      card.dataset.point = String(i);
-      const c = document.createElement('canvas');
-      const th = M.thumbs[i];
-      c.width = th ? th.width : 72;
-      c.height = th ? th.height : 40;
-      if (th) c.getContext('2d').drawImage(th, 0, 0);
-      const last = i === ses.points.length - 1;
-      const rv = button('Revert', 'moshRevert', () => M.revert(i));
-      rv.disabled = last || M.busy;
-      rv.title = last ? 'The video ends here' : 'Delete all clips after this point';
-      card.append(c, Object.assign(document.createElement('span'), { textContent: `Pause ${i + 1} · ${time(pt.tsUs)} · ${pt.frames} frames` }), rv);
-      cards.append(card);
-    });
-    hist.append(cards);
-    hist.append(p('Revert deletes all clips after a pause point, and the next clip continues from it. Export (top right) makes the file: for each cut, Mosh or Clean.'));
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Default look' });
+    b.dataset.act = 'moshDefault';
+    b.addEventListener('click', () => this.app.moshDefault && this.app.moshDefault());
+    lr.append(b);
+    m.append(lr);
+    m.append(p('Refresh: the share of the plain effect that comes back each frame (0: the mosh never clears). Mosh size: the picture of the mosh (blocks of 16 px at this size). QP: high = coarse blocks. Search range: larger = longer smears. Motion: Full = blocky steps, Quarter = a smooth smear. Skip bias: high = more old pixels stay. Heal: some blocks are new pictures. A change of the size or of the encoder look encodes the video again.'));
   }
 
   // Show the Presets section (the Presets button): its tab, open, in view.
