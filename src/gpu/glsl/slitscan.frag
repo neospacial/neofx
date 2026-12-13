@@ -32,6 +32,15 @@ uniform vec2 u_ed, u_ee;
 uniform ivec2 u_loop; // Loop pixels: (a, L), L = 0 off: a source frame before a is from the loop end
 uniform vec4 u_warp;
 uniform vec3 u_wave;
+// The Mosh trail (src/gpu/moshfx.js). u_mode: 0 the slit scan; 1 raw (only the effect, for the mosh:
+// the source on the video side, the trail without composite or look); 2 step (the trail of frame t from
+// the moshed picture of t − 1 in u_moshTex: each trail pixel moves one frame of age along the trail; the
+// new ages and the line are the plain trail; Refresh mixes in the plain trail); 3 the moshed trail
+// (u_moshTex) shown with the composite and the look.
+uniform int u_mode;
+uniform highp sampler2D u_moshTex; // RGBA, the first row at the top
+uniform float u_refresh;
+uniform float u_wavePrev; // the wave phase of frame t − 1
 in vec2 v_uv;
 out vec4 o;
 
@@ -49,6 +58,23 @@ float bend(float u, float s) {
 }
 
 float S(int i) { return texelFetch(u_S, ivec2(i % 1024, i / 1024), 0).r; }
+
+// S at a fractional age (linear between the entries of the table).
+float Sat(float a) {
+  int i = int(floor(a));
+  return mix(S(i), S(min(i + 1, u_M)), a - float(i));
+}
+
+// The place (working px) of the trail pixel at line position X (after bend) and age a, one frame
+// before: age a − 1, the wave of frame t − 1. The inverse of bend() and twist().
+vec2 prevPos(float X, float a) {
+  float s1 = Sat(max(a - 1.0, 0.0));
+  float u1 = X * max(1.0 + u_warp.z * s1 * u_warp.w, 0.05) + u_warp.y * s1 + u_wave.x * sin(u_wave.y * s1 + u_wavePrev);
+  vec2 q = s1 * u_d + u1 * u_e;
+  float th = u_warp.x * length(q) * u_warp.w; // (the twist back)
+  float c = cos(th), sn = sin(th);
+  return u_L + vec2(c * q.x - sn * q.y, sn * q.x + c * q.y);
+}
 
 // A(s): the largest i with S(i) <= s, then linear to the next entry.
 float ageOf(float s) {
@@ -131,21 +157,23 @@ void main() {
     o = vec4(subjectOver(res, base, uv), 1.0);
     return;
   }
+  bool plain = u_mode == 1 || u_mode == 2;
   vec2 p = twist(uv * u_res - u_L);
   float s = dot(p, u_d);
-  float x = (bend(dot(p, u_e), max(s, 0.0)) + u_c + 0.5) / u_len;
-  if (s < -1e-3) { o = vec4(u_view == 2 ? base * 0.3 : subjectOver(base, base, uv), 1.0); return; }
+  float bx = bend(dot(p, u_e), max(s, 0.0));
+  float x = (bx + u_c + 0.5) / u_len;
+  if (s < -1e-3) { o = plain ? vec4(base, 1.0) : vec4(u_view == 2 ? base * 0.3 : subjectOver(base, base, uv), 1.0); return; }
   s = max(s, 0.0);
   float a = 0.0;
   vec4 c;
   if (!u_timeOn) {
     c = row(u_t, x);
   } else {
-    if (s > S(u_M)) { o = vec4(u_view == 2 ? base * 0.3 : subjectOver(base, base, uv), 1.0); return; } // older than Max age
+    if (s > S(u_M)) { o = plain ? vec4(base, 1.0) : vec4(u_view == 2 ? base * 0.3 : subjectOver(base, base, uv), 1.0); return; } // older than Max age
     a = ageOf(s);
     float src = wrapSrc(float(u_t) - a);
-    if (u_view == 2) { o = vec4(src < -1e-3 ? vec3(0.0) : heat(a / float(max(u_M, 1))), 1.0); return; }
-    if (src < -1e-3) { o = vec4(subjectOver(u_comp == 0 ? vec3(0.0) : base, base, uv), 1.0); return; } // not online
+    if (u_view == 2 && !plain) { o = vec4(src < -1e-3 ? vec3(0.0) : heat(a / float(max(u_M, 1))), 1.0); return; }
+    if (src < -1e-3) { o = plain ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(subjectOver(u_comp == 0 ? vec3(0.0) : base, base, uv), 1.0); return; } // not online
     src = max(src, 0.0);
     if (u_sharp) c = row(int(floor(src + 0.5)), x);
     else {
@@ -154,8 +182,14 @@ void main() {
       if (f > 0.0) c = mix(c, row(int(k0) + 1, x), f);
     }
   }
-  if (u_view == 2) { o = vec4(heat(0.0), 1.0); return; }
-  if (c.a == 0.0) { o = vec4(subjectOver(u_comp == 0 ? vec3(0.0) : base, base, uv), 1.0); return; } // the row is not there yet
-  vec3 col = ageLook(c.rgb, a);
+  if (u_view == 2 && !plain) { o = vec4(heat(0.0), 1.0); return; }
+  if (c.a == 0.0) { o = plain ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(subjectOver(u_comp == 0 ? vec3(0.0) : base, base, uv), 1.0); return; } // the row is not there yet
+  if (u_mode == 2 && a >= 1.0) {
+    vec3 m = texture(u_moshTex, prevPos(bx, a) / u_res).rgb;
+    o = vec4(mix(m, c.rgb, u_refresh), 1.0);
+    return;
+  }
+  if (plain) { o = vec4(c.rgb, 1.0); return; }
+  vec3 col = ageLook(u_mode == 3 ? texture(u_moshTex, uv).rgb : c.rgb, a);
   o = vec4(subjectOver(u_comp == 0 ? col : composite(base, col, u_opacity * decayAlpha(a)), base, uv), 1.0);
 }

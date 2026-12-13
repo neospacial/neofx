@@ -20,12 +20,16 @@ export function merge(base, over) {
 // (more is merged deeply: { map: { anim } } keeps the map type.)
 const m1 = (type, params = {}, time = {}, more = {}) => merge({ mode: 'timemap', map: { source: 'builtin', type, params: { [type]: params } }, timemap: { blend: true, ...time } }, more);
 const m2 = (slit = {}, more = {}) => merge({ mode: 'slitscan', slitscan: slit }, more);
-// Datamosh: the encoder look (the session size and frame rate stay those of the user).
-const m3 = (look = {}, more = {}) => merge({ mode: 'datamosh', mosh: look }, more);
+// Mosh: a Time Map or Slit Scan look with Mosh on and an encoder look (the mosh size stays the user's).
+const mt = (type, params, time, look, more = {}) => m1(type, params, { ...time, mosh: true }, merge({ mosh: look }, more));
+const ms = (slit, look, more = {}) => m2({ source: 'line', time: true, ...slit, mosh: true }, merge({ mosh: look }, more));
 const tint = (colors, amount = 1) => ({ look: { tint: true, tintColors: colors, tintAmount: amount } });
+const LOOK = { qp: 30, searchRange: 32, precision: 'quarter', skipBias: 50, heal: 'low', denoise: 'low', refresh: 0.03 };
+const MELT = { ...LOOK, qp: 32, searchRange: 64, skipBias: 85, heal: 'off', denoise: 'high', refresh: 0.02 };
 
-// The groups of the gallery (the mode of each preset).
-export const PRESET_GROUPS = [['timemap', 'Time Map'], ['slitscan', 'Slit Scan'], ['datamosh', 'Datamosh']];
+// The group of a preset in the gallery.
+export const presetGroup = (p) => (p.s.timemap && p.s.timemap.mosh) || (p.s.slitscan && p.s.slitscan.mosh) ? 'mosh' : p.s.mode;
+export const PRESET_GROUPS = [['timemap', 'Time Map'], ['slitscan', 'Slit Scan'], ['mosh', 'Mosh']];
 
 export const PRESETS = [
   { id: 'wave', name: 'Time wave', s: m1('linear', { angle: 90 }, { maxDelay: 30 }) },
@@ -80,15 +84,16 @@ export const PRESETS = [
   { id: 'frozen', name: 'Frozen wave', s: m2({ source: 'line', time: false, angle: 90, x: 0.6, warp: { wave: 24, waveLength: 90, waveSpeed: 4 } }) },
   { id: 'smoketrail', name: 'Smoke trail', s: m2({ source: 'edge', edgeAngle: 270, rate: 2, maxAgeEdge: 90, warp: { spread: 1, wave: 18, waveLength: 140, waveSpeed: 2 } }, { cutout: { mode: 'scan' }, composite: { mode: 'blend', blend: 'screen', decay: 'exp' } }) },
   { id: 'comet', name: 'Comet', s: m2({ source: 'edge', edgeAngle: 180, rate: 4, maxAgeEdge: 60 }, { cutout: { mode: 'overlay' }, composite: { decay: 'linear' }, ...tint(['#ffffff', '#2b6bff']) }) },
-  // Datamosh: encoder looks (neomosh settings) for the next clip.
-  { id: 'moshclassic', name: 'Classic mosh', s: m3({ qp: 30, searchRange: 32, precision: 'quarter', skipBias: 50, heal: 'low', denoise: 'low' }) },
-  { id: 'moshmelt', name: 'Pixel melt', s: m3({ qp: 32, searchRange: 64, precision: 'quarter', skipBias: 85, heal: 'off', denoise: 'high' }) },
-  { id: 'moshsmear', name: 'Long smear', s: m3({ qp: 30, searchRange: 64, precision: 'half', skipBias: 100, heal: 'off', denoise: 'low' }) },
-  { id: 'moshblocks', name: 'Block storm', s: m3({ qp: 40, searchRange: 16, precision: 'full', skipBias: 30, heal: 'off', denoise: 'off' }) },
-  { id: 'moshcrunch', name: 'Crunch', s: m3({ qp: 44, searchRange: 8, precision: 'full', skipBias: 60, heal: 'off', denoise: 'off' }) },
-  { id: 'moshvhs', name: 'Lo-fi tape', s: m3({ qp: 38, searchRange: 32, precision: 'half', skipBias: 50, heal: 'low', denoise: 'off' }) },
-  { id: 'moshdrift', name: 'Clean drift', s: m3({ qp: 22, searchRange: 32, precision: 'quarter', skipBias: 50, heal: 'high', denoise: 'low' }) },
-  { id: 'moshbleed', name: 'Soft bleed', s: m3({ qp: 26, searchRange: 64, precision: 'quarter', skipBias: 0, heal: 'high', denoise: 'high' }) },
+  // Mosh: the P-frames (motion and changes) of the delayed times, with no I-frame. Maps where the delay
+  // changes across the picture: the motion drags the picture of one time into the blocks of another.
+  { id: 'moshrings', name: 'Mosh rings', s: mt('radial', { radius: 0.9 }, { maxDelay: 24 }, LOOK) },
+  { id: 'moshmelt', name: 'Pixel melt', s: mt('fbm', { scale: 3, octaves: 3 }, { maxDelay: 30 }, MELT) },
+  { id: 'moshsmear', name: 'Long smear', s: mt('voronoi', { scale: 5 }, { maxDelay: 40, blend: false }, { ...LOOK, searchRange: 64, precision: 'half', skipBias: 100, heal: 'off', refresh: 0.01 }) },
+  { id: 'moshblocks', name: 'Block storm', s: mt('blocks', { bw: 64, bh: 64 }, { maxDelay: 30, blend: false }, { ...LOOK, qp: 40, searchRange: 16, precision: 'full', skipBias: 30, heal: 'off', denoise: 'off', refresh: 0.05 }) },
+  { id: 'moshcrunch', name: 'Crunch', s: mt('stripes', { count: 6, angle: 90 }, { maxDelay: 20, blend: false }, { ...LOOK, qp: 44, searchRange: 8, precision: 'full', skipBias: 60, heal: 'off', denoise: 'off', refresh: 0.04 }) },
+  { id: 'moshtape', name: 'Lo-fi tape', s: mt('rows', { size: 24 }, { maxDelay: 16, blend: false }, { ...LOOK, qp: 38, precision: 'half', denoise: 'off' }) },
+  { id: 'moshtrail', name: 'Mosh trail', s: ms({ rate: 2, angle: 90, x: 0.4 }, LOOK) },
+  { id: 'moshmelttrail', name: 'Melting trail', s: ms({ rate: 1, angle: 0, y: 0.45 }, MELT, tint(['#ffffff', '#ff2bd6'], 0.4)) },
 ];
 
 // The settings of a preset: on the defaults, keeping the cutout method settings, the custom maps,
@@ -102,10 +107,10 @@ export function applyPreset(current, preset) {
   if (s.cutout.mode === 'scan' && s.mode !== 'slitscan') s.cutout.mode = 'overlay';
   s.map.image = clone(current.map.image);
   s.map.video = clone(current.map.video);
-  // Datamosh: a Datamosh preset sets the encoder look; the session size, frame rate, Guide and Mosh
-  // preview stay (the setup of the user). The other presets keep the Datamosh settings as they are.
+  // Mosh: a Mosh preset sets the encoder look (the mosh size stays the user's); the other presets keep
+  // the mosh look as it is.
   const cm = current.mosh || DEFAULTS.mosh;
-  if (s.mode === 'datamosh') Object.assign(s.mosh, { size: cm.size, fps: cm.fps, guide: cm.guide, preview: cm.preview });
+  if (preset.s.mosh) s.mosh.size = cm.size;
   else s.mosh = clone(cm);
   return s;
 }

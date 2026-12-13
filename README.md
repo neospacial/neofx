@@ -4,7 +4,7 @@ neofx is a video effect app in one standalone HTML file. It makes time distortio
 
 - **Time Map** — a greyscale map gives each pixel a delay in frames. Black = the current frame, white = the maximum delay.
 - **Slit Scan** — a 1 px source line (or the edge of the subject) repeats in one direction. Pixels get older as their distance from the line increases.
-- **Datamosh** — a true datamosh, with the H.264 encoder and decoder of [neomosh](https://github.com/neospacial/neomosh): record clips from the video; each new clip has no keyframe, so its motion moves the pixels of the last picture of the clip before.
+- **Mosh** (in both modes) — the datamosh of [neomosh](https://github.com/neospacial/neomosh) (its H.264 encoder and decoder) combined with the effect: with no I-frames, the motion and the changes (the P-frames) of the video are applied to the picture of the frame before. **Moshed Time Map**: each 16 × 16 block takes the P-frame of its own delayed time. **Mosh trail** (Slit Scan): the P-frames of the video datamosh the trail.
 
 The app uses only browser APIs (WebCodecs, WebGL2, Workers, WebAssembly). It has no libraries and makes no network requests, so it works offline and from GitHub Pages. The export is an MP4 (H.264) file with the original audio copied.
 
@@ -20,7 +20,7 @@ The app uses only browser APIs (WebCodecs, WebGL2, Workers, WebAssembly). It has
 
 **Views** (above the preview): **Result**, **Original**, **Split** (drag the divider: the original on the left, the result on the right), **Mask**, **Map** (the Time Map in grey, or the age of Slit Scan as heat colours). **Fit** and **100%** set the zoom; the mouse wheel zooms at the pointer; drag with the middle button or with Space held to move the picture; on a touch screen, two fingers zoom and move it (one finger is for the tool: the line, the brush, the eyedropper).
 
-**Presets** (the first section of the inspector, its own tab on a phone; the **Presets** button in the top bar, or the ⋯ menu, opens it): **Randomize all**, **Reset to defaults**, 57 built-in looks (30 Time Map, 19 Slit Scan, 8 Datamosh; the group of the mode in use comes first), **Save preset** and **Load preset**. Save writes a `.neofx.json` file (with an image map and the garbage matte in it); Load reads one. A video map or a mask video is stored by its file name: the app asks you to open the file. The last settings also stay in the browser.
+**Presets** (the first section of the inspector, its own tab on a phone; the **Presets** button in the top bar, or the ⋯ menu, opens it): **Randomize all**, **Reset to defaults**, 57 built-in looks (30 Time Map, 19 Slit Scan, 8 Mosh; the group of the mode in use comes first), **Save preset** and **Load preset**. Save writes a `.neofx.json` file (with an image map and the garbage matte in it); Load reads one. A video map or a mask video is stored by its file name: the app asks you to open the file. The last settings also stay in the browser.
 
 **Randomize all** sets safe random values in the sections of the mode; the lock of a section keeps it, the dice of a section changes only that section. Each look has a number (its seed). **Reset to defaults** sets every setting back to its default (the view, an imported mask video, and the loaded map files stay); it is one undo step. **Undo** / **Redo** (↶ ↷, Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z) go back and forward through the setting changes; a slider drag is one change.
 
@@ -28,7 +28,7 @@ The app uses only browser APIs (WebCodecs, WebGL2, Workers, WebAssembly). It has
 
 **Curves** (Map adjust curve, Slit Scan rate curve, decay curve): drag a point; click on the line to add one; double-click (or long press) a point to remove it; or use a preset (Linear, Ease in, Ease out, S-curve, Step).
 
-Keyboard (desktop): Space play/pause; ← / → one frame; Shift+← / → 10 frames; Home / End; I / O set In / Out (the loop and export range; the transport has no In / Out buttons); J play backward, K stop, L play; hold \ to show the original; M the Mask view; [ / ] the brush size; Datamosh: R record / pause, B (hold) bloom; Ctrl/Cmd+Z undo, Shift+Ctrl/Cmd+Z redo; Ctrl/Cmd+E export.
+Keyboard (desktop): Space play/pause; ← / → one frame; Shift+← / → 10 frames; Home / End; I / O set In / Out (the loop and export range; the transport has no In / Out buttons); J play backward, K stop, L play; hold \ to show the original; M the Mask view; [ / ] the brush size; Ctrl/Cmd+Z undo, Shift+Ctrl/Cmd+Z redo; Ctrl/Cmd+E export.
 
 While a slider moves, the preview shows the newest value: settings changes that come faster than the GPU renders are joined (the ones between are not rendered).
 
@@ -88,32 +88,33 @@ With the Subject edge source, the same settings bend the trails about the frame 
 
 The age at a distance s is A(s), the inverse of S(a) = ∫ rate. The trail needs the line of every frame of the video. The **analysis pass** decodes the full video in the background for that, once for each video: when the frame store can hold every frame of the video (the status bar shows its size), the pass keeps them there, and each later line, Subject edge setting, preset or mode change makes its history from the frames on the GPU at once, with no new pass. A video longer than the store needs a pass for each new line; a return to a line that had one (a preset you used before) takes its history from a cache of the last lines (up to a quarter of the store budget, 96 MB at most). The history is one row for each frame, up to 4096 frames; the status bar shows "Analysis N %". Until the pass ends, the trail uses the rows that are there (the frames in the frame store at once); the other rows are black. A new Preview resolution or an export makes a new frame store: then the video is analysed again. The **Map** view shows the age as heat colours.
 
-## Mode 3 — Datamosh
+## Mosh (Time Map and Slit Scan)
 
-The datamosh of [neomosh](https://github.com/neospacial/neomosh), with a video file as the source (no camera). It has its own H.264 encoder and decoder (Constrained Baseline, WebAssembly with SIMD; JavaScript without it, about 10 times slower). You record a video from clips. The first frame of each new clip is a hidden I-frame: the encoder uses it, the file does not show it. So the P-frames of the new clip move the last picture of the clip before. The exported file is a valid H.264 stream: each player shows the same moshed pictures.
+The datamosh of [neomosh](https://github.com/neospacial/neomosh) as a part of the two modes (the Mosh section; on a phone, the Time tab). A video is coded as I-frames (whole pictures) and P-frames (the changes from the frame before: a motion vector for each 16 × 16 block, and the corrections). A datamosh leaves out the I-frames, so the P-frames of one picture are applied to another: the motion drags the old picture along.
 
-1. Select **Datamosh** in **Mode**. The preview shows the video; the record bar is at its bottom.
-2. Move the playhead to the start of a shot. Touch the red button (or **R**) to record: the clip starts at the playhead and runs at the speed of the video (each frame of the file at the session frame rate, no dropped frames). The preview shows the decoded output of the encoder.
-3. Touch the button again to pause (the recording also pauses at the end of the video). The last picture shows over the video at the **Guide** opacity, to align the next shot.
-4. Move the playhead to another place, or **Open** another video (the recorded video stays; the new file is cropped to its shape), and record again. This is the datamosh. It needs movement: if nothing moves, the old picture stays.
-5. **BLOOM** (hold the button, or **B**, while paused): the motion at the end of the last recorded clip repeats, one frame for each frame time, so the picture keeps flowing in that direction. It is a clip of its own, with a pause point.
-6. **History** (inspector): **Play** and the slider show the recorded video; each pause point has a card. **Revert** deletes all clips after that point, and the next clip continues from it. **New video** (two touches) deletes the video.
-7. **Export**: for each cut, **Mosh** (the hidden I-frame is not in the file) or **Clean** (it shows: a normal cut). **Original** copies the recorded frames into the MP4 file (fast, lossless: a true datamosh stream). **Upscale** scales to 1080 on the short side (**Sharp** keeps the blocks, **Smooth** blurs them) and encodes with the H.264 encoder of the browser; it shows only when the browser has one.
+The first time Mosh is on, a **mosh analysis** pass encodes the video once with the neomosh H.264 encoder at the **Mosh size** (the status bar shows "Mosh analysis N %"; the mosh works on the frames that are done while it runs). A new Mosh size or encoder look (QP, search range, motion, skip bias, heal, denoise) encodes it again; the other settings do not.
 
-| Setting | Values | Default | When it can change |
-|---|---|---|---|
-| Size (short side) | 360, 480, 720, 1080 (the shape of the first video; never above it) | 480 | Before the first recorded frame |
-| Frame rate | 15, 24, 30 | 30 | Before the first recorded frame |
-| Guide | 0 – 1: the opacity of the last picture while paused | 0.5 | At any time |
-| Mosh preview | On / Off (Off shows the source frames while recording) | On | At any time |
-| Quality (QP) | 16 – 44. High = coarse blocks; low = clean detail, larger file | 30 | While paused |
-| Search range | ±8, ±16, ±32, ±64. Larger = longer smears with fast motion, more CPU | ±32 | While paused |
-| Motion | Full, Half, Quarter. Full = blocky steps; Quarter = a smooth flowing smear | Quarter | While paused |
-| Skip bias | 0 – 100. High = more old pixels stay | 50 | While paused |
-| Heal | Off, Low, High. Low and High repair bad areas (a partial mosh) | Low | While paused |
-| Denoise | Off, Low, High. Removes noise before the encoder | Low | While paused |
+**Moshed Time Map** (Mosh in the Time Map): each 16 × 16 block of the picture takes the P-frame of its own delayed time t − d (the map at the block centre) and applies it to the picture of the frame before, with no I-frame. With one delay everywhere this is the plain Time Map (the delayed video). Where the delay changes across the picture, the motion drags the picture of one time into the blocks of another: the mosh. So the effect depends on the map and on the motion of the video: a radial map on a panning shot moshes much more than stripes along the direction of the pan. A block whose time is before the second frame of the video shows the plain Time Map (black, then the first frame). Loop pixels is off while Mosh is on.
 
-The encoder settings apply to the next clip; each clip keeps its own look. **Default look** sets them back. The Time Map, Slit Scan, cutout and composite settings do not apply in this mode (the source frames go to the encoder as they are). The recorded video stays in memory until the page closes (neomosh keeps it in the browser storage; neofx does not). The export has no audio: the clips come from different places.
+**Mosh trail** (Mosh in the Slit Scan, the Line source with Time On): each frame, the P-frame of the video is applied to the slit scan of the frame before (the whole picture is the reference), then the trail moves on by one frame (with the rate and the trail shape) and the new line goes in. The trail is datamoshed by the motion of the video; on a still video it is the plain trail. A strong twist turns parts of the trail from outside the picture into it: the moshed picture has no pixels there (the edge repeats).
+
+| Setting | Values | Default |
+|---|---|---|
+| Mosh | On / Off (Time Map: Mosh; Slit Scan: Mosh trail) | Off |
+| Mosh size | 360, 480, 720, 1080 (the short side of the mosh picture; never above the video; blocks of 16 px at this size) | 480 |
+| Refresh | 0 – 0.5: the share of the plain effect that comes back each frame (0: the mosh never clears) | 0.03 |
+| Quality (QP) | 16 – 44. High = coarse blocks | 30 |
+| Search range | ±8, ±16, ±32, ±64. Larger = longer smears with fast motion | ±32 |
+| Motion | Full, Half, Quarter. Full = blocky steps; Quarter = a smooth smear | Quarter |
+| Skip bias | 0 – 100. High = more old pixels stay | 50 |
+| Heal | Off, Low, High (some blocks are new pictures: a partial mosh) | Low |
+| Denoise | Off, Low, High | Low |
+
+The composite, the look (tint, brightness) and the cutout apply on top. **Default look** sets the encoder look back. The 8 presets of the **Mosh** group use it.
+
+The moshed picture depends on all the frames before it, so the frames are made in order: in playback and in the export one after the other (the export starts at the first frame of its range); after a seek or a step back, from 30 frames before (the preview after a seek is then very near the playback: in the test, a mean difference of 0.8 of 255). The mosh is made on the CPU (the WebAssembly codec in the GPU worker), about 4 ms for each frame at 480p for the blocks; with Refresh, or for the Mosh trail, the GPU picture is read back each frame.
+
+Old saved settings and preset files of the removed Datamosh mode open as the Time Map with Mosh on and their look.
 
 ## Cutout
 
@@ -169,7 +170,7 @@ Touch **Export** (or Ctrl/Cmd+E). The export renders each frame at full quality 
 
 The app probes the encoder (H.264 High, then Main, then Baseline, at the level for the size and frame rate). When the size is not supported, it uses a lower one. Mode 1: the frame store is made again at the export resolution; when the Max delay does not fit in it, the dialog tells you to choose a lower resolution. Mode 2: the analysis pass runs again at the export resolution. The progress shows frames, fps, and the time left; **Cancel** stops the export and frees the memory. A file larger than 1 GB (or 256 MB on a device with little memory) is written to the browser storage (Origin Private File System) before the download. Where the browser can share files (for example on a phone), a **Share** button shows next to **Download**. The audio packets are read into memory during the export (a few large reads), so the finished file is all in memory: **Download** and **Share** do not read the source file again (on Android a picked file is read through a slow content provider). Until the first frame is encoded, the progress shows a moving bar (Preparing). After the export, the preview is made again. **Esc** while the export runs is the same as **Cancel**. The file in the browser storage is removed when the dialog closes; a file that stayed there (the page was closed first) is removed at the next start of the app. While an export runs or a dialog is open, the keyboard shortcuts of the player are off.
 
-**Sound of the preview**: the audio track is decoded with the WebCodecs `AudioDecoder` while the video plays (about 1.5 s ahead, read from the file in parts: a large file is not loaded) and played with Web Audio on the clock of the video, with the output latency of the device taken into account. At the start of a playback, the first part of the sound as long as that latency (some 10 ms) is cut, because the first picture shows at once. There is sound only in normal playback (not in a seek, a step, or the reverse play, J). When the device is too slow and the preview drops frames, the sound keeps its speed: the pictures skip, the sound does not. The Datamosh recording has no sound.
+**Sound of the preview**: the audio track is decoded with the WebCodecs `AudioDecoder` while the video plays (about 1.5 s ahead, read from the file in parts: a large file is not loaded) and played with Web Audio on the clock of the video, with the output latency of the device taken into account. At the start of a playback, the first part of the sound as long as that latency (some 10 ms) is cut, because the first picture shows at once. There is sound only in normal playback (not in a seek, a step, or the reverse play, J). When the device is too slow and the preview drops frames, the sound keeps its speed: the pictures skip, the sound does not.
 
 ## Browser support
 
@@ -197,7 +198,7 @@ The container row is a floor, not a target: it has no GPU, so every shader and t
 ## Known limits
 
 - Fragmented MP4 files are not supported.
-- Datamosh: no camera, no audio, and the recorded video is not kept when the page closes. An export has one sync frame (frame 0) unless a cut is Clean, so players seek slowly in a long file. Each Mosh cut makes the video one frame shorter (the hidden I-frame and its time slot are not in the file). The codec files in `src/mosh/codec` and `src/mosh/mux` are copies from neomosh: change them there.
+- Mosh: the blocks are 16 × 16 px of the Mosh size (the delay of a block is the map at its centre). The moshed picture is made in order from frame to frame: a seek makes it from 30 frames before (nearly, not exactly, the picture of the playback). Loop pixels is off while Mosh is on. The Mosh trail needs the Line source and Time On.
 - An In – Out export starts the audio at the first whole audio packet at or after In (up to one packet, about 20 ms, later than the video).
 - HDR input (for example HLG from a phone) is shown and exported as SDR with the colour conversion of the browser.
 - Audio pass-through supports AAC (`mp4a`) and Opus.
@@ -244,7 +245,7 @@ The last command writes the test videos (plan §13.1) to `samples/`. The tests m
 | `src/analysis/` | `cleanplate.js` (median), `regions.js` (fill holes, keep largest), `analysis-worker.js` |
 | `src/modes/` | `slit.js` (Mode 2: rate types, S and A, line geometry) |
 | `src/maps/` | `builtin.js` (the map list and parameters), `curve.js` (monotone curves), `mapsource.js` (image and video maps) |
-| `src/mosh/` | Mode 3, Datamosh, from neomosh: `codec/` (the H.264 subset: encoder, decoder, the WebAssembly kernels as base64), `mux/` (MP4 muxer and the lossless remux with Mosh / Clean cuts), `capture.js` (frame gate), and `mosh-worker.js` (the file recorder: decode, encode, the session, bloom, revert, the export). `src/app/mosh.js` is the page side (the session state, the picture, the record bar, the export dialog) |
+| `src/mosh/` | Mosh: `codec/` (the H.264 subset of neomosh: encoder, decoder, the WebAssembly kernels as base64; copies, change them in neomosh), `splice.js` (P-frames parsed into block records, and pictures made from the blocks of different P-frames), `mosh-worker.js` (the encoder of the mosh analysis), `look.js` (the mosh settings and size). `src/gpu/moshfx.js` is the mosh in the engine, `src/app/moshpass.js` the analysis pass |
 | `src/io/` | `demux.js` (MP4/MOV reader), `mp4.js` (MP4 muxer), `timeline.js` (frame order, seek plan), `decode-worker.js`, `encode-worker.js`, `encoder-config.js` (H.264 level, codecs, export sizes) |
 | `tools/` | `build.mjs`, `make-fixtures.mjs` |
 | `tests/` | Node tests, FFmpeg checks, Playwright tests |

@@ -1,11 +1,12 @@
 // The settings (plan §7.2 – §7.6). One plain object, so presets and undo (phase 11) can copy it.
 
 import { defaultParams } from '../maps/builtin.js';
-import { MOSH_DEFAULTS } from './mosh.js';
+import { MOSH_DEFAULTS } from '../mosh/look.js';
 
 export const DEFAULTS = {
-  mode: 'timemap', // 'timemap' | 'slitscan' | 'datamosh' (Mode 3, from neomosh)
-  // Datamosh: the session size (short side) and frame rate, the encoder look, the Guide opacity.
+  mode: 'timemap', // 'timemap' | 'slitscan'
+  // Mosh (timemap.mosh, slitscan.mosh): the size of the mosh picture (short side), the neomosh encoder
+  // look, and Refresh (src/mosh/look.js).
   mosh: { ...MOSH_DEFAULTS },
   view: 'result', // 'result' | 'original' | 'split' | 'map' | 'mask'
   splitPos: 0.5, // the Split view divider (0..1 of the picture)
@@ -17,6 +18,7 @@ export const DEFAULTS = {
     maxDelay: 30, // frames (white); the store limits it to N - 1
     steps: 0, // 0 = smooth, else 2..64
     blend: true, // frame blend
+    mosh: false, // Mosh: each 16 x 16 block takes the P-frame (motion and changes) of its delayed time
   },
   map: {
     source: 'builtin', // 'builtin' | 'image' | 'video'
@@ -44,6 +46,7 @@ export const DEFAULTS = {
     edgeAngle: 0, // the scan direction of the Subject edge source (0° = to the right)
     joinLimit: 8, // px: join the trail of an emitter to the one of the frame before when nearer
     maxAgeEdge: 120, // frames (Subject edge source)
+    mosh: false, // Mosh trail: the P-frames of the video move the trail (the line source, Time On)
     // The trail shape (render only: no new analysis). twist: degrees at the distance of the frame
     // diagonal; drift: px along the line for each px of distance; spread: wider (> 0) or narrower
     // with the distance; wave: px, with its length (px) and speed (px/frame).
@@ -94,6 +97,12 @@ export const clone = (o) => JSON.parse(JSON.stringify(o));
 
 // Older settings (saved in the browser, preset files): timemap.perfectLoop is now loopPixels.
 export function migrateSettings(s) {
+  // The Datamosh mode (removed): Time Map with Mosh on, with its look.
+  if (s && s.mode === 'datamosh') {
+    s.mode = 'timemap';
+    s.timemap = { ...(s.timemap || {}), mosh: true };
+  }
+  if (s && s.mosh) for (const k of ['fps', 'guide', 'preview']) delete s.mosh[k];
   if (s && s.timemap && 'perfectLoop' in s.timemap) {
     if (s.loopPixels === undefined || s.timemap.perfectLoop) s.loopPixels = !!s.timemap.perfectLoop;
     delete s.timemap.perfectLoop;
