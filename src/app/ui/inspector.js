@@ -30,7 +30,7 @@ export class Inspector {
     this.thumbCache = {}; // map id -> the last thumbnail (luma), drawn again after a rebuild
   }
 
-  // limits: { maxDelay (the store limit, N - 1), maxAge (the slit history rows), maxAgeEdge }.
+  // limits: { maxDelay (the store limit, N - 1), maxAge (the slit history rows) }.
   build(settings, limits) {
     const S = settings;
     const r = this.root;
@@ -46,7 +46,7 @@ export class Inspector {
     };
     const on = (key) => (v) => this.app.change(key, v);
     // The tab of each section in the narrow layout (plan §12.3).
-    const TABS = { presets: 'presets', mode: 'mode', map: 'map', adjust: 'map', anim: 'map', source: 'map', time: 'time', time2: 'time', warp: 'time', mosh: 'time', cutout: 'cutout', subject: 'cutout', composite: 'mix', look: 'look' };
+    const TABS = { presets: 'presets', mode: 'mode', map: 'map', adjust: 'map', anim: 'map', source: 'map', time: 'time', time2: 'time', warp: 'time', mosh: 'time', composite: 'mix', look: 'look' };
     const sec = (name, title, def = true) => {
       const d = section(title, open[name] ?? def);
       d.dataset.name = name;
@@ -97,8 +97,7 @@ export class Inspector {
           const b = el('button', 'mapTile');
           b.type = 'button';
           b.dataset.map = m.id;
-          b.title = m.needs ? `${m.name} (needs Cutout: a later version)` : m.name;
-          b.disabled = !!m.needs;
+          b.title = m.name;
           b.classList.toggle('on', m.id === M.type);
           const c = el('canvas');
           c.width = THUMB_W;
@@ -178,19 +177,12 @@ export class Inspector {
       // Mode 2, Slit Scan (§8.5).
       const SL = S.slitscan;
       const src = sec('source', 'Source');
-      const edge = SL.source === 'edge' || S.cutout.mode === 'scan';
-      add(src, segmented({ key: 'slitscan.source', label: 'Source', options: [['line', 'Line', S.cutout.mode === 'scan', 'Scan object uses the subject edge'], ['edge', 'Subject edge']], value: edge ? 'edge' : 'line', onChange: on('slitscan.source') }));
-      if (!edge) {
-        num(src, 'slitscan.x', 'Line x', 0, 1, 0.001, 0.5);
-        num(src, 'slitscan.y', 'Line y', 0, 1, 0.001, 0.5);
-        num(src, 'slitscan.angle', 'Line angle', 0, 360, 0.1, 90, '°');
-      } else num(src, 'slitscan.edgeAngle', 'Edge direction', 0, 360, 0.1, 0, '°');
+      num(src, 'slitscan.x', 'Line x', 0, 1, 0.001, 0.5);
+      num(src, 'slitscan.y', 'Line y', 0, 1, 0.001, 0.5);
+      num(src, 'slitscan.angle', 'Line angle', 0, 360, 0.1, 90, '°');
       bool(src, 'slitscan.flip', 'Flip direction');
-      if (!edge) num(src, 'slitscan.width', 'Slit width', 1, 16, 1, 1, 'px');
-      else num(src, 'slitscan.joinLimit', 'Join limit', 1, 64, 1, 8, 'px');
-      src.append(Object.assign(document.createElement('p'), { className: 'note', textContent: edge
-        ? 'All the edge pixels of the subject (Cutout) are the source. Drag the round handle to set the direction.'
-        : 'Drag the line on the preview. The round handle turns it (Shift: 15° steps). The arrow flips the direction.' }));
+      num(src, 'slitscan.width', 'Slit width', 1, 16, 1, 1, 'px');
+      src.append(Object.assign(document.createElement('p'), { className: 'note', textContent: 'Drag the line on the preview. The round handle turns it (Shift: 15° steps). The arrow flips the direction.' }));
       const time = sec('time2', 'Time');
       bool(time, 'slitscan.time', 'Time');
       if (SL.time) {
@@ -198,16 +190,8 @@ export class Inspector {
         num(time, 'slitscan.rate', SL.rateType === 'constant' ? 'Rate' : 'Rate (start)', 0.05, 32, 0.05, 1, 'px/f');
         if (SL.rateType !== 'constant') num(time, 'slitscan.rateEnd', 'Rate at Max age', 0.05, 32, 0.05, 4, 'px/f');
         if (SL.rateType === 'curve') add(time, curveEditor({ key: 'slitscan.curve', label: 'Rate curve', value: SL.curve, onChange: (v, final) => this.app.change('slitscan.curve', v, final) }));
-        if (edge) {
-          num(time, 'slitscan.maxAgeEdge', 'Max age', 1, Math.max(1, limits.maxAgeEdge), 1, Math.min(120, limits.maxAgeEdge), 'f');
-          const st = this.app.edgeStats ? this.app.edgeStats() : null;
-          const note = Object.assign(document.createElement('p'), { className: 'note edgeLimit' });
-          note.textContent = st ? `Limit: ${st.limit} frames (GPU ${st.ms.toFixed(1)} ms for ${st.maxAge} frames; target 20 ms)` : 'Limit: the history length.';
-          time.append(note);
-        } else {
-          num(time, 'slitscan.maxAge', 'Max age', 1, limits.maxAge, 1, Math.min(600, limits.maxAge), 'f');
-          add(time, segmented({ key: 'slitscan.sampling', label: 'Sampling', options: [['sharp', 'Sharp'], ['blend', 'Blend']], value: SL.sampling, onChange: on('slitscan.sampling') }));
-        }
+        num(time, 'slitscan.maxAge', 'Max age', 1, limits.maxAge, 1, Math.min(600, limits.maxAge), 'f');
+        add(time, segmented({ key: 'slitscan.sampling', label: 'Sampling', options: [['sharp', 'Sharp'], ['blend', 'Blend']], value: SL.sampling, onChange: on('slitscan.sampling') }));
         add(time, toggle({ key: 'loopPixels', label: 'Loop pixels', value: !!S.loopPixels, onChange: on('loopPixels') }));
         time.append(el('p', 'note', 'Loop pixels: the trail pixels at the start take their frames from the end of the video (or of In – Out), not black, so the result loops without a cut.'));
       }
@@ -221,117 +205,6 @@ export class Inspector {
       num(wp, 'slitscan.warp.waveSpeed', 'Wave speed', -40, 40, 0.1, 0, 'px/f');
       wp.append(Object.assign(document.createElement('p'), { className: 'note', textContent: 'Twist turns the trail about the source point, more with the distance. Drift moves it along the line. Spread makes it wider (or narrower) with the distance. Wave bends it; Wave speed moves the wave.' }));
       this.moshSection(S, sec, add, num, bool, 'slitscan');
-    }
-
-    // Cutout (§9): the subject mask, and the subject layer on top (Overlay).
-    const Cu = S.cutout;
-    const cut = sec('cutout', 'Cutout', false);
-    add(cut, segmented({ key: 'cutout.mode', label: 'Cutout', options: [['off', 'Off'], ['overlay', 'Overlay'], ['scan', 'Scan object', S.mode !== 'slitscan', 'Slit Scan only']], value: Cu.mode, onChange: on('cutout.mode') }));
-    const sub = (text) => cut.append(Object.assign(document.createElement('div'), { className: 'subhead', textContent: text }));
-    const btn = (row, text, act, fn, isOn) => {
-      const b = Object.assign(document.createElement('button'), { type: 'button', textContent: text });
-      b.dataset.act = act;
-      b.classList.toggle('on', !!isOn);
-      b.addEventListener('click', fn);
-      row.append(b);
-      return b;
-    };
-    const tools = this.app.tools || {};
-    sub('Background difference');
-    bool(cut, 'cutout.bgdiff.on', 'Use');
-    if (Cu.bgdiff.on) {
-      add(cut, segmented({ key: 'cutout.plate', label: 'Clean plate', options: [['auto', 'Auto'], ['frame', 'This frame'], ['image', 'Image']], value: Cu.plate, onChange: (v) => this.app.plate(v) }));
-      const pr = Object.assign(document.createElement('div'), { className: 'toolRow' });
-      btn(pr, Cu.plate === 'auto' ? 'Make again' : Cu.plate === 'frame' ? 'Use this frame' : 'Open image…', 'plate', () => this.app.plate(Cu.plate));
-      pr.append(Object.assign(document.createElement('span'), { className: 'fileName', textContent: tools.plateText || 'No clean plate' }));
-      cut.append(pr);
-      num(cut, 'cutout.bgdiff.threshold', 'Threshold', 0, 1, 0.005, 0.12);
-      num(cut, 'cutout.bgdiff.softness', 'Softness', 0, 0.5, 0.005, 0.06);
-      num(cut, 'cutout.bgdiff.lightTol', 'Light tolerance', 0, 1, 0.01, 0.5);
-      num(cut, 'cutout.bgdiff.shadow', 'Shadow', 0, 1, 0.01, 0);
-    }
-    sub('Chroma key');
-    bool(cut, 'cutout.chroma.on', 'Use');
-    if (Cu.chroma.on) {
-      const row = document.createElement('div');
-      row.className = 'setting color';
-      row.dataset.key = 'cutout.chroma.key';
-      const lab = Object.assign(document.createElement('label'), { textContent: 'Key colour' });
-      const inp = Object.assign(document.createElement('input'), { type: 'color', value: Cu.chroma.key });
-      inp.addEventListener('input', () => this.app.change('cutout.chroma.key', inp.value));
-      row.setValue = (v) => (inp.value = v);
-      const tr = Object.assign(document.createElement('div'), { className: 'toolRow' });
-      btn(tr, 'Pick', 'pick', () => this.app.setTool('pick'), tools.tool === 'pick');
-      row.append(lab, inp, tr);
-      add(cut, row);
-      num(cut, 'cutout.chroma.tolerance', 'Tolerance', 0, 0.5, 0.005, 0.08);
-      num(cut, 'cutout.chroma.softness', 'Softness', 0, 0.5, 0.005, 0.05);
-      num(cut, 'cutout.chroma.spill', 'Spill', 0, 1, 0.01, 0.5);
-    }
-    sub('Luma key');
-    bool(cut, 'cutout.luma.on', 'Use');
-    if (Cu.luma.on) {
-      num(cut, 'cutout.luma.low', 'Low', 0, 1, 0.005, 0.7);
-      num(cut, 'cutout.luma.high', 'High', 0, 1, 0.005, 1);
-      num(cut, 'cutout.luma.softness', 'Softness', 0, 0.5, 0.005, 0.05);
-      bool(cut, 'cutout.luma.invert', 'Invert');
-    }
-    add(cut, segmented({ key: 'cutout.combine', label: 'Combine', options: [['union', 'Union'], ['intersect', 'Intersect']], value: Cu.combine, onChange: on('cutout.combine') }));
-    const manual = !Cu.bgdiff.on && !Cu.chroma.on && !Cu.luma.on && !Cu.import.on;
-    if (manual) cut.append(Object.assign(document.createElement('p'), { className: 'note manualNote', textContent: 'Manual: no method is on. The subject is the area that you paint with Always subject.' }));
-    sub('Refine by hand (matte)');
-    const mr = Object.assign(document.createElement('div'), { className: 'toolRow' });
-    btn(mr, 'Always subject', 'always', () => this.app.setTool('always'), tools.tool === 'always');
-    btn(mr, 'Never subject', 'never', () => this.app.setTool('never'), tools.tool === 'never');
-    btn(mr, 'Erase', 'erase', () => this.app.setTool('erase'), tools.tool === 'erase');
-    cut.append(mr);
-    const mr2 = Object.assign(document.createElement('div'), { className: 'toolRow' });
-    btn(mr2, 'Show cutout', 'overlay', () => this.app.toggleOverlay && this.app.toggleOverlay(), tools.overlay);
-    btn(mr2, 'Undo stroke', 'undoStroke', () => this.app.undoStroke && this.app.undoStroke()).disabled = !tools.undoCount;
-    btn(mr2, 'Clear', 'clearMatte', () => this.app.clearMatte());
-    cut.append(mr2);
-    cut.append(Object.assign(document.createElement('p'), { className: 'note', textContent: 'Paint on the preview: the background is dark, Always is green, Never is red. [ and ] change the brush size.' }));
-    add(cut, slider({ key: 'tools.brushSize', label: 'Brush size', min: 2, max: 400, step: 1, value: tools.brush ? tools.brush.size : 40, def: 40, unit: 'px', onChange: (v) => (tools.brush.size = v) }));
-    add(cut, slider({ key: 'tools.brushHardness', label: 'Hardness', min: 0, max: 1, step: 0.01, value: tools.brush ? tools.brush.hardness : 0.7, def: 0.7, onChange: (v) => (tools.brush.hardness = v) }));
-    sub('Clean up');
-    num(cut, 'cutout.open', 'Open', 0, 16, 1, 0, 'px');
-    num(cut, 'cutout.close', 'Close', 0, 16, 1, 0, 'px');
-    num(cut, 'cutout.fillHoles', 'Fill holes', 0, 20, 0.1, 0, '%');
-    bool(cut, 'cutout.keepLargest', 'Keep largest');
-    num(cut, 'cutout.grow', 'Grow / shrink', -32, 32, 1, 0, 'px');
-    num(cut, 'cutout.smooth', 'Temporal smooth', 0, 0.95, 0.01, 0);
-    bool(cut, 'cutout.hysteresis', 'Hysteresis');
-    if (Cu.hysteresis) {
-      num(cut, 'cutout.tLow', 'Off below', 0, 1, 0.01, 0.35);
-      num(cut, 'cutout.tHigh', 'On above', 0, 1, 0.01, 0.65);
-    }
-    num(cut, 'cutout.refine', 'Edge refine', 0, 16, 1, 0, 'px');
-    if (Cu.refine > 0) num(cut, 'cutout.refineSens', 'Edge softness', 0.01, 0.5, 0.01, 0.1);
-    num(cut, 'cutout.feather', 'Feather', 0, 32, 0.5, 0, 'px');
-    sub('Mask import');
-    const ir = Object.assign(document.createElement('div'), { className: 'toolRow' });
-    btn(ir, 'Open mask video…', 'importMask', () => this.app.importMask());
-    if (Cu.import.name) btn(ir, 'Remove', 'removeMask', () => this.app.removeMask());
-    ir.append(Object.assign(document.createElement('span'), { className: 'fileName', textContent: Cu.import.name || 'No mask video' }));
-    cut.append(ir);
-    if (Cu.mode === 'overlay' || Cu.mode === 'scan') {
-      const Sb = S.subject;
-      const sl = sec('subject', 'Subject layer');
-      add(sl, select({ key: 'subject.blend', label: 'Blend mode', options: BLEND_MODES, value: Sb.blend, onChange: on('subject.blend') }));
-      add(sl, slider({ key: 'subject.opacity', label: 'Opacity', min: 0, max: 1, step: 0.01, value: Sb.opacity, def: 1, onChange: on('subject.opacity') }));
-      num(sl, 'subject.grow', 'Grow / shrink', -32, 32, 1, 0, 'px');
-      num(sl, 'subject.feather', 'Feather', 0, 32, 0.5, 0, 'px');
-      num(sl, 'subject.outline', 'Outline', 0, 32, 1, 0, 'px');
-      if (Sb.outline > 0) {
-        const row = document.createElement('div');
-        row.className = 'setting color';
-        row.dataset.key = 'subject.outlineColor';
-        const inp = Object.assign(document.createElement('input'), { type: 'color', value: Sb.outlineColor });
-        inp.addEventListener('input', () => this.app.change('subject.outlineColor', inp.value));
-        row.setValue = (v) => (inp.value = v);
-        row.append(Object.assign(document.createElement('label'), { textContent: 'Outline colour' }), inp);
-        add(sl, row);
-      }
     }
 
     // Composite (§10): Replace shows the effect as it is; Blend puts it on the original.
@@ -362,7 +235,7 @@ export class Inspector {
     if (S.mode === 'timemap') add(look, slider({ key: 'look.offset', label: 'Spatial offset', min: 0, max: 64, step: 0.5, value: L.offset, def: 0, unit: 'px', onChange: on('look.offset') }));
     if (S.mode === 'timemap' && L.offset > 0) add(look, slider({ key: 'look.offsetAngle', label: 'Offset angle', min: 0, max: 360, step: 1, value: L.offsetAngle, def: 0, unit: '°', onChange: on('look.offsetAngle') }));
 
-    this.tabBar([['presets', 'Presets'], ['mode', 'Mode'], ['map', S.mode === 'timemap' ? 'Map' : 'Source'], ['time', 'Time'], ['cutout', 'Cutout'], ['mix', 'Mix'], ['look', 'Look']]);
+    this.tabBar([['presets', 'Presets'], ['mode', 'Mode'], ['map', S.mode === 'timemap' ? 'Map' : 'Source'], ['time', 'Time'], ['mix', 'Mix'], ['look', 'Look']]);
   }
 
   // The narrow layout: tabs for the sections (plan §12.3).
@@ -387,10 +260,10 @@ export class Inspector {
     const p = (text, cls = 'note') => Object.assign(document.createElement('p'), { className: cls, textContent: text });
     const m = sec('mosh', 'Mosh');
     const sl = S.slitscan;
-    const blocked = kind === 'slitscan' && (sl.source === 'edge' || S.cutout.mode === 'scan' || !sl.time);
+    const blocked = kind === 'slitscan' && !sl.time;
     bool(m, `${kind}.mosh`, kind === 'timemap' ? 'Mosh' : 'Mosh trail');
     if (blocked) {
-      m.append(p('The Mosh trail works with the Line source and Time On.'));
+      m.append(p('The Mosh trail works with Time On.'));
       return;
     }
     m.append(p(kind === 'timemap'
@@ -465,7 +338,6 @@ export class Inspector {
   // Show the values of the settings (after a change from outside).
   refresh(settings) {
     for (const [key, row] of Object.entries(this.rows)) {
-      if (key.startsWith('tools.')) continue;
       const v = getPath(settings, key);
       if (row.classList.contains('curve')) {
         row.setValue(v);

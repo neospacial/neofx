@@ -10,7 +10,6 @@ const COMPOSITE_GLSL = "@GLSL:gpu/glsl/composite.glsl";
 const AGE_GLSL = "@GLSL:gpu/glsl/age.glsl";
 const ROW_FRAG = "@GLSL:gpu/glsl/slitrow.frag";
 const SCAN_FRAG = "@GLSL:gpu/glsl/slitscan.frag";
-const SUBJECT_GLSL = "@GLSL:gpu/glsl/subject.glsl";
 const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
 const VIEWS = { result: 0, original: 1, map: 2 };
 
@@ -19,7 +18,7 @@ export class Slit {
     this.e = engine;
     const gl = (this.gl = engine.gl);
     this.rowProg = program(gl, QUAD_VERT, `#version 300 es\n${ROW_FRAG}`);
-    this.scan = program(gl, QUAD_VERT, `${HEAD}${STORE_GLSL}\n${COMPOSITE_GLSL}\n${SUBJECT_GLSL}\n${AGE_GLSL}\n${SCAN_FRAG}`);
+    this.scan = program(gl, QUAD_VERT, `${HEAD}${STORE_GLSL}\n${COMPOSITE_GLSL}\n${AGE_GLSL}\n${SCAN_FRAG}`);
     this.hist = this.rowsTex = this.Stex = this.stY = this.stC = null;
     this.H = 0;
     this.rowFrame = null;
@@ -186,11 +185,6 @@ export class Slit {
   analysisFrame(index, frame) {
     const e = this.e;
     e.putYuv(frame, this.stY, this.stC, 0);
-    if (e.edgeActive()) {
-      e.edge.update();
-      e.edge.addFrame(index, { Y: this.stY, C: this.stC, layer: 0 });
-      return;
-    }
     this.update();
     if (this.active()) this.writeRow(index, this.stY, this.stC, 0);
   }
@@ -208,13 +202,7 @@ export class Slit {
     const e = this.e;
     const s = e.settings;
     const sl = s.slitscan;
-    const edge = e.edgeActive();
     this.update();
-    if (edge) {
-      e.edge.update();
-      e.edge.drawTrail(index);
-      gl.viewport(0, 0, e.w, e.h);
-    }
     const g = this.geo;
     const p = this.scan;
     gl.useProgram(p.prog);
@@ -240,17 +228,7 @@ export class Slit {
     gl.uniform1f(p.u.u_c, g.c);
     gl.uniform1f(p.u.u_len, this.len);
     gl.uniform1i(p.u.u_H, this.H);
-    gl.uniform1i(p.u.u_M, edge ? e.edge.M : this.M);
-    gl.uniform1i(p.u.u_edge, edge ? 1 : 0);
-    if (edge) e.edge.uniforms(p);
-    else {
-      // The edge samplers on their own units also when not used: two samplers of different types
-      // (isampler2D, sampler2D) on one unit make the draw fail.
-      gl.uniform1i(p.u.u_trail, 10);
-      gl.uniform1i(p.u.u_epos, 11);
-      gl.uniform1i(p.u.u_ecol, 12);
-      gl.uniform1i(p.u.u_eframes, 13);
-    }
+    gl.uniform1i(p.u.u_M, this.M);
     // The trail shape: twist, drift, spread, wave.
     const wp = sl.warp || {};
     const diag = Math.hypot(e.w, e.h);
@@ -268,8 +246,7 @@ export class Slit {
     gl.uniform1i(p.u.u_timeOn, sl.time ? 1 : 0);
     gl.uniform1i(p.u.u_sharp, sl.sampling === 'blend' ? 0 : 1);
     gl.uniform1i(p.u.u_view, VIEWS[s.view] ?? 0);
-    e.compositeUniforms(p, s, edge ? e.edge.M : this.M);
-    e.mask.subjectUniforms(p, s.cutout.mode === 'overlay' || s.cutout.mode === 'scan');
+    e.compositeUniforms(p, s, this.M);
     drawQuad(gl);
   }
 }

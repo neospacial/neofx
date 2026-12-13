@@ -3,32 +3,32 @@
 neofx is a video effect app in one standalone HTML file. It makes time distortion effects:
 
 - **Time Map** — a greyscale map gives each pixel a delay in frames. Black = the current frame, white = the maximum delay.
-- **Slit Scan** — a 1 px source line (or the edge of the subject) repeats in one direction. Pixels get older as their distance from the line increases.
+- **Slit Scan** — a 1 px source line repeats in one direction. Pixels get older as their distance from the line increases.
 - **Mosh** (in both modes) — the datamosh of [neomosh](https://github.com/neospacial/neomosh) (its H.264 encoder and decoder) combined with the effect: with no I-frames, the motion and the changes (the P-frames) of the video are applied to the picture of the frame before. **Moshed Time Map**: each 16 × 16 block takes the P-frame of its own delayed time. **Mosh trail** (Slit Scan): the P-frames of the video datamosh the trail.
 
 The app uses only browser APIs (WebCodecs, WebGL2, Workers, WebAssembly). It has no libraries and makes no network requests, so it works offline and from GitHub Pages. The export is an MP4 (H.264) file with the original audio copied.
 
-> Status: v0.1.0, **all 12 phases done** (see `neofx-plan-v0.1.0.md` §14): the build, the MP4/MOV reader and muxer, frame-exact seek and playback, the GPU frame store, **Time Map** with the full map library and Loop pixels, the **compositor**, **Slit Scan** (line and subject edge), the **cutout**, the **export**, the **UI** (desktop and phone layouts, presets, undo, randomize, the curve editor, the keyboard), and the **performance test** with the device results below (phase 12). The device rows of the results table are filled in from the in-app test on each device.
+> Status: v0.1.0, **all 12 phases done** (see `neofx-plan-v0.1.0.md` §14): the build, the MP4/MOV reader and muxer, frame-exact seek and playback, the GPU frame store, **Time Map** with the full map library and Loop pixels, the **compositor**, **Slit Scan**, **Mosh** in both modes, the **export**, the **UI** (desktop and phone layouts, presets, undo, randomize, the curve editor, the keyboard), and the **performance test** with the device results below (phase 12). The device rows of the results table are filled in from the in-app test on each device.
 
 ## How to use
 
 1. Open `dist/neofx-v0.1.0.html` (or `index.html` on GitHub Pages) in desktop Chrome or Chrome on Android. The start screen shows an example of each mode.
 2. Drop an MP4 or MOV file on the page, or touch **Open** (on iPhone / iPad: touch a video in the photo picker). A large file can take some seconds to open: the preview shows "Opening …" until it is ready.
-3. Select the **Mode** (Time Map or Slit Scan) and change the settings in the inspector (on a phone: the tabs **Mode · Map · Time · Cutout · Mix · Look** in the sheet under the preview; drag the handle of the sheet up to make it taller). Settings that do not apply are hidden. Double-click (double-tap) a label to reset the setting. On a phone, a long press on a slider and then a drag moves the value in fine steps (×0.1).
+3. Select the **Mode** (Time Map or Slit Scan) and change the settings in the inspector (on a phone: the tabs **Presets · Mode · Map · Time · Mix · Look** in the sheet under the preview; drag the handle of the sheet up to make it taller). Settings that do not apply are hidden. Double-click (double-tap) a label to reset the setting. On a phone, a long press on a slider and then a drag moves the value in fine steps (×0.1).
 4. Play, step, and scrub with the transport and the timeline strip. Playback has the sound of the video (AAC or Opus); the speaker button in the top bar mutes it (the choice stays in the browser). It is off, with the reason in its tooltip, when the video has no sound or the browser cannot decode it. **In** and **Out** set a range; **Loop** plays it again and again.
 5. Touch **Export** for the MP4 file.
 
-**Views** (above the preview): **Result**, **Original**, **Split** (drag the divider: the original on the left, the result on the right), **Mask**, **Map** (the Time Map in grey, or the age of Slit Scan as heat colours). **Fit** and **100%** set the zoom; the mouse wheel zooms at the pointer; drag with the middle button or with Space held to move the picture; on a touch screen, two fingers zoom and move it (one finger is for the tool: the line, the brush, the eyedropper).
+**Views** (above the preview): **Result**, **Original**, **Split** (drag the divider: the original on the left, the result on the right), **Map** (the Time Map in grey, or the age of Slit Scan as heat colours). **Fit** and **100%** set the zoom; the mouse wheel zooms at the pointer; drag with the middle button or with Space held to move the picture; on a touch screen, two fingers zoom and move it (one finger moves the line of the Slit Scan).
 
-**Presets** (the first section of the inspector, its own tab on a phone; the **Presets** button in the top bar, or the ⋯ menu, opens it): **Randomize all**, **Reset to defaults**, 57 built-in looks (30 Time Map, 19 Slit Scan, 8 Mosh; the group of the mode in use comes first), **Save preset** and **Load preset**. Save writes a `.neofx.json` file (with an image map and the garbage matte in it); Load reads one. A video map or a mask video is stored by its file name: the app asks you to open the file. The last settings also stay in the browser.
+**Presets** (the first section of the inspector, its own tab on a phone; the **Presets** button in the top bar, or the ⋯ menu, opens it): **Randomize all**, **Reset to defaults**, 50 built-in looks (28 Time Map, 14 Slit Scan, 8 Mosh; the group of the mode in use comes first), **Save preset** and **Load preset**. Save writes a `.neofx.json` file (with an image map in it); Load reads one. A video map is stored by its file name: the app asks you to open the file. The last settings also stay in the browser.
 
-**Randomize all** sets safe random values in the sections of the mode; the lock of a section keeps it, the dice of a section changes only that section. Each look has a number (its seed). **Reset to defaults** sets every setting back to its default (the view, an imported mask video, and the loaded map files stay); it is one undo step. **Undo** / **Redo** (↶ ↷, Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z) go back and forward through the setting changes; a slider drag is one change.
+**Randomize all** sets safe random values in the sections of the mode; the lock of a section keeps it, the dice of a section changes only that section. Each look has a number (its seed). **Reset to defaults** sets every setting back to its default (the view and the loaded map files stay); it is one undo step. **Undo** / **Redo** (↶ ↷, Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z) go back and forward through the setting changes; a slider drag is one change.
 
-**Loop pixels** (Time Map and Slit Scan, in the Time section; it was called Perfect loop): a pixel that needs a frame from before the start of the video (or of the In – Out range) shows the frame from the end of it instead of black, so the result loops without a cut. Time Map: the delayed pixels of the first frames; the Max delay is at most the loop length − 1. Slit Scan: the old part of the trail of the first frames (Sharp and Blend sampling; the history of the analysis pass holds every frame, up to 4096). With the Subject edge source, the edge history holds the last 512 frames of the analysis: in a longer video, the end of the loop can be missing there. It works in the preview with **Loop** on and in the export. It does not apply to Datamosh. Old saved settings and preset files with Perfect loop on get Loop pixels on.
+**Loop pixels** (Time Map and Slit Scan, in the Time section; it was called Perfect loop): a pixel that needs a frame from before the start of the video (or of the In – Out range) shows the frame from the end of it instead of black, so the result loops without a cut. Time Map: the delayed pixels of the first frames; the Max delay is at most the loop length − 1. Slit Scan: the old part of the trail of the first frames (Sharp and Blend sampling; the history of the analysis pass holds every frame, up to 4096). It works in the preview with **Loop** on and in the export. It is off while Mosh is on. Old saved settings and preset files with Perfect loop on get Loop pixels on.
 
 **Curves** (Map adjust curve, Slit Scan rate curve, decay curve): drag a point; click on the line to add one; double-click (or long press) a point to remove it; or use a preset (Linear, Ease in, Ease out, S-curve, Step).
 
-Keyboard (desktop): Space play/pause; ← / → one frame; Shift+← / → 10 frames; Home / End; I / O set In / Out (the loop and export range; the transport has no In / Out buttons); J play backward, K stop, L play; hold \ to show the original; M the Mask view; [ / ] the brush size; Ctrl/Cmd+Z undo, Shift+Ctrl/Cmd+Z redo; Ctrl/Cmd+E export.
+Keyboard (desktop): Space play/pause; ← / → one frame; Shift+← / → 10 frames; Home / End; I / O set In / Out (the loop and export range; the transport has no In / Out buttons); J play backward, K stop, L play; hold \ to show the original; Ctrl/Cmd+Z undo, Shift+Ctrl/Cmd+Z redo; Ctrl/Cmd+E export.
 
 While a slider moves, the preview shows the newest value: settings changes that come faster than the GPU renders are joined (the ones between are not rendered).
 
@@ -45,7 +45,7 @@ A greyscale map gives each pixel a delay. Black = the current frame. White = the
 | Frame blend | On / Off. On: a delay between two frames mixes them (no steps on smooth gradients) | On |
 | Map source | Built-in / Image / Video | Built-in: Linear |
 
-**Built-in maps** (each with its own parameters; the grid in the inspector shows a thumbnail of each one): Linear, Mirrored, Radial, Angular, Spiral, Diamond / Box, Four corners, Stripes, Sine waves, Rings, Checkerboard, Value noise (fBm), Ridged noise, Cellular (Worley), Voronoi cells, Random blocks, Random rows / columns, Bayer dither, Video luminance (the luma of the current frame: bright = old), and Motion (the change between frames: moving areas = old). Subject mask and Subject distance need the cutout (a later version).
+**Built-in maps** (each with its own parameters; the grid in the inspector shows a thumbnail of each one): Linear, Mirrored, Radial, Angular, Spiral, Diamond / Box, Four corners, Stripes, Sine waves, Rings, Checkerboard, Value noise (fBm), Ridged noise, Cellular (Worley), Voronoi cells, Random blocks, Random rows / columns, Bayer dither, Video luminance (the luma of the current frame: bright = old), and Motion (the change between frames: moving areas = old).
 
 **Image map** (PNG, JPEG, WebP) and **video map** (MP4, MOV): converted to luma (BT.709). Fit: **Fill** (cover and crop), **Fit** (contain; the empty area has the Outside value), **Stretch**. Transform: position, scale, rotation, flip. A video map is frame-locked: map frame = source frame × Speed + Offset, with **Loop**, **Hold last**, or **Ping-pong** at the end. It is decoded once when you open it (at most 540 px on the short side, 256 MB).
 
@@ -61,7 +61,6 @@ Drag the line on the preview: the centre point moves it, the round handle turns 
 
 | Setting | Values | Default |
 |---|---|---|
-| Source | Line / Subject edge | Line |
 | Line x, y | 0–1 (a point on the line) | 0.5, 0.5 |
 | Line angle | 0–360° (90° = vertical) | 90° (the scan goes to the right) |
 | Flip direction | On / Off | Off |
@@ -82,11 +81,9 @@ Drag the line on the preview: the centre point moves it, the round handle turns 
 | Spread | −0.9 … 4: the trail gets wider (or narrower) with the distance | 0 |
 | Wave | 0 … 300 px, with a Wave length (px) and a Wave speed (px/frame: the wave moves away from the line) | 0 |
 
-With the Subject edge source, the same settings bend the trails about the frame centre (the subject on top does not move). The presets **Twisted scan** and **Wavy ribbon** use them.
+The presets **Twisted scan** and **Wavy ribbon** use them.
 
-**Subject edge source** (needs the cutout): all the edge pixels of the subject are the source, so the source moves with the subject. Set the **Edge direction** (0° = to the right) with the round handle on the preview. In each row of the direction, the places where the subject ends (up to 4) emit a trail with the colour of the last subject pixel; the trail of one frame joins to the trail of the frame before when their edges are nearer than the **Join limit** (default 8 px). Where trails cross, the youngest pixel wins. Time Off: the edge colour repeats to the end of the row. The Max age of the edge source (default 120 frames, at most 512) is also limited by the GPU time of the trail (target 20 ms at the preview resolution); the inspector shows the limit.
-
-The age at a distance s is A(s), the inverse of S(a) = ∫ rate. The trail needs the line of every frame of the video. The **analysis pass** decodes the full video in the background for that, once for each video: when the frame store can hold every frame of the video (the status bar shows its size), the pass keeps them there, and each later line, Subject edge setting, preset or mode change makes its history from the frames on the GPU at once, with no new pass. A video longer than the store needs a pass for each new line; a return to a line that had one (a preset you used before) takes its history from a cache of the last lines (up to a quarter of the store budget, 96 MB at most). The history is one row for each frame, up to 4096 frames; the status bar shows "Analysis N %". Until the pass ends, the trail uses the rows that are there (the frames in the frame store at once); the other rows are black. A new Preview resolution or an export makes a new frame store: then the video is analysed again. The **Map** view shows the age as heat colours.
+The age at a distance s is A(s), the inverse of S(a) = ∫ rate. The trail needs the line of every frame of the video. The **analysis pass** decodes the full video in the background for that, once for each video: when the frame store can hold every frame of the video (the status bar shows its size), the pass keeps them there, and each later line, preset or mode change makes its history from the frames on the GPU at once, with no new pass. A video longer than the store needs a pass for each new line; a return to a line that had one (a preset you used before) takes its history from a cache of the last lines (up to a quarter of the store budget, 96 MB at most). The history is one row for each frame, up to 4096 frames; the status bar shows "Analysis N %". Until the pass ends, the trail uses the rows that are there (the frames in the frame store at once); the other rows are black. A new Preview resolution or an export makes a new frame store: then the video is analysed again. The **Map** view shows the age as heat colours.
 
 ## Mosh (Time Map and Slit Scan)
 
@@ -96,7 +93,7 @@ The first time Mosh is on, a **mosh analysis** pass encodes the video once with 
 
 **Moshed Time Map** (Mosh in the Time Map): each 16 × 16 block of the picture takes the P-frame of its own delayed time t − d (the map at the block centre) and applies it to the picture of the frame before, with no I-frame. With one delay everywhere this is the plain Time Map (the delayed video). Where the delay changes across the picture, the motion drags the picture of one time into the blocks of another: the mosh. So the effect depends on the map and on the motion of the video: a radial map on a panning shot moshes much more than stripes along the direction of the pan. A block whose time is before the second frame of the video shows the plain Time Map (black, then the first frame). Loop pixels is off while Mosh is on.
 
-**Mosh trail** (Mosh in the Slit Scan, the Line source with Time On): each frame, the P-frame of the video is applied to the slit scan of the frame before (the whole picture is the reference), then the trail moves on by one frame (with the rate and the trail shape) and the new line goes in. The trail is datamoshed by the motion of the video; on a still video it is the plain trail. A strong twist turns parts of the trail from outside the picture into it: the moshed picture has no pixels there (the edge repeats).
+**Mosh trail** (Mosh in the Slit Scan, with Time On): each frame, the P-frame of the video is applied to the slit scan of the frame before (the whole picture is the reference), then the trail moves on by one frame (with the rate and the trail shape) and the new line goes in. The trail is datamoshed by the motion of the video; on a still video it is the plain trail. A strong twist turns parts of the trail from outside the picture into it: the moshed picture has no pixels there (the edge repeats).
 
 | Setting | Values | Default |
 |---|---|---|
@@ -110,30 +107,13 @@ The first time Mosh is on, a **mosh analysis** pass encodes the video once with 
 | Heal | Off, Low, High (some blocks are new pictures: a partial mosh) | Low |
 | Denoise | Off, Low, High | Low |
 
-The composite, the look (tint, brightness) and the cutout apply on top. **Default look** sets the encoder look back. The 8 presets of the **Mosh** group use it.
+The composite and the look (tint, brightness) apply on top. **Default look** sets the encoder look back. The 8 presets of the **Mosh** group use it.
 
 The moshed picture depends on all the frames before it, so the frames are made in order: in playback and in the export one after the other (the export starts at the first frame of its range); after a seek or a step back, from 30 frames before (the preview after a seek is then very near the playback: in the test, a mean difference of 0.8 of 255). The mosh is made on the CPU (the WebAssembly codec in the GPU worker), about 4 ms for each frame at 480p for the blocks; with Refresh, or for the Mosh trail, the GPU picture is read back each frame.
 
 Old saved settings and preset files of the removed Datamosh mode open as the Time Map with Mosh on and their look.
 
-## Cutout
-
-The cutout finds the subject without a machine-learning model. It is made for footage from a tripod. **Overlay** puts the subject (the current frame, not changed by the effect) on top of the effect, in Mode 1 and Mode 2. **Scan object** (Mode 2 only): the background is the original video, the effect is the trail of the subject edge (always blended on the original), and the subject is on top. The **Mask** view (or the M key) shows the mask in white. The Subject mask and Subject distance maps of Mode 1 also use it.
-
-Mask pipeline, in this order:
-
-1. **Methods** (each on or off, combined with Union or Intersect):
-   - **Background difference** against a **clean plate**: **Auto** (the median of 31 frames over the video; it is made when you first need it), **This frame**, or an **Image** of the empty scene. Threshold, softness, light tolerance (a lower weight for brightness changes), shadow suppression.
-   - **Chroma key**: the key colour (**Pick** it on the preview), tolerance, softness, spill suppression (on the subject layer).
-   - **Luma key**: low, high, softness, invert.
-   - Or a **mask video** (Mask import): a black-and-white video, one frame for each source frame. It replaces the methods. The mask frames stay on the GPU in a memory budget (256 MB on desktop, less on phones): a long mask video is kept at a smaller size, and the frames after the texture layer limit of the GPU use the last mask.
-2. **Refine by hand (matte)**: paint **Always subject** / **Never subject** / **Erase** on the preview (brush size, hardness; **[** and **]** change the size). While a brush is the tool (or with **Show cutout**), the preview shows the cutout: the background dark and violet, Always in green, Never in red. **Undo stroke** (or Ctrl/Cmd+Z while a brush is the tool) takes back the last strokes (up to 8, also a Clear). The matte is the same for the full video. **Manual mode**: with no method on, the subject is the area painted with Always subject.
-3. **Clean up**: Open (removes small spots), Close (fills small gaps), Fill holes (enclosed areas smaller than a part of the frame), Keep largest region.
-4. **Grow / shrink** (−32 … 32 px), **Temporal smooth** (a mix with the mask of the previous frame) with **Hysteresis**, **Edge refine** (0 … 16 px), **Feather**.
-
-**Edge refine** moves the mask edge to the edge of the subject in the picture. In a band of the given radius about the mask edge, each pixel goes to the subject or to the background by its colour: nearer to the colours of the sure subject near it, or to those of the sure background. **Edge softness** sets how soft the new edge is. It corrects a mask that is a little too large or too small (in the test video, a mask grown by 5 px goes from IoU 0.68 to 0.99). Where the subject and the background have the same colour, the mask stays as it is.
-
-**Subject layer** (Overlay): blend mode, opacity, its own grow / shrink and feather, an outline (width and colour).
+The subject cutout (and with it the Subject edge source, the Subject mask and Subject distance maps, and the Mask view) was removed. Old settings and preset files load without it: a subject map becomes Radial, the Mask view the Result, the edge source the line.
 
 ## Composite and Look
 
@@ -180,7 +160,7 @@ Input: MP4 and MOV only (not fragmented). Output: MP4, H.264 (WebCodecs `VideoEn
 
 ## GPU resets
 
-A browser can take the GPU context back (most often when the device is short of memory, or for a tab that was in the background on iOS). The app then makes a new GPU context by itself and puts back the edit: the frame store (with half of the memory budget, so a reset for memory is less likely again), the settings, the image or video map, the mask video, the clean plate, the garbage matte, and the frame on the preview. A message says so. An export that the reset stops ends with a clear error (start it again, at a lower resolution). After three resets in two minutes, the message advises a lower Preview resolution or a shorter Max delay. When the tab comes back from the background, the app checks the GPU and draws the frame again.
+A browser can take the GPU context back (most often when the device is short of memory, or for a tab that was in the background on iOS). The app then makes a new GPU context by itself and puts back the edit: the frame store (with half of the memory budget, so a reset for memory is less likely again), the settings, the image or video map, the mosh analysis, and the frame on the preview. A message says so. An export that the reset stops ends with a clear error (start it again, at a lower resolution). After three resets in two minutes, the message advises a lower Preview resolution or a shorter Max delay. When the tab comes back from the background, the app checks the GPU and draws the frame again.
 
 ## Performance (device tests, plan §13.4)
 
@@ -198,16 +178,13 @@ The container row is a floor, not a target: it has no GPU, so every shader and t
 ## Known limits
 
 - Fragmented MP4 files are not supported.
-- Mosh: the blocks are 16 × 16 px of the Mosh size (the delay of a block is the map at its centre). The moshed picture is made in order from frame to frame: a seek makes it from 30 frames before (nearly, not exactly, the picture of the playback). Loop pixels is off while Mosh is on. The Mosh trail needs the Line source and Time On.
+- Mosh: the blocks are 16 × 16 px of the Mosh size (the delay of a block is the map at its centre). The moshed picture is made in order from frame to frame: a seek makes it from 30 frames before (nearly, not exactly, the picture of the playback). Loop pixels is off while Mosh is on. The Mosh trail needs Time On.
 - An In – Out export starts the audio at the first whole audio packet at or after In (up to one packet, about 20 ms, later than the video).
 - HDR input (for example HLG from a phone) is shown and exported as SDR with the colour conversion of the browser.
 - Audio pass-through supports AAC (`mp4a`) and Opus.
 - Open-GOP files (keyframes that are not IDR) seek more slowly: Chrome's decoder must start at an IDR frame.
 - The slit history holds at most 4096 frames (and the GPU texture size limit). In a longer video, a seek far back shows black trails until the frames play again.
-- The Subject edge source needs float render targets (EXT_color_buffer_float), which current Chrome has.
-- The cutout is made for a camera that does not move. Temporal smooth and hysteresis use the mask of the previous frame: they apply in playback (and export), not to a single seek.
-- Grow / shrink and the outline use a square kernel: corners grow a little more than round edges.
-- Undo covers the settings, not the painted matte, the clean plate, or the custom map files.
+- Undo covers the settings, not the custom map files.
 - A GPU reset during an export stops the export (the preview is restored; start the export again).
 - A video map keeps at most 256 MB of frames; a longer map video holds its last frame that fits.
 - Without float render targets, the map has 8-bit precision: with a long Max delay, the delays have steps of Max delay / 255 frames.
@@ -240,9 +217,8 @@ The last command writes the test videos (plan §13.1) to `samples/`. The tests m
 
 | Folder | Content |
 |---|---|
-| `src/app/` | the page, styles, platform checks, `settings.js`, `player.js` (seek, playback clock, store mirror), `gpu-client.js`, `analysis.js` (Mode 2 analysis pass), `export.js` (the export), `preview.js`, `history.js` (undo), `random.js`, `presets.js`, `ui/` (timeline, inspector, widgets, curve editor, layout, start screen, line handles, eyedropper and matte brush, export dialog) |
-| `src/gpu/` | `engine.js` (WebGL2: frame store, upload, Time Map render, compositor), `blend.js` (blend modes), `slit.js` (slit history, analysis rows, Mode 2 render), `mask.js` (cutout mask pipeline, clean plate, matte, subject layer), `edge.js` (subject-edge emitters and trail), `mapgen.js` (map: generate, blur, adjust, thumbnails), `gl.js`, `store.js` (sizes, budget), `gpu-worker.js`, `glsl/` |
-| `src/analysis/` | `cleanplate.js` (median), `regions.js` (fill holes, keep largest), `analysis-worker.js` |
+| `src/app/` | the page, styles, platform checks, `settings.js`, `player.js` (seek, playback clock, store mirror), `gpu-client.js`, `analysis.js` (Mode 2 analysis pass), `export.js` (the export), `preview.js`, `history.js` (undo), `random.js`, `presets.js`, `ui/` (timeline, inspector, widgets, curve editor, layout, start screen, line handles, export dialog) |
+| `src/gpu/` | `engine.js` (WebGL2: frame store, upload, Time Map render, compositor), `blend.js` (blend modes), `slit.js` (slit history, analysis rows, Mode 2 render), `mapgen.js` (map: generate, blur, adjust, thumbnails), `gl.js`, `store.js` (sizes, budget), `gpu-worker.js`, `glsl/` |
 | `src/modes/` | `slit.js` (Mode 2: rate types, S and A, line geometry) |
 | `src/maps/` | `builtin.js` (the map list and parameters), `curve.js` (monotone curves), `mapsource.js` (image and video maps) |
 | `src/mosh/` | Mosh: `codec/` (the H.264 subset of neomosh: encoder, decoder, the WebAssembly kernels as base64; copies, change them in neomosh), `splice.js` (P-frames parsed into block records, and pictures made from the blocks of different P-frames), `mosh-worker.js` (the encoder of the mosh analysis), `look.js` (the mosh settings and size). `src/gpu/moshfx.js` is the mosh in the engine, `src/app/moshpass.js` the analysis pass |

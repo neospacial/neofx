@@ -81,11 +81,6 @@ export class MapGen {
     c.count = Math.max(c.count, i + 1);
   }
 
-  empty2D() {
-    if (!this.empty) this.empty = this.makeTarget(1, 1);
-    return this.empty;
-  }
-
   curve(points) {
     const gl = this.gl;
     const key = JSON.stringify(points);
@@ -106,11 +101,6 @@ export class MapGen {
     const A = map.adjust, an = map.anim;
     const custom = (map.source === 'image' || map.source === 'video') && this.custom && this.custom.count;
 
-    // The subject maps: the mask and the jump flood distance (plan §7.3, §9). Made first: the
-    // distance pass uses its own programs (set before the uniforms of the map program).
-    const mk = e.mask;
-    const subj = map.source === 'builtin' && (map.type === 'subject' || map.type === 'subjectdist') && mk.tex;
-    const dist = subj && map.type === 'subjectdist' ? mk.distance() : null;
     // 1. Generate.
     const g = this.gen;
     this.into(W.raw, w, h);
@@ -125,15 +115,6 @@ export class MapGen {
     gl.uniform1i(g.u.u_custom, 5);
     gl.uniform2f(g.u.u_res, w, h);
     gl.uniform1i(g.u.u_t, t);
-    gl.activeTexture(gl.TEXTURE6);
-    gl.bindTexture(gl.TEXTURE_2D, subj ? mk.tex.out : this.empty2D());
-    gl.uniform1i(g.u.u_mask, 6);
-    gl.activeTexture(gl.TEXTURE7);
-    gl.bindTexture(gl.TEXTURE_2D, dist || this.empty2D());
-    gl.uniform1i(g.u.u_dist, 7);
-    gl.uniform2f(g.u.u_workRes, e.w, e.h);
-    this.into(W.raw, w, h);
-    gl.useProgram(g.prog);
     gl.uniform1i(g.u.u_src, custom ? 1 : 0);
     gl.uniform2f(g.u.u_offset, A.offsetX, A.offsetY);
     gl.uniform2f(g.u.u_tile, Math.max(1, A.tileX), Math.max(1, A.tileY));

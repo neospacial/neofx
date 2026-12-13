@@ -278,7 +278,7 @@ export const tests = [
         // The pixels are the same as after a pass (the Time On check of the turned line is in the other tests).
         const sl = { ...clone(DEFAULTS).slitscan, x: LX, y: 0.5, angle: 90, maxAge: 90, rate: 1 };
         checkAll('from the store, rate 1', await view(page, { x: LX, y: 0.5, angle: 90, maxAge: 90, rate: 1 }, 80), codes, sl, 80, right);
-        // Presets, modes, the cutout mode of the edge source: no new pass.
+        // Presets and modes: no new pass.
         await page.evaluate(async () => {
           const N = window.neofx;
           const wait = () => new Promise((res) => {
@@ -289,19 +289,13 @@ export const tests = [
             await N.pickPreset(N.PRESETS.find((p) => p.id === id));
             await wait();
           }
-          N.change('cutout.bgdiff.on', false);
-          N.change('cutout.luma.on', true);
-          N.change('slitscan.source', 'edge');
+          N.change('mode', 'timemap');
           await wait();
-          N.change('cutout.mode', 'scan');
-          await wait();
-          N.change('cutout.mode', 'overlay');
+          N.change('mode', 'slitscan');
           await wait();
         });
         const passes = await page.evaluate(() => window.__passes);
-        const edge = await page.evaluate(async () => (await window.neofx.gpu.call({ cmd: 'slitStatus' })).edge);
         assert(passes === 0, `${passes} analysis passes after the first one`);
-        assert(edge && edge.filled === 90, `the edge history from the store: ${JSON.stringify(edge)}`);
       });
     },
   },

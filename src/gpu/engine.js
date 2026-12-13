@@ -18,19 +18,10 @@
 //   { cmd: 'thumbs', maps, t, width, height }  map thumbnails (luma bytes)                -> { cmd: 'thumbs', images }
 //   { cmd: 'slitFrame', index, frame, store }  analysis pass: the slit history row of a frame (store: the
 //                                          frame also goes into the frame store, which holds the full video) -> { cmd: 'slit', filled, rows }
-//   { cmd: 'slitRebuild' }                 the history of the current line / edge settings without a decode:
+//   { cmd: 'slitRebuild' }                 the history of the current line without a decode:
 //                                          from the store (when it holds every frame) or the cache of histories
 //                                          -> { cmd: 'slit', filled, rows, done, complete }
 //   { cmd: 'slitStatus' }                                                                   -> { cmd: 'slit', filled, rows }
-//   { cmd: 'plateGrab', frame }            a frame as the store keeps it                   -> { cmd: 'yuv', Y, C }
-//   { cmd: 'plateYuv', Y, C } / { cmd: 'plateImage', bitmap } / { cmd: 'plateFrame', index }
-//                                          the clean plate (plan §9.2)                      -> { cmd: 'plate', ok }
-//   { cmd: 'matteStroke', points, size, hardness, mode } / { cmd: 'matteClear' }  garbage matte -> { cmd: 'matte' }
-//   { cmd: 'matteGet' } -> { pixels, width, height, empty } / { cmd: 'matteSetPixels', pixels, width, height }
-//   { cmd: 'refine', on }                  the cutout overlay on the preview (painting the matte)
-//   { cmd: 'maskImportBegin', width, height, count } / { cmd: 'maskImportFrame', i, frame, rotation } / { cmd: 'maskImportClear' }
-//   { cmd: 'pick', index, u, v }           the colour of frame index at (u, v)              -> { cmd: 'color', rgb }
-//   { cmd: 'readMask', index }             tests: the mask of frame index (bytes, top row first) -> { cmd: 'mask', width, height, pixels }
 //   { cmd: 'caps' }                                                                         -> { cmd: 'caps', ... }
 
 import { createContext, program, texParams, drawQuad } from './gl.js';
@@ -40,9 +31,6 @@ import { isDynamic } from '../maps/builtin.js';
 import { curveTable, CURVE_PRESETS } from '../maps/curve.js';
 import { BLEND_INDEX, DECAY_INDEX, hexRgb } from './blend.js';
 import { Slit } from './slit.js';
-import { Mask } from './mask.js';
-import { Edge } from './edge.js';
-import { usesMask } from '../maps/builtin.js';
 import { MoshFx, PREROLL } from './moshfx.js';
 
 const QUAD_VERT = "@GLSL:gpu/glsl/quad.vert";
@@ -53,7 +41,6 @@ const TIMEMAP_FRAG = "@GLSL:gpu/glsl/timemap.frag";
 const COMPOSITE_GLSL = "@GLSL:gpu/glsl/composite.glsl";
 const AGE_GLSL = "@GLSL:gpu/glsl/age.glsl";
 const COMPTEST_FRAG = "@GLSL:gpu/glsl/comptest.frag";
-const SUBJECT_GLSL = "@GLSL:gpu/glsl/subject.glsl";
 const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
 const VIEWS = { result: 0, original: 1, map: 2 };
 
@@ -68,14 +55,12 @@ export class Engine {
     };
     this.upload = program(gl, QUAD_VERT, UPLOAD_FRAG);
     this.show = program(gl, QUAD_VERT, `#version 300 es\nprecision highp float;\n${STORE_GLSL}\n${SHOW_FRAG}`);
-    this.timemap = program(gl, QUAD_VERT, `${HEAD}${STORE_GLSL}\n${COMPOSITE_GLSL}\n${SUBJECT_GLSL}\n${AGE_GLSL}\n${TIMEMAP_FRAG}`);
+    this.timemap = program(gl, QUAD_VERT, `${HEAD}${STORE_GLSL}\n${COMPOSITE_GLSL}\n${AGE_GLSL}\n${TIMEMAP_FRAG}`);
     this.comptest = null; // made on the first test call
     this.decayTex = gl.createTexture();
     this.decayKey = '';
     this.mapgen = new MapGen(this);
     this.slit = new Slit(this);
-    this.mask = new Mask(this);
-    this.edge = new Edge(this);
     this.mosh = new MoshFx(this);
     this.mapTex = null;
     this.mapKey = '';
@@ -85,7 +70,7 @@ export class Engine {
     gl.bindVertexArray(this.vao);
     this.src = null; // the frames of the store (immutable storage, made for each frame size)
     this.srcKey = '';
-    this.src2 = gl.createTexture(); // other pictures (clean plate, mask and map videos): any size
+    this.src2 = gl.createTexture(); // other pictures (map images and videos): any size
     this.fb = gl.createFramebuffer();
     this.storeY = this.storeC = null;
     this.n = 0;
@@ -129,7 +114,7 @@ export class Engine {
     if (m.cmd === 'read') return this.read();
     if (m.cmd === 'compositeTest') return this.compositeTest(m);
     if (m.cmd === 'slitFrame') {
-      // When the store holds the full video, the frames of the pass go into it: a later line (or edge)
+      // When the store holds the full video, the frames of the pass go into it: a later line
       // is made from the store, with no new decode of the video.
       if (m.store && this.n >= this.frameCount) this.put(m.index, m.frame);
       else this.slit.analysisFrame(m.index, m.frame);
@@ -137,41 +122,10 @@ export class Engine {
     }
     if (m.cmd === 'slitRebuild') return this.slitRebuild();
     if (m.cmd === 'slitStatus') return this.slitStatus();
-    if (m.cmd === 'edgeTest') {
-      this.edge.forceMsPerAge = m.msPerAge || 0; // tests: a slow GPU
-      this.edge.stats = { ms: 0, msPerAge: 0, limit: this.edge.H || 1, renders: 0 };
-      return this.slitStatus();
-    }
-    if (m.cmd === 'plateGrab') return this.mask.grabYuv(m.frame);
-    if (m.cmd === 'plateYuv') return this.rerender({ cmd: 'plate', ok: this.mask.setPlateYuv(m.Y, m.C) });
-    if (m.cmd === 'plateImage') return this.rerender({ cmd: 'plate', ok: this.mask.setPlateImage(m.bitmap) !== false });
-    if (m.cmd === 'plateFrame') return this.rerender({ cmd: 'plate', ok: this.mask.setPlateFrame(m.index) });
-    if (m.cmd === 'matteStroke') return this.rerender((this.mask.stroke(m.points, m.size, m.hardness, m.mode), { cmd: 'matte' }));
-    if (m.cmd === 'matteClear') return this.rerender((this.mask.clearMatte(), { cmd: 'matte' }));
-    if (m.cmd === 'maskImportBegin') return (this.mask.beginImport(m.width, m.height, m.count), { cmd: 'import' });
-    if (m.cmd === 'maskImportFrame') {
-      try {
-        this.mask.importFrame(m.i, m.frame, m.rotation);
-      } finally {
-        m.frame.close();
-      }
-      return { cmd: 'import' };
-    }
-    if (m.cmd === 'maskImportClear') return this.rerender((this.mask.clearImport(), { cmd: 'import' }));
-    if (m.cmd === 'pick') return this.pick(m);
-    if (m.cmd === 'matteGet') return this.mask.matteGet();
-    if (m.cmd === 'matteSet') return this.rerender(this.mask.matteSet(m.bitmap));
-    if (m.cmd === 'matteSetPixels') return this.rerender(this.mask.matteSetPixels(m.pixels, m.width, m.height));
-    if (m.cmd === 'refine') {
-      // The cutout overlay on the preview (while the matte is painted). Not in the export.
-      this.refineView = !!m.on;
-      return this.rerender({ cmd: 'refine', on: this.refineView });
-    }
     if (m.cmd === 'exporting') {
       this.exporting = !!m.on;
       return { cmd: 'exporting', on: this.exporting };
     }
-    if (m.cmd === 'readMask') return this.readMask(m.index);
     if (m.cmd === 'wrap') {
       // Perfect loop on / off (m.cap: the largest delay, the loop length − 1). forget: the store
       // indices change meaning: the store is empty for the shaders.
@@ -279,12 +233,10 @@ export class Engine {
     this.mosh.lastT = null; // (the store is new)
     this.slit.cacheBudget = Math.min(96 * 1048576, Math.floor((m.budget || 0) / 4)); // kept histories of other lines
     const slit = this.slit.configure(w, h, m.frames || 1);
-    this.mask.configure(w, h);
-    this.edge.configure(w, h, m.frames || 1);
     gl.viewport(0, 0, w, h);
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    return { cmd: 'configured', n: this.n, budget, bytes: this.n * frameBytes(w, h), rows: slit.rows, edgeRows: this.edge.H || 0, plate: this.mask.hasPlate };
+    return { cmd: 'configured', n: this.n, budget, bytes: this.n * frameBytes(w, h), rows: slit.rows };
   }
 
   free() {
@@ -363,19 +315,10 @@ export class Engine {
     gl.bindTexture(gl.TEXTURE_2D, this.layersTex);
     this.one[0] = index;
     gl.texSubImage2D(gl.TEXTURE_2D, 0, layer, 0, 1, 1, gl.RED_INTEGER, gl.INT, this.one);
-    if (this.edgeActive()) {
-      this.edge.update();
-      this.edge.addFrame(index, { Y: this.storeY, C: this.storeC, layer });
-    } else if (this.slit.active()) {
+    if (this.slit.active()) {
       this.slit.update();
       this.slit.writeRow(index, this.storeY, this.storeC, layer);
     }
-  }
-
-  // Mode 2 with the Subject edge source (or Scan object), when the GPU has float targets.
-  edgeActive() {
-    const s = this.settings;
-    return !!(s && s.mode === 'slitscan' && (s.slitscan.source === 'edge' || s.cutout.mode === 'scan') && this.edge.tex);
   }
 
   // Every frame of the video is in the store (at its own layer).
@@ -386,18 +329,12 @@ export class Engine {
     return true;
   }
 
-  // The history of the current settings without a decode (see the message list). The edge history is
-  // made from the store in parts (some frames for each call: the mask of each frame is made again), so
-  // the preview is not stopped for long; call again while done is false.
+  // The history of the current line without a decode (see the message list): from the store, when it
+  // holds the video, or the cache of the slit.
   slitRebuild() {
-    let done = true;
+    const done = true;
     let complete = false;
-    if (this.edgeActive()) {
-      const ed = this.edge;
-      ed.update();
-      if (this.allStored()) done = ed.rebuildPart(this.frameCount, this.last.index);
-      complete = ed.filled() >= Math.min(this.frameCount, ed.H);
-    } else if (this.slit.active()) {
+    if (this.slit.active()) {
       this.slit.update();
       complete = this.slit.filled() >= Math.min(this.frameCount, this.slit.H);
     }
@@ -406,20 +343,10 @@ export class Engine {
   }
 
   slitStatus() {
-    const ed = this.edge;
-    return {
-      cmd: 'slit', filled: this.slit.filled(), rows: this.slit.H,
-      edge: ed.tex ? { filled: ed.filled(), rows: ed.H, ms: ed.stats.ms, msPerAge: ed.stats.msPerAge, limit: ed.stats.limit, maxAge: ed.M } : null,
-    };
+    return { cmd: 'slit', filled: this.slit.filled(), rows: this.slit.H };
   }
 
-  // The cutout mask is needed: Cutout on, the Mask view, or a map that uses it.
-  maskNeeded() {
-    const s = this.settings;
-    return s.cutout.mode !== 'off' || s.view === 'mask' || (s.mode === 'timemap' && usesMask(s.map));
-  }
-
-  // Render the last frame again (after a change of the cutout inputs), then give the reply.
+  // Render the last frame again, then give the reply.
   rerender(reply) {
     if (this.n && this.last.index >= 0) this.render(this.last.index, this.last.delay);
     return reply;
@@ -443,37 +370,6 @@ export class Engine {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
-  // The colour of stored frame index at (u, v) (0..1 of the picture), for the eyedropper.
-  pick(m) {
-    const gl = this.gl;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.w, this.h);
-    gl.useProgram(this.show.prog);
-    this.bindStore(this.show);
-    gl.uniform1f(this.show.u.u_layer, this.layerOf(m.index));
-    drawQuad(gl);
-    const x = Math.min(this.w - 1, Math.max(0, Math.floor(m.u * this.w)));
-    const y = Math.min(this.h - 1, Math.max(0, Math.floor(m.v * this.h)));
-    const px = new Uint8Array(4);
-    gl.readPixels(x, this.h - 1 - y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-    this.rerender(null);
-    return { cmd: 'color', rgb: [px[0], px[1], px[2]] };
-  }
-
-  // Tests: the final mask of frame index (bytes, the first row at the top).
-  readMask(index) {
-    const gl = this.gl;
-    this.mask.update(index); // a no-op when the mask of index is there (it keeps the temporal state)
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.mask.tex.out, 0);
-    const px = new Uint8Array(this.w * this.h * 4);
-    gl.readPixels(0, 0, this.w, this.h, gl.RGBA, gl.UNSIGNED_BYTE, px);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    const out = new Uint8Array(this.w * this.h);
-    for (let i = 0; i < out.length; i++) out[i] = px[i * 4];
-    return { cmd: 'mask', width: this.w, height: this.h, pixels: out };
-  }
-
   mapChanged(c) {
     this.mapKey = '';
     return { cmd: 'map', ...(c ? { w: c.w, h: c.h, count: c.count, layers: c.layers } : { count: 0 }) };
@@ -490,7 +386,7 @@ export class Engine {
       mj.map = map;
       mj.text = JSON.stringify(map);
     }
-    const key = mj.text + (isDynamic(map) ? `@${t}` : '') + (usesMask(map) ? this.mask.key : '');
+    const key = mj.text + (isDynamic(map) ? `@${t}` : '');
     if (key === this.mapKey) return;
     this.mapgen.run(map, t, this.mapTex, this.w, this.h);
     this.mapKey = key;
@@ -517,8 +413,7 @@ export class Engine {
   render(index, delay) {
     const gl = this.gl;
     // Split view (plan §12.2): the result, and the original on the left of the divider.
-    const overlay = !!this.refineView && !this.exporting && delay === undefined && !!this.settings;
-    if (!overlay && delay === undefined && this.settings && this.settings.view === 'split') {
+    if (delay === undefined && this.settings && this.settings.view === 'split') {
       const saved = this.settings;
       this.settings = { ...saved, view: 'result' };
       try {
@@ -539,14 +434,9 @@ export class Engine {
     }
     this.last = { index, delay };
     const s0 = this.settings;
-    if (s0 && delay === undefined && (overlay || this.maskNeeded())) this.mask.update(index);
     if (!s0 || s0.mode !== 'slitscan') this.updateMap(index);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.w, this.h);
-    if (overlay || (s0 && delay === undefined && s0.view === 'mask')) {
-      this.mask.render(overlay, index);
-      return;
-    }
     if (delay !== undefined || !this.settings) {
       gl.useProgram(this.show.prog);
       this.bindStore(this.show);
@@ -557,7 +447,7 @@ export class Engine {
     const s = this.settings;
     if (s.mode === 'slitscan') {
       const sl = s.slitscan;
-      const mosh = sl.mosh && sl.time && !this.edgeActive() && this.slit.active() && this.moshSlit(index);
+      const mosh = sl.mosh && sl.time && this.slit.active() && this.moshSlit(index);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, this.w, this.h);
       this.slit.render(index, mosh ? 3 : 0);
@@ -599,7 +489,6 @@ export class Engine {
     const L = s.look;
     const a = (L.offsetAngle * Math.PI) / 180;
     gl.uniform2f(p.u.u_shift, (L.offset * Math.cos(a)) / this.w, (L.offset * Math.sin(a)) / this.h);
-    this.mask.subjectUniforms(p, s.cutout.mode === 'overlay' || s.cutout.mode === 'scan');
     drawQuad(gl);
   }
 
@@ -675,8 +564,7 @@ export class Engine {
   compositeUniforms(p, s, maxAge) {
     const gl = this.gl;
     const C = s.composite, L = s.look;
-    // Scan object (plan §9.4, O1): the effect always goes on the original with Blend.
-    gl.uniform1i(p.u.u_comp, C.mode === 'blend' || s.cutout.mode === 'scan' ? 1 : 0);
+    gl.uniform1i(p.u.u_comp, C.mode === 'blend' ? 1 : 0);
     gl.uniform1i(p.u.u_blendMode, BLEND_INDEX[C.blend] ?? 0);
     gl.uniform1i(p.u.u_linear, C.linear ? 1 : 0);
     gl.uniform1f(p.u.u_opacity, C.opacity);
