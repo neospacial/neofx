@@ -300,6 +300,61 @@ export const tests = [
     },
   },
   {
+    name: 'analysis on import: the frame pass runs when the file opens (Time Map); Slit Scan, presets and Mosh presets need no new pass; one encode for each encoder look (a return is cached); an export keeps the line history',
+    timeout: 240000,
+    async fn() {
+      if (!chromium || !hasFfmpeg()) return console.log('      (skipped: no Playwright or FFmpeg)');
+      const f = makeFixtures(FIX_DIR, ['code.mp4']);
+      const { browser, page, errors } = await launch({ width: 1280, height: 800 }, '', false);
+      try {
+        await page.evaluate(() => {
+          window.__runs = [];
+          for (const [n, A] of [['slit', window.neofx.analysis], ['mosh', window.neofx.moshPass]]) {
+            const start = A.start.bind(A);
+            A.start = (...a) => (window.__runs.push(n), start(...a));
+          }
+        });
+        await open(page, f['code.mp4']);
+        const idle = () => page.waitForFunction(() => !window.neofx.analysis.running && !window.neofx.moshPass.key, null, { timeout: 90000 });
+        const step = async (fn) => {
+          const before = await page.evaluate(() => window.__runs.length);
+          await page.evaluate(fn);
+          await page.waitForTimeout(700);
+          await idle();
+          await page.waitForTimeout(400);
+          await idle();
+          return page.evaluate((b) => window.__runs.slice(b).join(' '), before);
+        };
+        const preset = (id) => new Function(`return window.neofx.pickPreset(window.neofx.PRESETS.find((x) => x.id === '${id}'))`);
+        assert((await step(() => 0)) === 'slit', 'the frame pass on open, in the Time Map');
+        assert(await page.evaluate(() => window.neofx.settings.mode === 'timemap' && Array.from({ length: window.neofx.player.frameCount }, (_, t) => window.neofx.player.inStore(t)).every(Boolean)), 'every frame in the store');
+        let r = '';
+        r += await step(() => window.neofx.change('mode', 'slitscan'));
+        for (const id of ['timeline', 'twistscan', 'wave', 'smear']) r += await step(preset(id));
+        assert(r === '', `Slit Scan and presets: ${r}`);
+        assert((await page.evaluate(async () => (await window.neofx.gpu.call({ cmd: 'slitStatus' })).filled)) === 90, 'the history is complete');
+        const mosh = await page.evaluate(() => window.neofx.PRESETS.filter((x) => (x.s.timemap && x.s.timemap.mosh) || (x.s.slitscan && x.s.slitscan.mosh)).map((x) => x.id));
+        const runs = [];
+        for (const id of mosh) runs.push(await step(preset(id)));
+        assert(runs[0] === 'mosh' && runs.slice(1).every((x) => x === ''), `the Mosh presets: ${runs}`);
+        assert((await step(() => window.neofx.change('mosh.qp', 40))) === 'mosh', 'a new encoder look: one encode');
+        assert((await step(() => window.neofx.change('mosh.qp', 30))) === '', 'the look before: from the cache');
+        const st = await page.evaluate(async () => window.neofx.gpu.call({ cmd: 'moshStatus' }));
+        assert(st.key === (await page.evaluate(() => window.neofx.moshPass.doneKey)), `the engine has the cached packets ${JSON.stringify(st).slice(0, 200)}`);
+        // An export (a new store): the history of the line is put back, with no new pass.
+        await step(preset('timeline'));
+        const ex = await step(async () => {
+          await window.neofx.exportVideo({ width: 320, height: 240, range: [0, 29], audio: false });
+        });
+        assert(ex === '', `after the export: ${ex}`);
+        assert((await page.evaluate(async () => (await window.neofx.gpu.call({ cmd: 'slitStatus' })).filled)) === 90, 'the history after the export');
+        assert(!errors.length, errors.join('; '));
+      } finally {
+        await browser.close();
+      }
+    },
+  },
+  {
     name: 'analysis, a video longer than the frame store: a line change needs a pass, but a return to a line that had one takes its history from the cache',
     timeout: 180000,
     async fn() {

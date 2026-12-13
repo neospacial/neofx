@@ -20,12 +20,11 @@ export function merge(base, over) {
 // (more is merged deeply: { map: { anim } } keeps the map type.)
 const m1 = (type, params = {}, time = {}, more = {}) => merge({ mode: 'timemap', map: { source: 'builtin', type, params: { [type]: params } }, timemap: { blend: true, ...time } }, more);
 const m2 = (slit = {}, more = {}) => merge({ mode: 'slitscan', slitscan: slit }, more);
-// Mosh: a Time Map or Slit Scan look with Mosh on and an encoder look (the mosh size stays the user's).
-const mt = (type, params, time, look, more = {}) => m1(type, params, { ...time, mosh: true }, merge({ mosh: look }, more));
-const ms = (slit, look, more = {}) => m2({ time: true, ...slit, mosh: true }, merge({ mosh: look }, more));
+// Mosh: a Time Map or Slit Scan look with Mosh on and a Refresh. A preset does not set the encoder look
+// (QP, search range, …) or the mosh size: those are the user's, and a new one encodes the video again.
+const mt = (type, params, time, refresh, more = {}) => m1(type, params, { ...time, mosh: true }, merge({ mosh: { refresh } }, more));
+const ms = (slit, refresh, more = {}) => m2({ time: true, ...slit, mosh: true }, merge({ mosh: { refresh } }, more));
 const tint = (colors, amount = 1) => ({ look: { tint: true, tintColors: colors, tintAmount: amount } });
-const LOOK = { qp: 30, searchRange: 32, precision: 'quarter', skipBias: 50, heal: 'low', denoise: 'low', refresh: 0.03 };
-const MELT = { ...LOOK, qp: 32, searchRange: 64, skipBias: 85, heal: 'off', denoise: 'high', refresh: 0.02 };
 
 // The group of a preset in the gallery.
 export const presetGroup = (p) => (p.s.timemap && p.s.timemap.mosh) || (p.s.slitscan && p.s.slitscan.mosh) ? 'mosh' : p.s.mode;
@@ -79,14 +78,14 @@ export const PRESETS = [
   { id: 'frozen', name: 'Frozen wave', s: m2({ time: false, angle: 90, x: 0.6, warp: { wave: 24, waveLength: 90, waveSpeed: 4 } }) },
   // Mosh: the P-frames (motion and changes) of the delayed times, with no I-frame. Maps where the delay
   // changes across the picture: the motion drags the picture of one time into the blocks of another.
-  { id: 'moshrings', name: 'Mosh rings', s: mt('radial', { radius: 0.9 }, { maxDelay: 24 }, LOOK) },
-  { id: 'moshmelt', name: 'Pixel melt', s: mt('fbm', { scale: 3, octaves: 3 }, { maxDelay: 30 }, MELT) },
-  { id: 'moshsmear', name: 'Long smear', s: mt('voronoi', { scale: 5 }, { maxDelay: 40, blend: false }, { ...LOOK, searchRange: 64, precision: 'half', skipBias: 100, heal: 'off', refresh: 0.01 }) },
-  { id: 'moshblocks', name: 'Block storm', s: mt('blocks', { bw: 64, bh: 64 }, { maxDelay: 30, blend: false }, { ...LOOK, qp: 40, searchRange: 16, precision: 'full', skipBias: 30, heal: 'off', denoise: 'off', refresh: 0.05 }) },
-  { id: 'moshcrunch', name: 'Crunch', s: mt('stripes', { count: 6, angle: 90 }, { maxDelay: 20, blend: false }, { ...LOOK, qp: 44, searchRange: 8, precision: 'full', skipBias: 60, heal: 'off', denoise: 'off', refresh: 0.04 }) },
-  { id: 'moshtape', name: 'Lo-fi tape', s: mt('rows', { size: 24 }, { maxDelay: 16, blend: false }, { ...LOOK, qp: 38, precision: 'half', denoise: 'off' }) },
-  { id: 'moshtrail', name: 'Mosh trail', s: ms({ rate: 2, angle: 90, x: 0.4 }, LOOK) },
-  { id: 'moshmelttrail', name: 'Melting trail', s: ms({ rate: 1, angle: 0, y: 0.45 }, MELT, tint(['#ffffff', '#ff2bd6'], 0.4)) },
+  { id: 'moshrings', name: 'Mosh rings', s: mt('radial', { radius: 0.9 }, { maxDelay: 24 }, 0.03) },
+  { id: 'moshmelt', name: 'Pixel melt', s: mt('fbm', { scale: 3, octaves: 3 }, { maxDelay: 30 }, 0.02) },
+  { id: 'moshsmear', name: 'Long smear', s: mt('voronoi', { scale: 5 }, { maxDelay: 40, blend: false }, 0.01) },
+  { id: 'moshblocks', name: 'Block storm', s: mt('blocks', { bw: 64, bh: 64 }, { maxDelay: 30, blend: false }, 0.05) },
+  { id: 'moshcrunch', name: 'Neon stripes', s: mt('stripes', { count: 6, angle: 90 }, { maxDelay: 20, blend: false }, 0.04, tint(['#00ff9c', '#ff2bd6'], 0.35)) },
+  { id: 'moshtape', name: 'Lo-fi tape', s: mt('rows', { size: 24 }, { maxDelay: 16, blend: false }, 0.03, { look: { ageBrightness: 0.7 } }) },
+  { id: 'moshtrail', name: 'Mosh trail', s: ms({ rate: 2, angle: 90, x: 0.4 }, 0.03) },
+  { id: 'moshmelttrail', name: 'Melting trail', s: ms({ rate: 1, angle: 0, y: 0.45 }, 0.02, tint(['#ffffff', '#ff2bd6'], 0.4)) },
 ];
 
 // The settings of a preset: on the defaults, keeping the custom maps and the view of the user (a preset
@@ -97,11 +96,10 @@ export function applyPreset(current, preset) {
   s.loopPixels = !!migrateSettings(clone(current)).loopPixels; // an output choice, not a look
   s.map.image = clone(current.map.image);
   s.map.video = clone(current.map.video);
-  // Mosh: a Mosh preset sets the encoder look (the mosh size stays the user's); the other presets keep
-  // the mosh look as it is.
+  // Mosh: the encoder look and the mosh size stay the user's (no new encode of the video); a Mosh
+  // preset sets only its Refresh.
   const cm = current.mosh || DEFAULTS.mosh;
-  if (preset.s.mosh) s.mosh.size = cm.size;
-  else s.mosh = clone(cm);
+  s.mosh = { ...clone(cm), ...(preset.s.mosh && preset.s.mosh.refresh !== undefined ? { refresh: preset.s.mosh.refresh } : {}) };
   return s;
 }
 

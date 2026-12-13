@@ -130,6 +130,13 @@ function scheduleMosh() {
     if (!moshOn() || moshKey() !== key) return;
     const d = moshDims();
     quiet(gpu.call({ cmd: 'moshClear' }));
+    // An encode of this look that was made before: no new pass.
+    if (moshPass.restore(key)) {
+      moshPass.resend(key);
+      status();
+      redrawPaused();
+      return;
+    }
     moshPass.start(currentFile, player.frameCount, key, fileKeys(currentFile), { w: d.w, h: d.h, settings: lookOf(settings.mosh), rotation: player.info.rotation });
     status();
   }, 300);
@@ -156,7 +163,8 @@ function status() {
 }
 
 // Make the store for the working size (plan §6.4). The store is empty after this.
-async function configureStore() {
+// saved: a slit history from before an export (slitSave), put back when it is for this size and line.
+async function configureStore(saved = null) {
   const info = player.info;
   const { width, height } = workingSize(info.width, info.height, store.short);
   const r = await gpu.call({ cmd: 'configure', width, height, rotation: info.rotation, budget: store.budget || defaultBudget(navigator.userAgent, navigator.maxTouchPoints), failAlloc: store.failAlloc, frames: info.times.length });
@@ -176,6 +184,11 @@ async function configureStore() {
   await applySettings();
   updateThumbs();
   handles.update();
+  if (saved) {
+    const key = slitKey();
+    const back = await gpu.call({ ...saved, cmd: 'slitLoad' }, [saved.pixels.buffer]).catch(() => null);
+    if (back && back.ok && slitKey() === key) analysis.doneKey = key;
+  }
   scheduleAnalysis();
   scheduleMosh();
   return r;
@@ -189,21 +202,34 @@ const slitKey = () => {
   const sl = settings.slitscan;
   return JSON.stringify([currentFile && currentFile.name, sl.x, sl.y, sl.angle, sl.flip, sl.width, store.width, store.height]);
 };
+// When the store can hold the full video, the pass runs once when the file opens, in either mode: it
+// puts every frame in the store, and each later line of the Slit Scan is made from there. (A video
+// longer than the store needs the line: its pass runs in the Slit Scan.) stored: the file and size of
+// the store that the pass filled; after an export (a new store) it is not run again by itself.
 let analysisTimer = 0;
+let stored = '';
+const importPass = { on: true }; // (off in the tests of the frame store, which need frames that are not in it)
+const storeKey = () => JSON.stringify([currentFile && currentFile.name, player.frameCount, store.width, store.height]);
+const keepAll = () => !player.wrap && store.n >= player.frameCount;
 function scheduleAnalysis() {
   clearTimeout(analysisTimer);
-  if (settings.mode !== 'slitscan' || !player.info || !currentFile) return;
+  if (!player.info || !currentFile) return;
+  if (settings.mode !== 'slitscan' && (!importPass.on || !keepAll() || stored === storeKey())) return;
   const key = slitKey();
   if (key === analysis.doneKey || key === analysis.key) return;
   analysisTimer = setTimeout(async () => {
-    if (settings.mode !== 'slitscan' || slitKey() !== key) return;
+    if (slitKey() !== key) return;
+    if (settings.mode !== 'slitscan') {
+      if (!importPass.on || !keepAll() || stored === storeKey() || key === analysis.key) return;
+      analysis.start(currentFile, player.frameCount, key, fileKeys(currentFile), true);
+      return;
+    }
     // Each video is decoded for the history once: when the frame store holds every frame (or the
     // history of this line is in the cache), the engine makes it without a decode.
     if (await historyWithoutDecode(key)) return;
     if (settings.mode !== 'slitscan' || slitKey() !== key || key === analysis.key) return;
     // The pass also fills the frame store when it can hold the full video: then this is the last one.
-    const keep = !player.wrap && store.n >= player.frameCount;
-    analysis.start(currentFile, player.frameCount, key, fileKeys(currentFile), keep);
+    analysis.start(currentFile, player.frameCount, key, fileKeys(currentFile), keepAll());
   }, 300);
 }
 
@@ -422,6 +448,8 @@ async function openFile(file) {
     moshPass.stop();
     moshPass.data = null;
     moshPass.doneKey = '';
+    moshPass.cache.clear();
+    stored = '';
     quiet(gpu.call({ cmd: 'moshClear' }));
     currentFile = file;
     let info;
@@ -464,6 +492,16 @@ async function exportVideo(opts, onProgress = () => {}) {
   clearTimeout(analysisTimer);
   if (exporter) throw new Error('Nothing to export.');
   const view = settings.view;
+  // The history of the line stays on the page over the export (it makes a new store): no new pass after it.
+  let saved = null;
+  if (analysis.doneKey && analysis.doneKey === slitKey()) {
+    try {
+      saved = await gpu.call({ cmd: 'slitSave' });
+      if (!saved.pixels) saved = null;
+    } catch {
+      saved = null;
+    }
+  }
   settings.view = 'result'; // the export is the result, whatever the preview shows
   let an = null, rejectAnalysis = null;
   exporter = new Exporter({
@@ -506,7 +544,7 @@ async function exportVideo(opts, onProgress = () => {}) {
     // The preview again (the engine store is new; the delay cap of the preview loop). After a GPU
     // reset, the restart does it.
     if (!exportLost) {
-      await configureStore();
+      await configureStore(saved);
       await syncWrap(true);
       await player.seek(Math.max(0, player.current));
       status();
@@ -1198,7 +1236,10 @@ async function start() {
       if (!restarting) showMessage(`The analysis stopped: ${msg}`);
     },
     onStored: analysisStored,
-    onDone: () => status(),
+    onDone: () => {
+      if (keepAll()) stored = storeKey();
+      status();
+    },
   });
   inspector = new Inspector($('inspector'), {
     change, openMap, info: () => mapInfo,
@@ -1297,7 +1338,7 @@ async function start() {
       $('benchClose').disabled = false;
     }
   });
-  Object.assign(window.neofx, { sound, setMuted, moshPass, scheduleMosh, cleanExportStorage, restartGpu, benchmark, undo, redo, history, randomize, resetSettings, pickPreset, locks, toggleLock, openPresets, savePreset, loadPreset, PRESETS, setView, playReverse, stopAll, exportVideo, exportDialog, cancelExport: () => exporter && exporter.cancel(), player, preview, timeline, gpu, store, settings, inspector, openFile, configureStore, change, applySettings, loadMapFile, updateThumbs, analysis, handles, slitKey });
+  Object.assign(window.neofx, { sound, setMuted, moshPass, scheduleMosh, cleanExportStorage, restartGpu, benchmark, undo, redo, history, randomize, resetSettings, pickPreset, locks, toggleLock, openPresets, savePreset, loadPreset, PRESETS, setView, playReverse, stopAll, exportVideo, exportDialog, cancelExport: () => exporter && exporter.cancel(), player, preview, timeline, gpu, store, settings, inspector, openFile, configureStore, change, applySettings, loadMapFile, updateThumbs, analysis, handles, slitKey, importPass });
   for (const id of ['fileInput', 'mapFileInput']) watchPicker($(id));
   $('mapFileInput').addEventListener('change', (e) => loadMapFile(e.target.files[0], e.target.dataset.kind));
   $('resSelect').addEventListener('change', async (e) => {
