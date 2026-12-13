@@ -97,7 +97,7 @@ export const tests = [
     name: 'map specs, curves, video map frames (Node)',
     fn() {
       const P = defaultParams();
-      assert(MAPS.length === 22 && Object.keys(P).length === 22, 'all §7.3 maps are listed');
+      assert(MAPS.length === 20 && Object.keys(P).length === 20, 'all §7.3 maps are listed');
       assert(P.linear.angle === 90 && paramArray('fbm', P.fbm).length === 4, 'defaults');
       for (const [k, pts] of Object.entries(CURVE_PRESETS)) {
         const t = curveTable(pts);
@@ -355,8 +355,7 @@ export const tests = [
           const lin = document.querySelector('.mapTile[data-map="linear"] canvas').getContext('2d').getImageData(0, 0, 72, 40).data;
           return { n: tiles.length, disabled: tiles.filter((t) => t.disabled).map((t) => t.dataset.map), drawn: tiles.filter((t) => !t.disabled && t.querySelector('canvas').getContext('2d').getImageData(0, 0, 72, 40).data.some((v, i) => i % 4 === 0 && v > 0)).length, lin: [lin[0], lin[(39 * 72) * 4]] };
         });
-        // Phase 8: the subject maps are on (a subject mask with no cutout is black).
-        assert(r.n === 22 && r.disabled.length === 0, `tiles ${r.n}, disabled ${r.disabled}`);
+        assert(r.n === 20 && r.disabled.length === 0, `tiles ${r.n}, disabled ${r.disabled}`);
         assert(r.drawn >= 20, `${r.drawn} thumbnails drawn`);
         assert(r.lin[0] < 10 && r.lin[1] > 245, `linear thumbnail: top ${r.lin[0]}, bottom ${r.lin[1]}`);
         await page.click('.mapTile[data-map="spiral"]');

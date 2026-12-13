@@ -95,7 +95,6 @@ body[data-state="start"] #viewBar{display:none}
 .snapBtn{position:absolute;left:8px;top:8px;z-index:2;min-height:28px;font-size:12px;background:rgba(0,0,0,.55)}
 .snapBtn.on{background:var(--accent);color:#000}
 @media (pointer:coarse){.handles .hPoint{r:16}.handles .hRot{r:14}}
-.brushCursor{position:absolute;z-index:3;border:1.5px solid #fff;border-radius:50%;pointer-events:none;box-shadow:0 0 0 1px #000}
 .toolRow{display:flex;flex-wrap:wrap;gap:4px;padding:4px 12px}
 .toolRow button{min-height:28px;font-size:12px;padding:0 8px}
 .toolRow button.on{background:var(--accent);color:#000}
@@ -182,7 +181,7 @@ a.button{display:inline-flex;align-items:center;min-height:32px;padding:0 12px;b
   .tabBar button.on{background:var(--accent);color:#000}
   #inspector details[data-tab]{display:none}
   #inspector[data-tab="presets"] details[data-tab="presets"],#inspector[data-tab="mode"] details[data-tab="mode"],#inspector[data-tab="map"] details[data-tab="map"],
-  #inspector[data-tab="time"] details[data-tab="time"],#inspector[data-tab="cutout"] details[data-tab="cutout"],
+  #inspector[data-tab="time"] details[data-tab="time"],
   #inspector[data-tab="mix"] details[data-tab="mix"],#inspector[data-tab="look"] details[data-tab="look"]{display:block}
   button,select,#transport .controls button{min-height:44px}
   .secTools button{min-height:36px;min-width:36px}

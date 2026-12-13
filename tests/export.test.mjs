@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { assert, hasFfmpeg, run, probe, packets, ffmpegClean, OUT_DIR } from './lib/util.mjs';
-import { makeFixtures, readCode, readCodeRow, subjectAt } from '../tools/make-fixtures.mjs';
+import { makeFixtures, readCode, readCodeRow } from '../tools/make-fixtures.mjs';
 import { FIX_DIR, groundTruth } from './fixtures.test.mjs';
 import { launch, open } from './playback.test.mjs';
 import { expectRows } from './mode1.test.mjs';
@@ -348,36 +348,6 @@ export const tests = [
           }
         }
         assert(bad <= 0.005 * n, `mode 2: ${bad} of ${n} block centres wrong`);
-      });
-    },
-  },
-  {
-    name: 'export, Scan object (subject edge): the preview GPU-time limit does not apply to the export',
-    timeout: 240000,
-    async fn() {
-      await withApp('subject.mp4', async (page, src) => {
-        const f = makeFixtures(FIX_DIR, ['subjectmask.mp4']);
-        await page.evaluate(() => window.neofx.change('cutout.bgdiff.on', false));
-        await page.setInputFiles('#maskFileInput', f['subjectmask.mp4']);
-        await page.waitForFunction(() => window.neofx.settings.cutout.import.on, null, { timeout: 30000 });
-        await set(page, { mode: 'slitscan', 'cutout.mode': 'scan', 'slitscan.edgeAngle': 180, 'slitscan.maxAgeEdge': 30 });
-        // A slow GPU for the preview: the preview limit is 10 frames of age.
-        await page.evaluate(async () => {
-          await window.neofx.gpu.call({ cmd: 'edgeTest', msPerAge: 2 });
-          await window.neofx.player.seek(45);
-          await window.neofx.player.seek(44);
-        });
-        const lim = await page.evaluate(() => window.neofx.gpu.call({ cmd: 'slitStatus' }));
-        assert(lim.edge.maxAge === 10, `preview Max age ${lim.edge.maxAge}`);
-        const r = await doExport(page, { width: 320, height: 240, range: [0, 59], audio: false }, 'export_scan.mp4');
-        assert(!r.error, r.error);
-        checkFile('scan object', r.file, src, 0, 59, 320, 240);
-        // In the export, the trail of frame 45 is 30 frames long: 20 px left of the disc is a trail.
-        const d = decodeGray(r.file).frame(45);
-        const s = subjectAt(45);
-        const y = Math.round(s.cy);
-        const at = (dx) => d[y * 320 + Math.round(s.cx - s.r - dx)];
-        assert(at(4) > 150 && at(20) > 150, `trail at 4 px ${at(4)}, at 20 px ${at(20)} (the background is about 90)`);
       });
     },
   },
