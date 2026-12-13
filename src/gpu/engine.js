@@ -43,6 +43,7 @@ import { Slit } from './slit.js';
 import { Mask } from './mask.js';
 import { Edge } from './edge.js';
 import { usesMask } from '../maps/builtin.js';
+import { MoshFx, PREROLL } from './moshfx.js';
 
 const QUAD_VERT = "@GLSL:gpu/glsl/quad.vert";
 const UPLOAD_FRAG = "@GLSL:gpu/glsl/upload.frag";
@@ -75,6 +76,7 @@ export class Engine {
     this.slit = new Slit(this);
     this.mask = new Mask(this);
     this.edge = new Edge(this);
+    this.mosh = new MoshFx(this);
     this.mapTex = null;
     this.mapKey = '';
     this.layersTex = null;
@@ -214,6 +216,9 @@ export class Engine {
       this.mapgen.clearCustom();
       return this.mapChanged(null);
     }
+    if (m.cmd === 'moshPackets') return this.mosh.setPackets(m);
+    if (m.cmd === 'moshClear') return (this.mosh.clear(), { cmd: 'mosh' });
+    if (m.cmd === 'moshStatus') return { cmd: 'mosh', ...this.mosh.status() };
     if (m.cmd === 'thumbs') return { cmd: 'thumbs', images: this.mapgen.thumbs(m.maps, m.t, m.width, m.height) };
     return null;
   }
@@ -271,6 +276,7 @@ export class Engine {
     texParams(gl, gl.TEXTURE_2D, gl.NEAREST);
     this.mapKey = '';
     this.frameCount = m.frames || 1;
+    this.mosh.lastT = null; // (the store is new)
     this.slit.cacheBudget = Math.min(96 * 1048576, Math.floor((m.budget || 0) / 4)); // kept histories of other lines
     const slit = this.slit.configure(w, h, m.frames || 1);
     this.mask.configure(w, h);
@@ -410,7 +416,6 @@ export class Engine {
   // The cutout mask is needed: Cutout on, the Mask view, or a map that uses it.
   maskNeeded() {
     const s = this.settings;
-    if (s.mode === 'datamosh') return false; // the source frame only
     return s.cutout.mode !== 'off' || s.view === 'mask' || (s.mode === 'timemap' && usesMask(s.map));
   }
 
@@ -512,17 +517,6 @@ export class Engine {
   render(index, delay) {
     const gl = this.gl;
     // Split view (plan §12.2): the result, and the original on the left of the divider.
-    // Mode 3, Datamosh: the canvas shows the source frame (the mosh picture is drawn by the page).
-    if (delay === undefined && this.settings && this.settings.mode === 'datamosh') {
-      this.last = { index, delay };
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.viewport(0, 0, this.w, this.h);
-      gl.useProgram(this.show.prog);
-      this.bindStore(this.show);
-      gl.uniform1f(this.show.u.u_layer, this.layerOf(index));
-      drawQuad(gl);
-      return;
-    }
     const overlay = !!this.refineView && !this.exporting && delay === undefined && !!this.settings;
     if (!overlay && delay === undefined && this.settings && this.settings.view === 'split') {
       const saved = this.settings;
@@ -562,12 +556,33 @@ export class Engine {
     }
     const s = this.settings;
     if (s.mode === 'slitscan') {
-      this.slit.render(index);
+      const sl = s.slitscan;
+      const mosh = sl.mosh && sl.time && !this.edgeActive() && this.slit.active() && this.moshSlit(index);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, this.w, this.h);
+      this.slit.render(index, mosh ? 3 : 0);
       return;
     }
+    // Mosh on: the moshed picture of this frame first (it draws into its own targets).
+    const mosh = s.timemap.mosh && this.moshTimemap(index);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.w, this.h);
+    this.drawTimemap(index, false, mosh);
+  }
+
+  // The Time Map of frame index into the bound target. raw: the plain effect only (for the mosh).
+  // mosh: the delayed pixels are the moshed picture.
+  drawTimemap(index, raw, mosh) {
+    const gl = this.gl;
+    const s = this.settings;
     const p = this.timemap;
     gl.useProgram(p.prog);
     this.bindStore(p);
+    gl.uniform1i(p.u.u_raw, raw ? 1 : 0);
+    gl.uniform1i(p.u.u_mosh, mosh ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE10);
+    gl.bindTexture(gl.TEXTURE_2D, this.mosh.tex ? this.mosh.tex.out : this.emptyTex());
+    gl.uniform1i(p.u.u_moshTex, 10);
     gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D, this.mapTex);
     gl.activeTexture(gl.TEXTURE4);
@@ -586,6 +601,74 @@ export class Engine {
     gl.uniform2f(p.u.u_shift, (L.offset * Math.cos(a)) / this.w, (L.offset * Math.sin(a)) / this.h);
     this.mask.subjectUniforms(p, s.cutout.mode === 'overlay' || s.cutout.mode === 'scan');
     drawQuad(gl);
+  }
+
+  // A 1 x 1 texture for samplers that are not used.
+  emptyTex() {
+    if (!this.empty1) {
+      const gl = this.gl;
+      this.empty1 = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, this.empty1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    }
+    return this.empty1;
+  }
+
+  // The settings that change the moshed Time Map picture (not the view, the composite or the look).
+  moshKeyTimemap() {
+    const s = this.settings;
+    const M = s.mosh || {};
+    return JSON.stringify([s.map, s.timemap.maxDelay, s.timemap.steps, s.timemap.blend, s.look.offset, s.look.offsetAngle, M.refresh, this.n, this.w, this.h]);
+  }
+
+  // The moshed Time Map of frame index in mosh.tex.out. False when there are no packets yet.
+  moshTimemap(index) {
+    const s = this.settings;
+    const mf = this.mosh;
+    const maxDelay = Math.min(s.timemap.maxDelay, this.n - 1, this.depthCap);
+    return mf.ensure(index, {
+      key: this.moshKeyTimemap(),
+      refresh: (s.mosh && s.mosh.refresh) || 0,
+      draw: (t, tex, w, h) => {
+        this.updateMap(t);
+        mf.target(tex, w, h);
+        this.drawTimemap(t, true, false);
+      },
+      step: (t) => {
+        const d = mf.blockDelays(t, maxDelay, s.timemap.steps);
+        mf.stepTimemap(t, d, (j, tex, w, h) => {
+          this.updateMap(j);
+          mf.target(tex, w, h);
+          this.drawTimemap(j, true, false);
+        });
+      },
+    });
+  }
+
+  // The Mosh trail of frame index in mosh.tex.out: each frame, the P-frame of the video on the trail of
+  // the frame before (the picture of the mosh), then the trail moves one frame on (slitscan.frag u_mode 2,
+  // with Refresh) and the result comes back as the picture of the mosh.
+  moshSlit(index) {
+    const s = this.settings;
+    const sl = s.slitscan;
+    const mf = this.mosh;
+    const refresh = (s.mosh && s.mosh.refresh) || 0;
+    const key = JSON.stringify([sl.x, sl.y, sl.angle, sl.flip, sl.width, sl.rateType, sl.rate, sl.rateEnd, sl.curve, sl.maxAge, sl.sampling, sl.warp, refresh, this.n, this.w, this.h]);
+    return mf.ensure(index, {
+      key,
+      refresh: 0, // (in the step pass)
+      draw: (t, tex, w, h) => {
+        mf.target(tex, w, h);
+        this.slit.render(t, 1);
+      },
+      step: (t) => {
+        mf.stepAll(t);
+        mf.upload();
+        mf.target(mf.tex.trail, mf.w, mf.h);
+        this.slit.render(t, 2, refresh);
+        mf.packInto(mf.tex.trail, null);
+      },
+    });
   }
 
   // The uniforms of composite.glsl and age.glsl. maxAge: the age of "max age" (Mode 1: Max delay).
