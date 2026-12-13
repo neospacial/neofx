@@ -202,7 +202,8 @@ export class Slit {
     return n;
   }
 
-  render(index) {
+  // mode: 0 the slit scan, 1 raw, 2 a Mosh trail step, 3 the moshed trail shown (slitscan.frag u_mode).
+  render(index, mode = 0, refresh = 0) {
     const gl = this.gl;
     const e = this.e;
     const s = e.settings;
@@ -256,6 +257,12 @@ export class Slit {
     const wl = Math.max(1, wp.waveLength || 1);
     gl.uniform4f(p.u.u_warp, ((wp.twist || 0) * Math.PI) / 180, wp.drift || 0, wp.spread || 0, 1 / diag);
     gl.uniform3f(p.u.u_wave, wp.wave || 0, (2 * Math.PI) / wl, (-2 * Math.PI * (wp.waveSpeed || 0) * index) / wl);
+    gl.uniform1f(p.u.u_wavePrev, (-2 * Math.PI * (wp.waveSpeed || 0) * (index - 1)) / wl);
+    gl.uniform1i(p.u.u_mode, mode);
+    gl.uniform1f(p.u.u_refresh, refresh);
+    gl.activeTexture(gl.TEXTURE14);
+    gl.bindTexture(gl.TEXTURE_2D, mode >= 2 && e.mosh.tex ? e.mosh.tex.out : e.emptyTex());
+    gl.uniform1i(p.u.u_moshTex, 14);
     const lp = e.loop && index >= e.loop.a && index < e.loop.a + e.loop.L ? e.loop : null;
     gl.uniform2i(p.u.u_loop, lp ? lp.a : 0, lp ? lp.L : 0);
     gl.uniform1i(p.u.u_timeOn, sl.time ? 1 : 0);

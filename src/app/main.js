@@ -23,25 +23,30 @@ import { ExportDialog } from './ui/exportdialog.js';
 import { layerCount } from '../gpu/store.js';
 import { History } from './history.js';
 import { rng, randomizeSection } from './random.js';
-import { PRESETS, PRESET_GROUPS, applyPreset, presetFile, parsePresetFile, dataUrlBlob, merge } from './presets.js';
+import { PRESETS, PRESET_GROUPS, presetGroup, applyPreset, presetFile, parsePresetFile, dataUrlBlob, merge } from './presets.js';
 import { initLayout } from './ui/layout.js';
 import { startDemos } from './ui/startscreen.js';
 import { runBench } from './bench.js';
-import { Mosh, MOSH_LOOK } from './mosh.js';
+import { MoshPass } from './moshpass.js';
+import { MOSH_LOOK, moshSize, lookOf } from '../mosh/look.js';
+import { compileKernels } from '../mosh/codec/wasm.js';
+import { PREROLL } from '../gpu/moshfx.js';
 import { PreviewAudio } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
 const VERSION = '@VERSION@';
 const DECODE_WORKER = "@WORKER:io/demux.js,io/timeline.js,io/decode-worker.js";
-const GPU_WORKER = "@WORKER:maps/builtin.js,maps/curve.js,modes/slit.js,analysis/regions.js,gpu/store.js,gpu/gl.js,gpu/blend.js,gpu/mapgen.js,gpu/slit.js,gpu/mask.js,gpu/edge.js,gpu/engine.js,gpu/gpu-worker.js";
+const GPU_WORKER = "@WORKER:maps/builtin.js,maps/curve.js,modes/slit.js,analysis/regions.js,gpu/store.js,gpu/gl.js,gpu/blend.js,gpu/mapgen.js,gpu/slit.js,gpu/mask.js,gpu/edge.js,mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-none.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/splice.js,gpu/moshfx.js,gpu/engine.js,gpu/gpu-worker.js";
 const ANALYSIS_WORKER = "@WORKER:analysis/cleanplate.js,analysis/analysis-worker.js";
 const ENCODE_WORKER = "@WORKER:io/encode-worker.js";
-// Mode 3, Datamosh: the neomosh codec (with its WebAssembly kernels), the muxer, the recorder.
-const MOSH_WORKER = "@WORKER:mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-bytes.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/codec/encoder.js,mosh/mux/mp4.js,mosh/mux/remux.js,mosh/capture.js,io/demux.js,mosh/mosh-worker.js";
+// The mosh analysis pass: the neomosh encoder (the page compiles the WebAssembly codec once and gives it
+// to the workers).
+const MOSH_WORKER = "@WORKER:mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-none.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/codec/encoder.js,io/demux.js,mosh/mosh-worker.js";
 
 let player, preview, timeline, gpu, inspector, analysis, handles, tools, exportDialog, gpuCaps, platform;
 let exporter = null; // the export that runs
-let mosh = null; // Mode 3, Datamosh
+let moshPass = null; // the mosh analysis pass (Time Map and Slit Scan with Mosh on)
+let kernels = null; // the compiled WebAssembly codec (or null: JavaScript)
 const sound = new PreviewAudio(); // the sound of the preview playback
 const MUTE_KEY = 'neofx.muted';
 let layout = null;
@@ -107,35 +112,38 @@ function setState(state) {
   if (demos) (state === 'start' ? demos.start : demos.stop)();
 }
 
-// The mode on the page: the Datamosh record bar, the view buttons, the Export button (the Datamosh
-// export needs no encoder of the browser).
+// The mode on the page; the Export button needs the encoder of the browser.
 function modeChanged() {
   document.body.dataset.mode = settings.mode;
-  const dm = settings.mode === 'datamosh';
-  const ok = !!player && !!player.info && (dm || platform.encoder);
+  const ok = !!player && !!player.info && platform.encoder;
   $('exportBtn').disabled = !ok;
   $('exportBtn').title = ok || !player || !player.info ? '' : 'This browser has no video encoder.';
-  if (mosh) {
-    if (!dm && mosh.busy) {
-      mosh.pause();
-      mosh.stopPlay();
-    }
-    mosh.show();
-  }
 }
 
-// The frame of the open video at a file time (the last frame that starts at or before it).
-function frameAtUs(us) {
-  const T = player.info.times;
-  let lo = 0, hi = T.length - 1, r = 0;
-  while (lo <= hi) {
-    const m = (lo + hi) >> 1;
-    if (T[m] <= us + 1) {
-      r = m;
-      lo = m + 1;
-    } else hi = m - 1;
-  }
-  return r;
+// ---- Mosh (Time Map and Slit Scan): the analysis pass encodes the video once at the mosh size.
+const moshOn = () => (settings.mode === 'timemap' && !!settings.timemap.mosh) || (settings.mode === 'slitscan' && !!settings.slitscan.mosh && settings.slitscan.source !== 'edge' && settings.cutout.mode !== 'scan' && !!settings.slitscan.time);
+const moshDims = () => moshSize(player.info.width, player.info.height, Number(settings.mosh.size));
+const moshKey = () => {
+  const d = moshDims();
+  return JSON.stringify([currentFile && currentFile.name, player.frameCount, d.w, d.h, lookOf(settings.mosh)]);
+};
+let moshTimer = 0;
+function scheduleMosh() {
+  clearTimeout(moshTimer);
+  if (!moshOn() || !player || !player.info || !currentFile) return;
+  const key = moshKey();
+  if (key === moshPass.doneKey || key === moshPass.key) return;
+  moshTimer = setTimeout(() => {
+    if (!moshOn() || moshKey() !== key) return;
+    const d = moshDims();
+    quiet(gpu.call({ cmd: 'moshClear' }));
+    moshPass.start(currentFile, player.frameCount, key, fileKeys(currentFile), { w: d.w, h: d.h, settings: lookOf(settings.mosh), rotation: player.info.rotation });
+    status();
+  }, 300);
+}
+
+function redrawPaused() {
+  if (player && !player.playing && !player.busy && player.vcur >= 0) quiet(gpu.call({ cmd: 'render', index: player.vcur }));
 }
 
 function status() {
@@ -147,6 +155,7 @@ function status() {
   s.classList.toggle('warn', slow);
   const parts = [bufferText(store.n, store.width, store.height), `${info.fps.toFixed(info.fps % 1 ? 2 : 0)} fps`];
   if (analysis && analysis.running) parts.unshift(`Analysis ${Math.round(analysis.progress * 100)} %`);
+  if (moshPass && moshPass.running) parts.unshift(`Mosh analysis ${Math.round(moshPass.progress * 100)} %`);
   if (slow) parts.push(`Preview ${Math.round(fps)} fps`);
   else parts.push(`${info.width}×${info.height}`);
   const text = parts.join(' · ');
@@ -163,6 +172,11 @@ async function configureStore() {
   if (r.edgeRows && settings.slitscan.maxAgeEdge > r.edgeRows) settings.slitscan.maxAgeEdge = r.edgeRows;
   edgeStats = null;
   if (analysis) analysis.doneKey = ''; // the history is new and empty
+  // The engine keeps the mosh packets over a new store; a new engine (a GPU restart) gets them again.
+  if (moshPass && moshPass.data) {
+    const st = await gpu.call({ cmd: 'moshStatus' });
+    if (st.key !== moshPass.data.key) moshPass.resend(moshPass.data.key);
+  }
   toolState.plateOk = !!r.plate; // the engine keeps the clean plate (scaled) when the size changes
   player.setStore(r.n);
   preview.setSize(width, height);
@@ -173,6 +187,7 @@ async function configureStore() {
   updateThumbs();
   handles.update();
   scheduleAnalysis();
+  scheduleMosh();
   ensurePlate();
   return r;
 }
@@ -518,11 +533,16 @@ function analysisStored(index) {
 }
 
 // The history that the effect needs: Mode 1, the Max delay (and the frames of the Motion map).
-function effectDepth() {
-  if (settings.mode !== 'timemap' || settings.view === 'original') return 0; // Mode 2 uses the slit history
+function effectDepth(hard = false) {
+  if (settings.view === 'original') return 0;
+  // Mosh: the frames before a seek, for the frames that the mosh makes first (as many as the store holds).
+  const pre = hard || !moshOn() ? 0 : PREROLL;
+  if (settings.mode === 'slitscan') return Math.min(pre, Math.max(0, store.n - 1)); // (else the slit history)
+  if (settings.mode !== 'timemap') return 0;
   const m = settings.map;
   const motion = m.source === 'builtin' && m.type === 'motion' ? m.params.motion.frames + 1 : 0;
-  return Math.max(settings.timemap.maxDelay, motion);
+  const need = Math.max(settings.timemap.maxDelay, motion);
+  return pre ? Math.min(need + pre, Math.max(need, store.n - 1)) : need;
 }
 
 // The map thumbnails (plan §12.4): each built-in map with its params, at the current frame.
@@ -595,7 +615,8 @@ async function applySettings() {
 // the frame on the preview is loaded again. Slit Scan: the slit history holds every frame by its real
 // index, so the shader wraps the source frame into the loop ([a, a + L − 1]); nothing is loaded
 // again. force: send the state again (after the export).
-const wrapOn = () => settings.mode === 'timemap' && !!settings.loopPixels;
+// (Off while Mosh is on: the P-frames are by real frame.)
+const wrapOn = () => settings.mode === 'timemap' && !!settings.loopPixels && !settings.timemap.mosh;
 const slitLoopOn = () => settings.mode === 'slitscan' && !!settings.loopPixels;
 let sentLoop = '';
 async function syncWrap(force = false) {
@@ -622,12 +643,12 @@ function change(path, value, final) {
   }
   setPath(settings, path, value);
   if (path === 'mode') modeChanged();
-  if (path.startsWith('mosh.') && mosh) mosh.settingsChanged();
+  if (path === 'mode' || path === 'loopPixels' || path.startsWith('mosh.') || path.endsWith('.mosh') || path === 'slitscan.source' || path === 'cutout.mode') scheduleMosh();
   // The Subject edge source needs the cutout (plan §8.5); Scan object is Mode 2 only.
   if (path === 'slitscan.source' && value === 'edge' && settings.cutout.mode === 'off') settings.cutout.mode = 'overlay';
   if (path === 'cutout.mode' && value === 'off' && settings.slitscan.source === 'edge') settings.slitscan.source = 'line';
   if (path === 'mode' && value === 'timemap' && settings.cutout.mode === 'scan') settings.cutout.mode = 'overlay';
-  const rebuild = ['map.source', 'map.type', 'mode', 'composite.mode', 'composite.decay', 'look.tint', 'slitscan.time', 'slitscan.rateType',
+  const rebuild = ['timemap.mosh', 'slitscan.mosh', 'map.source', 'map.type', 'mode', 'composite.mode', 'composite.decay', 'look.tint', 'slitscan.time', 'slitscan.rateType',
     'cutout.mode', 'cutout.bgdiff.on', 'cutout.chroma.on', 'cutout.luma.on', 'cutout.hysteresis', 'subject.outline', 'slitscan.source'];
   if (rebuild.includes(path) || (path === 'look.offset' && (value > 0) !== !!document.querySelector('[data-key="look.offsetAngle"]'))) {
     inspector.build(settings, limits());
@@ -697,11 +718,6 @@ async function openFile(file) {
     return;
   }
   showMessage('');
-  // Datamosh: a clip that is recorded ends first (the session stays: the next clip is from this file).
-  if (mosh && mosh.busy) {
-    mosh.stopPlay();
-    await mosh.pause();
-  }
   setLoading(`Opening ${file.name}…`);
   try {
     timeline.reset();
@@ -709,6 +725,12 @@ async function openFile(file) {
     if (plateJob) plateJob.terminate();
     plateJob = null;
     Object.assign(toolState, { plateOk: false, plateText: '', undoCount: 0 });
+    // The packets of the mosh are for the old video.
+    clearTimeout(moshTimer);
+    moshPass.stop();
+    moshPass.data = null;
+    moshPass.doneKey = '';
+    quiet(gpu.call({ cmd: 'moshClear' }));
     matteUndo.length = 0;
     settings.cutout.import = { on: false, name: '' };
     gpuState.maskFile = gpuState.plateFile = null;
@@ -773,6 +795,7 @@ async function exportVideo(opts, onProgress = () => {}) {
       an.start(currentFile, player.frameCount, 'export', fileKeys(currentFile));
     }),
     depth: () => effectDepth(),
+    hardDepth: () => effectDepth(true),
     wrap: wrapOn,
     slitLoop: slitLoopOn,
     keys: () => fileKeys(currentFile),
@@ -814,11 +837,9 @@ function exportCheck(w, h) {
 
 // The keyboard is off while an export runs or a dialog is open (a seek or playback would put frames
 // into the frame store of the export).
-const keysOff = () => !!exporter || !!document.querySelector('dialog[open]') || !!(mosh && (mosh.busy || mosh.exporting));
+const keysOff = () => !!exporter || !!document.querySelector('dialog[open]');
 
 function keys(e) {
-  // Datamosh: R records / pauses, B (held) blooms; also while a clip is recorded.
-  if (player.info && mosh && !exporter && !document.querySelector('dialog[open]') && !e.target.closest('input, select, textarea') && mosh.key(e, true)) return e.preventDefault();
   if (!player.info || keysOff() || e.target.closest('input, select, textarea')) return;
   const P = player;
   const k = e.key;
@@ -887,12 +908,10 @@ function stopAll() {
 
 let holdView = null;
 function openExport() {
-  if (settings.mode === 'datamosh') mosh.openExport();
-  else exportDialog.open();
+  exportDialog.open();
 }
 
 function keysUp(e) {
-  if (mosh && player.info && mosh.key(e, false)) return;
   if (e.key === ' ' && player.info && !keysOff() && !e.target.closest('input, select, textarea')) {
     e.preventDefault();
     if (!preview.spacePanned) player.toggle();
@@ -933,7 +952,7 @@ function replaceSettings(next) {
   Object.assign(settings, clone(next));
   inspector.build(settings, limits());
   modeChanged();
-  if (mosh) mosh.settingsChanged();
+  scheduleMosh();
   viewChanged();
   handles.update();
   updateThumbs();
@@ -991,7 +1010,7 @@ function loadLocal() {
 
 // Randomize (plan §12.5): the sections of the mode that are not locked (or the given ones), with a
 // seed (the same seed gives the same look). One undo step.
-const MODE_SECTIONS = { timemap: ['map', 'adjust', 'anim', 'time', 'composite', 'look'], slitscan: ['source', 'time2', 'composite', 'look'], datamosh: [] };
+const MODE_SECTIONS = { timemap: ['map', 'adjust', 'anim', 'time', 'composite', 'look'], slitscan: ['source', 'time2', 'composite', 'look'] };
 function randomize(sections, seed) {
   lastSeed = seed ?? Math.floor(Math.random() * 1e6);
   const list = (sections || MODE_SECTIONS[settings.mode]).filter((sec) => sections || !locks.has(sec));
@@ -1052,10 +1071,11 @@ function presetPanel(sec) {
   acts.append(rand, reset, seed);
   presetCanvases.clear();
   // One group for each mode, the group of the mode in use first.
-  const groups = [...PRESET_GROUPS].sort((a, b) => (b[0] === settings.mode) - (a[0] === settings.mode));
+  const cur = moshOn() ? 'mosh' : settings.mode;
+  const groups = [...PRESET_GROUPS].sort((a, b) => (b[0] === cur) - (a[0] === cur));
   const grids = [];
   for (const [mode, title] of groups) {
-    const list = PRESETS.filter((p) => p.s.mode === mode);
+    const list = PRESETS.filter((p) => presetGroup(p) === mode);
     if (!list.length) continue;
     const head = Object.assign(document.createElement('div'), { className: 'presetGroup', textContent: `${title} · ${list.length}` });
     head.dataset.group = mode;
@@ -1103,7 +1123,7 @@ function makePresetThumbs() {
     for (const p of PRESETS) {
       if (presetThumbs.has(p.id)) continue;
       // Not while the video plays (or a seek or an export runs): the preview comes first.
-      while (player && (player.playing || player.busy || exporter || (mosh && mosh.busy))) await sleep(250);
+      while (player && (player.playing || player.busy || exporter)) await sleep(250);
       const img = await presetThumb(p);
       if (!img) continue;
       presetThumbs.set(p.id, img);
@@ -1146,7 +1166,6 @@ async function presetThumb(p) {
   g.addColorStop(1, '#5c5700');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 160, 90);
-  if (s.mode === 'datamosh') return moshThumb(ctx, s.mosh);
   if (s.mode === 'timemap') {
     for (let i = 5; i >= 0; i--) {
       ctx.fillStyle = `rgba(255,255,255,${1 - i / 6})`;
@@ -1248,42 +1267,6 @@ function slitThumb(ctx, s) {
   return ctx.getImageData(0, 0, W, H);
 }
 
-// A Datamosh preset: blocks of an old picture pulled along by the motion. The block size comes from
-// the motion precision, the smear length from the search range and the skip bias, the coarseness
-// from the QP; the same look always gives the same picture.
-function moshThumb(ctx, m) {
-  const block = { full: 16, half: 10, quarter: 6 }[m.precision] || 8;
-  const len = 6 + (m.searchRange / 64) * 40 + (m.skipBias / 100) * 30;
-  const coarse = (m.qp - 16) / 28; // 0 .. 1
-  let seed = (m.qp * 7919 + m.searchRange * 31 + m.skipBias * 17 + block) >>> 0;
-  const r = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
-  const colors = ['#ff2d55', '#eee100', '#00e5ff', '#5b2bff', '#ffffff', '#3dff7a'];
-  // The old picture: bands of colour.
-  for (let x = 0; x < 160; x += 20) {
-    ctx.fillStyle = colors[(x / 20) % colors.length];
-    ctx.globalAlpha = 0.55;
-    ctx.fillRect(x, 0, 20, 90);
-  }
-  ctx.globalAlpha = 1;
-  // The smears: blocks copied along a direction.
-  for (let k = 0; k < 18; k++) {
-    const x = Math.floor(r() * 10) * 16, y = Math.floor(r() * 6) * 16;
-    const dx = (r() - 0.3) * 2, dy = (r() - 0.5) * 0.6;
-    ctx.fillStyle = colors[Math.floor(r() * colors.length)];
-    for (let i = 0; i < len; i += block / 2) {
-      ctx.globalAlpha = 0.25 + 0.5 * coarse;
-      ctx.fillRect(Math.round(x + dx * i), Math.round(y + dy * i), block, block);
-    }
-  }
-  ctx.globalAlpha = 1;
-  if (m.heal !== 'off') {
-    // Heal: some clean blocks.
-    ctx.fillStyle = 'rgba(0,0,0,.35)';
-    for (let k = 0; k < (m.heal === 'high' ? 10 : 5); k++) ctx.fillRect(Math.floor(r() * 10) * 16, Math.floor(r() * 6) * 16, 16, 16);
-  }
-  return ctx.getImageData(0, 0, 160, 90);
-}
-
 async function savePreset() {
   const assets = {};
   if (settings.map.source === 'image' && mapInfo.imageBlob) {
@@ -1369,7 +1352,7 @@ async function loadPreset(file) {
 // flashed there). ?gpu=main forces the main thread.
 function makeGpu(canvas) {
   const forceMain = /[?&]gpu=main\b/.test(location.search) || isIOS(navigator.userAgent, navigator.maxTouchPoints);
-  const g = new GpuClient(canvas, GPU_WORKER, platform.offscreen && !forceMain);
+  const g = new GpuClient(canvas, GPU_WORKER, platform.offscreen && !forceMain, kernels);
   g.onLost = () => restartGpu();
   return g;
 }
@@ -1482,10 +1465,6 @@ function onVisibility() {
   if (document.hidden) {
     if (player) player.pause();
     stopReverse();
-    if (mosh && mosh.busy) {
-      mosh.stopPlay();
-      mosh.pause(); // (timers are slow in the background: the clip ends here)
-    }
     return;
   }
   setTimeout(async () => {
@@ -1540,6 +1519,8 @@ async function start() {
   }
   if (p.notes.length) showMessage(p.notes.join(' '));
   preview = new Preview($('view'), $('preview'));
+  // The WebAssembly codec of the mosh, compiled once (the workers get it); null: JavaScript.
+  kernels = await compileKernels();
   gpu = makeGpu($('view'));
   document.addEventListener('visibilitychange', onVisibility);
   try {
@@ -1563,24 +1544,21 @@ async function start() {
     onStop: () => sound.stop(),
   });
   timeline = new Timeline($('transport'), player);
-  mosh = new Mosh({
-    workerSrc: MOSH_WORKER, canvas: $('moshView'), bar: $('moshBar'), dialog: $('moshDialog'), settings, player,
-    file: () => currentFile,
-    info: () => player.info,
-    message: showMessage,
-    changed: () => {
-      if (inspector && settings.mode === 'datamosh') inspector.build(settings, limits());
+  moshPass = new MoshPass(DECODE_WORKER, MOSH_WORKER, kernels, {
+    onProgress: (f) => {
+      setProgress(f);
+      status();
     },
-    // While a clip is recorded: the playhead of the timeline follows the file time.
-    playhead: (us) => {
-      if (!player.info) return;
-      player.current = frameAtUs(us);
-      timeline.update();
+    onPackets: (key, w, h, from, pkts, complete) => {
+      quiet(gpu.call({ cmd: 'moshPackets', key, w, h, from, pkts, complete }));
+      redrawPaused();
     },
-    // After a clip: the source at the next frame (the next clip continues there).
-    seekSource: (us, ended) => {
-      if (!player.info) return;
-      quiet(player.seek(Math.min(player.frameCount - 1, frameAtUs(us) + (ended ? 0 : 1))));
+    onDone: () => {
+      status();
+      redrawPaused();
+    },
+    onError: (msg) => {
+      if (!restarting) showMessage(`The mosh analysis stopped: ${msg}`);
     },
   });
   handles = new LineHandles($('preview'), $('view'), { change, settings, tools: toolState, edgeMode: () => edgeMode() });
@@ -1632,7 +1610,7 @@ async function start() {
       return gpu.call({ cmd: 'matteClear' });
     },
     edgeStats: () => edgeStats,
-    mosh: () => mosh,
+    moshPass: () => moshPass,
     moshDefault: () => {
       // One undo step: the encoder look back to the neomosh defaults.
       history.record(JSON.stringify(settings), 'moshDefault');
@@ -1671,7 +1649,6 @@ async function start() {
   preview.onChange = () => {
     handles.update();
     viewChanged();
-    mosh.place(preview.canvas);
   };
   $('presetsBtn').addEventListener('click', openPresets);
   $('undoBtn').addEventListener('click', undo);
@@ -1728,7 +1705,7 @@ async function start() {
       $('benchClose').disabled = false;
     }
   });
-  Object.assign(window.neofx, { sound, setMuted, mosh, toggleOverlay, undoStroke, cleanExportStorage, restartGpu, snapMatte, benchmark, undo, redo, history, randomize, resetSettings, pickPreset, locks, toggleLock, openPresets, savePreset, loadPreset, PRESETS, setView, playReverse, stopAll, exportVideo, exportDialog, cancelExport: () => exporter && exporter.cancel(), refreshEdgeStats, edgeMode, player, preview, timeline, gpu, store, settings, inspector, openFile, configureStore, change, applySettings, loadMapFile, updateThumbs, analysis, handles, slitKey, tools, toolState, makePlate, loadMaskVideo, removeMask });
+  Object.assign(window.neofx, { sound, setMuted, moshPass, scheduleMosh, toggleOverlay, undoStroke, cleanExportStorage, restartGpu, snapMatte, benchmark, undo, redo, history, randomize, resetSettings, pickPreset, locks, toggleLock, openPresets, savePreset, loadPreset, PRESETS, setView, playReverse, stopAll, exportVideo, exportDialog, cancelExport: () => exporter && exporter.cancel(), refreshEdgeStats, edgeMode, player, preview, timeline, gpu, store, settings, inspector, openFile, configureStore, change, applySettings, loadMapFile, updateThumbs, analysis, handles, slitKey, tools, toolState, makePlate, loadMaskVideo, removeMask });
   for (const id of ['fileInput', 'maskFileInput', 'mapFileInput']) watchPicker($(id));
   $('plateFileInput').addEventListener('change', (e) => plateImage(e.target.files[0]));
   $('maskFileInput').addEventListener('change', (e) => loadMaskVideo(e.target.files[0]));
