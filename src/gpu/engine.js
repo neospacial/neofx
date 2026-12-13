@@ -122,6 +122,8 @@ export class Engine {
     }
     if (m.cmd === 'slitRebuild') return this.slitRebuild();
     if (m.cmd === 'slitStatus') return this.slitStatus();
+    if (m.cmd === 'slitSave') return { cmd: 'slitSaved', ...(this.slit.save() || {}) };
+    if (m.cmd === 'slitLoad') return this.rerender({ cmd: 'slitLoaded', ok: this.slit.load(m), ...this.slitStatus() });
     if (m.cmd === 'exporting') {
       this.exporting = !!m.on;
       return { cmd: 'exporting', on: this.exporting };

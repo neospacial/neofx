@@ -189,6 +189,36 @@ export class Slit {
     if (this.active()) this.writeRow(index, this.stY, this.stC, 0);
   }
 
+  // The history of the current line as pixels (it is kept on the page over an export, which makes
+  // a new store). null when there is none.
+  save() {
+    if (!this.hist || !this.key || !this.filled()) return null;
+    const gl = this.gl;
+    const pixels = new Uint8Array(this.len * this.H * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.e.fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.hist, 0);
+    gl.readPixels(0, 0, this.len, this.H, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return { key: this.key, len: this.len, H: this.H, rowFrame: this.rowFrame.slice(), pixels };
+  }
+
+  // A saved history back, when it is for this size and the line of the settings. Returns true then.
+  load(m) {
+    if (!m || !this.hist || m.len !== this.len || m.H !== this.H) return false;
+    const sl = this.e.settings.slitscan;
+    const key = JSON.stringify([sl.x, sl.y, sl.angle, sl.flip, sl.width, this.e.w, this.e.h]);
+    if (key !== m.key) return false;
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.hist);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.len, this.H, gl.RGBA, gl.UNSIGNED_BYTE, m.pixels);
+    this.rowFrame.set(m.rowFrame);
+    this.uploadRows();
+    this.key = key;
+    this.geo = lineGeometry(sl, this.e.w, this.e.h, this.e.caps.maxTexture);
+    return true;
+  }
+
   // The count of history rows that hold a frame (for tests and the status).
   filled() {
     let n = 0;

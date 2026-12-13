@@ -2,11 +2,15 @@
 // a decode worker to the mosh worker (the neomosh encoder at the mosh size, src/mosh/mosh-worker.js).
 // The packets (the P-frames) stay here, by frame index, and go to the engine in batches, so the mosh
 // works on the frames that are done while the pass runs. Once for each video, mosh size and look: a
-// later pass with the same key is not needed.
+// later pass with the same key is not needed, and the finished encodes stay in a cache (a return to a
+// look takes its packets from there).
 
 import { makeWorker } from './player.js';
 
 const BATCH = 15;
+const CACHE_BYTES = 96 * 1048576; // finished encodes kept for a return to a look (the packets are small)
+
+const bytesOf = (d) => d.pkts.reduce((a, p) => a + (p && p.bits ? p.bits.byteLength : 0), 0);
 
 export class MoshPass {
   // opts: { onProgress(fraction | null), onPackets(key, w, h, from, pkts, complete), onDone(key), onError(message) }
@@ -21,6 +25,32 @@ export class MoshPass {
     this.data = null; // { key, w, h, pkts: [] }: the packets (for the engine again after a GPU restart)
     this.progress = 0;
     this.job = 0;
+    this.cache = new Map(); // key -> data of a finished pass, the oldest first
+  }
+
+  // A finished encode of key from the cache: it is the data again (then resend it). Returns true then.
+  restore(key) {
+    const d = this.cache.get(key);
+    if (!d) return false;
+    this.stop();
+    this.cache.delete(key);
+    this.cache.set(key, d); // (the newest now)
+    this.data = d;
+    this.doneKey = key;
+    return true;
+  }
+
+  keep(d) {
+    d.bytes = d.bytes || bytesOf(d);
+    this.cache.delete(d.key);
+    this.cache.set(d.key, d);
+    let total = 0;
+    for (const x of this.cache.values()) total += x.bytes;
+    for (const [k, x] of this.cache) {
+      if (total <= CACHE_BYTES || this.cache.size <= 1) break;
+      this.cache.delete(k);
+      total -= x.bytes;
+    }
   }
 
   get running() {
@@ -77,6 +107,7 @@ export class MoshPass {
       this.dw = this.mw = null;
       this.key = '';
       this.doneKey = key;
+      this.keep(data);
       this.opts.onProgress(null);
       this.opts.onDone(key);
     };

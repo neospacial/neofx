@@ -90,12 +90,12 @@ export const tests = [
           assert(row && v >= row[2] && v <= row[3], `${p.id}: map param ${k} = ${v}`);
         }
       }
-      // A Mosh preset turns Mosh on and sets the encoder look, and keeps the mosh size; the other
-      // presets keep the mosh look (and turn Mosh off).
+      // A Mosh preset turns Mosh on and sets its Refresh; it keeps the encoder look and the mosh size (no
+      // new encode); the other presets keep the mosh look (and turn Mosh off).
       const curM = clone(DEFAULTS);
       Object.assign(curM.mosh, { size: 720, qp: 40 });
       const dm = applyPreset(curM, PRESETS.find((x) => x.id === 'moshmelt'));
-      assert(dm.mode === 'timemap' && dm.timemap.mosh && dm.mosh.skipBias === 85 && dm.mosh.size === 720 && dm.mosh.refresh === 0.02, `mosh preset ${JSON.stringify(dm.mosh)}`);
+      assert(dm.mode === 'timemap' && dm.timemap.mosh && dm.mosh.qp === 40 && dm.mosh.skipBias === DEFAULTS.mosh.skipBias && dm.mosh.size === 720 && dm.mosh.refresh === 0.02, `mosh preset ${JSON.stringify(dm.mosh)}`);
       const tr = applyPreset(curM, PRESETS.find((x) => x.id === 'moshtrail'));
       assert(tr.mode === 'slitscan' && tr.slitscan.mosh, 'the Mosh trail preset');
       const tm = applyPreset(curM, PRESETS.find((x) => x.id === 'wave'));
@@ -328,10 +328,10 @@ export const tests = [
         // The groups: the mode in use first, a heading with the count.
         const heads = await page.evaluate(() => [...document.querySelectorAll('.presetGroup')].map((h) => h.dataset.group));
         assert(heads.length === 3 && heads[0] === 'timemap', `groups ${heads}`);
-        // A Mosh preset: Mosh on and the encoder look.
+        // A Mosh preset: Mosh on and its Refresh; the encoder look stays.
         await page.click('.presetCard[data-preset="moshblocks"]');
         const dm = await S(page);
-        assert(dm.mode === 'timemap' && dm.timemap.mosh && dm.mosh.precision === 'full' && dm.mosh.qp === 40, `mosh preset ${JSON.stringify(dm.mosh)}`);
+        assert(dm.mode === 'timemap' && dm.timemap.mosh && dm.mosh.precision === 'quarter' && dm.mosh.qp === 30 && dm.mosh.refresh === 0.05, `mosh preset ${JSON.stringify(dm.mosh)}`);
         await page.click('#presetsBtn');
         assert((await page.evaluate(() => document.querySelector('.presetGroup').dataset.group)) === 'mosh', 'the group of the mode in use first');
         await page.click('.presetCard[data-preset="wave"]');
