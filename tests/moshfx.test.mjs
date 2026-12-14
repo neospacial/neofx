@@ -224,4 +224,40 @@ export const tests = [
       });
     },
   },
+  {
+    name: 'Mosh, Time Map: the Max delay goes up to the video length, past the frame store (the preview and the export); Mosh off: back to the store limit',
+    timeout: 300000,
+    async fn() {
+      const { pan } = clips();
+      await withMosh(pan, async (page) => {
+        const r = await page.evaluate(async () => {
+          const N = window.neofx;
+          // A store of about 20 frames (the video has 90).
+          N.store.budget = 20 * 320 * 176 * 1.5;
+          await N.configureStore();
+          const n = N.store.n;
+          await window.__set({ 'map.type': 'radial', 'timemap.mosh': true, 'mosh.refresh': 0 });
+          await window.__wait(() => !!N.moshPass.doneKey && !N.moshPass.running);
+          const slider = () => Number(document.querySelector('#inspector [data-key="timemap.maxDelay"] input[type=range]').max);
+          const limitOn = slider();
+          await window.__set({ 'timemap.maxDelay': 80 });
+          const deep = await window.__luma(85);
+          const st = await N.gpu.call({ cmd: 'moshStatus' });
+          await window.__set({ 'timemap.maxDelay': n - 1 });
+          const shallow = await window.__luma(85);
+          await window.__set({ 'timemap.maxDelay': 80 });
+          const ex = await N.exportVideo({ width: 320, height: 176, quality: 'high', range: [0, 89], audio: false, name: 'deep.mp4' });
+          const after = N.settings.timemap.maxDelay;
+          await window.__set({ 'timemap.mosh': false });
+          return { n, limitOn, limitOff: slider(), delayOff: N.settings.timemap.maxDelay, deepDelays: Math.max(...st.delays), diff: deep.reduce((a, v, i) => a + Math.abs(v - shallow[i]), 0) / deep.length, frames: ex.frames, after };
+        });
+        console.log(`      | store ${r.n} frames; limit with Mosh ${r.limitOn}, off ${r.limitOff}; delay 80 vs ${r.n - 1}: mean |ΔY| ${r.diff.toFixed(1)}`);
+        assert(r.n < 30 && r.limitOn === 89, `the limit with Mosh: ${r.limitOn} (store ${r.n})`);
+        assert(r.deepDelays > r.n, `block delays past the store: ${r.deepDelays}`);
+        assert(r.diff > 3, `a delay past the store is a different picture: ${r.diff.toFixed(2)}`);
+        assert(r.frames === 90 && r.after === 80, `the export: ${r.frames} frames, Max delay ${r.after}`);
+        assert(r.limitOff === r.n - 1 && r.delayOff === r.n - 1, `Mosh off: limit ${r.limitOff}, Max delay ${r.delayOff}`);
+      });
+    },
+  },
 ];
