@@ -173,7 +173,7 @@ export class Engine {
       return this.mapChanged(null);
     }
     if (m.cmd === 'moshPackets') return this.mosh.setPackets(m);
-    if (m.cmd === 'moshClear') return (this.mosh.clear(), { cmd: 'mosh' });
+    if (m.cmd === 'moshClear') return (m.forget ? this.mosh.forget() : this.mosh.clear(), { cmd: 'mosh' });
     if (m.cmd === 'moshStatus') return { cmd: 'mosh', ...this.mosh.status() };
     if (m.cmd === 'thumbs') return { cmd: 'thumbs', images: this.mapgen.thumbs(m.maps, m.t, m.width, m.height) };
     return null;
@@ -519,6 +519,7 @@ export class Engine {
     const maxDelay = Math.min(s.timemap.maxDelay, this.n - 1, this.depthCap);
     return mf.ensure(index, {
       key: this.moshKeyTimemap(),
+      span: maxDelay,
       refresh: (s.mosh && s.mosh.refresh) || 0,
       draw: (t, tex, w, h) => {
         this.updateMap(t);
