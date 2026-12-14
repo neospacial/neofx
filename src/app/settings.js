@@ -8,7 +8,7 @@ export const DEFAULTS = {
   // Mosh (timemap.mosh, slitscan.mosh): the size of the mosh picture (short side), the neomosh encoder
   // look, and Refresh (src/mosh/look.js).
   mosh: { ...MOSH_DEFAULTS },
-  view: 'result', // 'result' | 'original' | 'split' | 'map' | 'mask'
+  view: 'result', // 'result' | 'original' | 'split' | 'map'
   splitPos: 0.5, // the Split view divider (0..1 of the picture)
   // Loop pixels (Time Map and Slit Scan): a pixel that needs a frame before the start of the loop (the
   // video, or In – Out) shows the frame from the end of the loop, not black: the result loops without
@@ -30,7 +30,6 @@ export const DEFAULTS = {
     anim: { phaseSpeed: 0, rotSpeed: 0, pulseAmount: 0, pulsePeriod: 60, seedEvery: 0 },
   },
   slitscan: {
-    source: 'line', // 'line' | 'edge' (the subject edge; needs Cutout, plan §8.4)
     x: 0.5, // a point on the line (0..1 of the frame)
     y: 0.5,
     angle: 90, // the direction of the line: 90° = vertical, the scan goes to the right
@@ -43,37 +42,12 @@ export const DEFAULTS = {
     curve: 'easeIn', // the rate curve (rateType 'curve')
     maxAge: 600, // frames
     sampling: 'sharp', // 'sharp' (nearest frame) | 'blend' (mix 2 frames)
-    edgeAngle: 0, // the scan direction of the Subject edge source (0° = to the right)
-    joinLimit: 8, // px: join the trail of an emitter to the one of the frame before when nearer
-    maxAgeEdge: 120, // frames (Subject edge source)
-    mosh: false, // Mosh trail: the P-frames of the video move the trail (the line source, Time On)
+    mosh: false, // Mosh trail: the P-frames of the video move the trail (Time On)
     // The trail shape (render only: no new analysis). twist: degrees at the distance of the frame
     // diagonal; drift: px along the line for each px of distance; spread: wider (> 0) or narrower
     // with the distance; wave: px, with its length (px) and speed (px/frame).
     warp: { twist: 0, drift: 0, spread: 0, wave: 0, waveLength: 120, waveSpeed: 0 },
   },
-  cutout: {
-    mode: 'off', // 'off' | 'overlay' | 'scan' (Scan object: Mode 2 only, the subject edge) (plan §9.4)
-    bgdiff: { on: true, lightTol: 0.5, threshold: 0.12, softness: 0.06, shadow: 0 },
-    chroma: { on: false, key: '#00ff00', tolerance: 0.08, softness: 0.05, spill: 0.5 },
-    luma: { on: false, low: 0.7, high: 1, softness: 0.05, invert: false },
-    combine: 'union', // 'union' | 'intersect'
-    plate: 'auto', // the clean plate: 'auto' (median) | 'frame' | 'image'
-    open: 0, // px
-    close: 0, // px
-    fillHoles: 0, // % of the frame (0 = off)
-    keepLargest: false,
-    grow: 0, // px, −32 .. 32
-    smooth: 0, // temporal smooth 0 .. 0.95
-    hysteresis: false,
-    tLow: 0.35,
-    tHigh: 0.65,
-    refine: 0, // edge refine radius (px, 0 = off): the mask edge moves to the colour edge of the picture
-    refineSens: 0.1, // the softness of the refined edge
-    feather: 0, // px
-    import: { on: false, name: '' }, // a mask video (plan §9.3)
-  },
-  subject: { blend: 'normal', opacity: 1, grow: 0, feather: 0, outline: 0, outlineColor: '#ffffff' }, // §10.4
   composite: {
     mode: 'replace', // effect composite: 'replace' | 'blend' (§10.1)
     blend: 'normal', // gpu/blend.js BLEND_MODES
@@ -95,7 +69,8 @@ export const DEFAULTS = {
 
 export const clone = (o) => JSON.parse(JSON.stringify(o));
 
-// Older settings (saved in the browser, preset files): timemap.perfectLoop is now loopPixels.
+// Older settings (saved in the browser, preset files): the settings of removed features go; the
+// renamed ones get their new names.
 export function migrateSettings(s) {
   // The Datamosh mode (removed): Time Map with Mosh on, with its look.
   if (s && s.mode === 'datamosh') {
@@ -103,6 +78,14 @@ export function migrateSettings(s) {
     s.timemap = { ...(s.timemap || {}), mosh: true };
   }
   if (s && s.mosh) for (const k of ['fps', 'guide', 'preview']) delete s.mosh[k];
+  // The cutout, the Subject edge source and the Mask view (removed).
+  if (s) {
+    delete s.cutout;
+    delete s.subject;
+    if (s.view === 'mask') s.view = 'result';
+    if (s.slitscan) for (const k of ['source', 'edgeAngle', 'joinLimit', 'maxAgeEdge']) delete s.slitscan[k];
+    if (s.map && (s.map.type === 'subject' || s.map.type === 'subjectdist')) s.map.type = 'radial';
+  }
   if (s && s.timemap && 'perfectLoop' in s.timemap) {
     if (s.loopPixels === undefined || s.timemap.perfectLoop) s.loopPixels = !!s.timemap.perfectLoop;
     delete s.timemap.perfectLoop;

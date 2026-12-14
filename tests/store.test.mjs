@@ -33,6 +33,7 @@ async function storeChecks(query) {
   try {
     const mode = await page.evaluate(() => window.neofx.gpu.mode);
     assert(mode === (query ? 'main' : 'worker'), `GPU mode ${mode}`);
+    await page.evaluate(() => (window.neofx.importPass.on = false)); // (the frames that are not decoded)
     await open(page, f['code.mp4']);
     // History: with depth 20, a seek to 50 puts 30..50 into the store.
     await page.evaluate(async () => {

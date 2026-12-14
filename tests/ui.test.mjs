@@ -16,7 +16,6 @@ import { PRESETS, PRESET_GROUPS, presetGroup, applyPreset, parsePresetFile, pres
 import { MAPS } from '../src/maps/builtin.js';
 import { DEFAULTS, clone } from '../src/app/settings.js';
 import { monotoneCurve } from '../src/maps/curve.js';
-import { maskVideoSize } from '../src/maps/mapsource.js';
 
 let chromium = null;
 try {
@@ -63,15 +62,15 @@ export const tests = [
       assert(h.undo('c') === 'b' && h.undo('b') === 'a' && !h.canUndo && h.redo('a') === 'b', 'undo / redo');
       h.cut();
       assert(h.record('b', 'y', 250), 'after a cut, a new step');
-      const lim = { maxDelay: 200, maxAge: 600, maxAgeEdge: 512 };
+      const lim = { maxDelay: 200, maxAge: 600 };
       for (const sec of RANDOM_SECTIONS) {
         const a = randomizeSection(clone(DEFAULTS), sec, rng(42), lim), b = randomizeSection(clone(DEFAULTS), sec, rng(42), lim);
         assert(JSON.stringify(a) === JSON.stringify(b), `${sec}: the same seed, the same look`);
       }
       const c = randomizeSection(clone(DEFAULTS), 'time', rng(1), lim);
       assert(c.timemap.maxDelay >= 1 && c.timemap.maxDelay <= 120 && JSON.stringify(c.map) === JSON.stringify(DEFAULTS.map), 'one section only, safe range');
-      assert(PRESETS.length >= 12 && PRESETS.some((p) => p.s.mode === 'timemap') && PRESETS.some((p) => p.s.mode === 'slitscan')
-        && PRESETS.some((p) => p.s.cutout && p.s.cutout.mode === 'overlay') && PRESETS.some((p) => p.s.cutout && p.s.cutout.mode === 'scan'), 'presets cover the modes');
+      assert(PRESETS.length >= 12 && PRESETS.some((p) => p.s.mode === 'timemap') && PRESETS.some((p) => p.s.mode === 'slitscan'), 'presets cover the modes');
+      assert(PRESETS.every((p) => !p.s.cutout && !p.s.subject && !(p.s.slitscan && 'source' in p.s.slitscan)), 'no preset uses the removed cutout');
       // Every Time Map preset names its map (a preset with map options too keeps its map type).
       const badMaps = PRESETS.filter((p) => p.s.mode === 'timemap' && !(p.s.map && p.s.map.type && applyPreset(clone(DEFAULTS), p).map.type === p.s.map.type)).map((p) => p.id);
       assert(!badMaps.length && new Set(PRESETS.map((p) => p.id)).size === PRESETS.length, `preset maps / ids: ${badMaps}`);
@@ -91,25 +90,30 @@ export const tests = [
           assert(row && v >= row[2] && v <= row[3], `${p.id}: map param ${k} = ${v}`);
         }
       }
-      // A Mosh preset turns Mosh on and sets the encoder look, and keeps the mosh size; the other
-      // presets keep the mosh look (and turn Mosh off).
+      // A Mosh preset turns Mosh on and sets its Refresh; it keeps the encoder look and the mosh size (no
+      // new encode); the other presets keep the mosh look (and turn Mosh off).
       const curM = clone(DEFAULTS);
       Object.assign(curM.mosh, { size: 720, qp: 40 });
       const dm = applyPreset(curM, PRESETS.find((x) => x.id === 'moshmelt'));
-      assert(dm.mode === 'timemap' && dm.timemap.mosh && dm.mosh.skipBias === 85 && dm.mosh.size === 720 && dm.mosh.refresh === 0.02, `mosh preset ${JSON.stringify(dm.mosh)}`);
+      assert(dm.mode === 'timemap' && dm.timemap.mosh && dm.mosh.qp === 40 && dm.mosh.skipBias === DEFAULTS.mosh.skipBias && dm.mosh.size === 720 && dm.mosh.refresh === 0.02, `mosh preset ${JSON.stringify(dm.mosh)}`);
       const tr = applyPreset(curM, PRESETS.find((x) => x.id === 'moshtrail'));
-      assert(tr.mode === 'slitscan' && tr.slitscan.mosh && tr.slitscan.source === 'line', 'the Mosh trail preset');
+      assert(tr.mode === 'slitscan' && tr.slitscan.mosh, 'the Mosh trail preset');
       const tm = applyPreset(curM, PRESETS.find((x) => x.id === 'wave'));
       assert(tm.mosh.qp === 40 && tm.mosh.size === 720 && !tm.timemap.mosh, 'a Time Map preset keeps the mosh look, Mosh off');
       // The Datamosh mode (removed): saved settings and preset files open as Time Map with Mosh on.
       const oldDm = parsePresetFile(JSON.stringify({ app: 'neofx', settings: { mode: 'datamosh', mosh: { size: 480, fps: 24, guide: 0.4, preview: true, qp: 36 } } })).settings;
       assert(oldDm.mode === 'timemap' && oldDm.timemap.mosh && oldDm.mosh.qp === 36 && !('guide' in oldDm.mosh) && !('fps' in oldDm.mosh), `migrated ${JSON.stringify(oldDm.mosh)}`);
-      const cur = merge(DEFAULTS, { view: 'mask', cutout: { luma: { on: true } } });
-      const s = applyPreset(cur, PRESETS.find((p) => p.id === 'trail'));
-      assert(s.view === 'mask' && s.cutout.luma.on && s.cutout.mode === 'scan' && s.mode === 'slitscan', 'a preset keeps the view and the cutout method');
-      const file = presetFile(s, '0.1.0', { matte: 'data:image/png;base64,AA==' });
+      // The cutout (removed): old settings and preset files load without it; a subject map becomes Radial,
+      // the Mask view the result, the Subject edge source the line.
+      const oldCut = parsePresetFile(JSON.stringify({ app: 'neofx', settings: { mode: 'slitscan', view: 'mask', cutout: { mode: 'scan', luma: { on: true } }, subject: { on: true }, map: { type: 'subjectdist' }, slitscan: { source: 'edge', edgeAngle: 90, maxAgeEdge: 60, rate: 2 } } })).settings;
+      assert(!('cutout' in oldCut) && !('subject' in oldCut) && oldCut.view === 'result' && oldCut.map.type === 'radial'
+        && !('source' in oldCut.slitscan) && !('edgeAngle' in oldCut.slitscan) && !('maxAgeEdge' in oldCut.slitscan) && oldCut.slitscan.rate === 2 && oldCut.mode === 'slitscan', `migrated ${JSON.stringify(oldCut.slitscan)}`);
+      const cur = merge(DEFAULTS, { view: 'original' });
+      const s = applyPreset(cur, PRESETS.find((p) => p.id === 'twistscan'));
+      assert(s.view === 'original' && s.mode === 'slitscan', 'a preset keeps the view');
+      const file = presetFile(s, '0.1.0', { mapImage: 'data:image/png;base64,AA==' });
       const back = parsePresetFile(JSON.stringify(file));
-      assert(JSON.stringify(back.settings) === JSON.stringify(s) && back.assets.matte, 'file round trip');
+      assert(JSON.stringify(back.settings) === JSON.stringify(s) && back.assets.mapImage, 'file round trip');
       const partial = parsePresetFile(JSON.stringify({ app: 'neofx', version: '0.0.1', settings: { mode: 'slitscan' } }));
       assert(partial.settings.timemap.maxDelay === 30 && partial.settings.mode === 'slitscan', 'a partial file gets the defaults');
       let bad = false;
@@ -312,7 +316,7 @@ export const tests = [
     },
   },
   {
-    name: 'presets: the Presets section (all the looks, thumbnails; Randomize all, Reset to defaults), Save (a .neofx.json file with the matte and the image map), Load (and a video map asks for its file)',
+    name: 'presets: the Presets section (all the looks, thumbnails; Randomize all, Reset to defaults), Save (a .neofx.json file with the image map), Load (and a video map asks for its file)',
     timeout: 240000,
     async fn() {
       await withApp(DESKTOP, async (page) => {
@@ -320,14 +324,14 @@ export const tests = [
         // The GPU thumbnails come one after the other.
         await page.waitForFunction(() => [...document.querySelectorAll('.presetCard canvas')].every((c) => c.getContext('2d').getImageData(0, 0, 160, 90).data.some((v, i) => i % 4 !== 3 && v > 0)), null, { timeout: 30000 }).catch(() => {});
         const g = await page.evaluate(() => [...document.querySelectorAll('.presetCard')].map((c) => ({ id: c.dataset.preset, drawn: c.querySelector('canvas').getContext('2d').getImageData(0, 0, 160, 90).data.some((v, i) => i % 4 !== 3 && v > 0) })));
-        assert(g.length === PRESETS.length && g.length >= 55 && g.every((x) => x.drawn), `gallery ${JSON.stringify(g.filter((x) => !x.drawn))}`);
+        assert(g.length === PRESETS.length && g.length >= 50 && g.every((x) => x.drawn), `gallery ${JSON.stringify(g.filter((x) => !x.drawn))}`);
         // The groups: the mode in use first, a heading with the count.
         const heads = await page.evaluate(() => [...document.querySelectorAll('.presetGroup')].map((h) => h.dataset.group));
         assert(heads.length === 3 && heads[0] === 'timemap', `groups ${heads}`);
-        // A Mosh preset: Mosh on and the encoder look.
+        // A Mosh preset: Mosh on and its Refresh; the encoder look stays.
         await page.click('.presetCard[data-preset="moshblocks"]');
         const dm = await S(page);
-        assert(dm.mode === 'timemap' && dm.timemap.mosh && dm.mosh.precision === 'full' && dm.mosh.qp === 40, `mosh preset ${JSON.stringify(dm.mosh)}`);
+        assert(dm.mode === 'timemap' && dm.timemap.mosh && dm.mosh.precision === 'quarter' && dm.mosh.qp === 30 && dm.mosh.refresh === 0.05, `mosh preset ${JSON.stringify(dm.mosh)}`);
         await page.click('#presetsBtn');
         assert((await page.evaluate(() => document.querySelector('.presetGroup').dataset.group)) === 'mosh', 'the group of the mode in use first');
         await page.click('.presetCard[data-preset="wave"]');
@@ -350,13 +354,12 @@ export const tests = [
         await page.click('.presetCard[data-preset="kaleido"]');
         const k = await page.evaluate(() => window.neofx.settings);
         assert(k.map.type === 'mirrored' && k.map.adjust.tileX === 3, `the Kaleidoscope preset ${JSON.stringify([k.map.type, k.map.adjust, k.mode])}`);
-        // An image map and a matte stroke, then Save.
+        // An image map, then Save.
         const png = path.join(OUT_DIR, 'ui_map.png');
         fs.writeFileSync(png, grayPng(32, 32, (x) => x * 8));
         await page.evaluate(() => (document.getElementById('mapFileInput').dataset.kind = 'image'));
         await page.setInputFiles('#mapFileInput', png);
         await page.waitForFunction(() => window.neofx.settings.map.source === 'image');
-        await page.evaluate(() => window.neofx.gpu.call({ cmd: 'matteStroke', points: [[0.2, 0.2], [0.3, 0.3]], size: 20, hardness: 1, mode: 'never' }));
         await page.evaluate(() => window.neofx.change('timemap.maxDelay', 17));
         await page.click('#presetsBtn');
         const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#presetSave')]);
@@ -365,25 +368,15 @@ export const tests = [
         await dl.saveAs(file);
         const j = JSON.parse(fs.readFileSync(file, 'utf8'));
         assert(j.app === 'neofx' && j.version === '0.1.0' && j.settings.timemap.maxDelay === 17, 'the file');
-        assert(/^data:image\/png;base64,/.test(j.assets.mapImage) && /^data:image\/png;base64,/.test(j.assets.matte), 'the image map and the matte as PNG data URLs');
-        // Change things, then Load: the settings, the image map, and the matte come back.
+        assert(/^data:image\/png;base64,/.test(j.assets.mapImage) && !j.assets.matte, 'the image map as a PNG data URL');
+        // Change things, then Load: the settings and the image map come back.
         await page.evaluate(async () => {
           const N = window.neofx;
           N.change('map.source', 'builtin');
           N.change('timemap.maxDelay', 5);
-          await N.gpu.call({ cmd: 'matteClear' });
         });
         await page.setInputFiles('#presetFileInput', file);
         await page.waitForFunction(() => window.neofx.settings.timemap.maxDelay === 17 && window.neofx.settings.map.source === 'image');
-        // The matte is the last part of the load: poll for it (waitForFunction does not wait for a Promise).
-        await page.evaluate(async () => {
-          for (let i = 0; i < 100 && (await window.neofx.gpu.call({ cmd: 'matteGet' })).empty; i++) await new Promise((r) => setTimeout(r, 100));
-        });
-        const m = await page.evaluate(async () => {
-          const r = await window.neofx.gpu.call({ cmd: 'matteGet' });
-          return { empty: r.empty, w: r.width, at: r.pixels[(Math.round(r.height * 0.25) * r.width + Math.round(r.width * 0.25)) * 4 + 1] };
-        });
-        assert(!m.empty && m.at > 200, `the matte is back ${JSON.stringify(m)}`);
         // A preset with a video map: the app asks for the file.
         j.settings.map.source = 'video';
         j.settings.map.video.name = 'clouds.mp4';
@@ -399,7 +392,7 @@ export const tests = [
     },
   },
   {
-    name: 'keyboard: Space, J / K / L, \\\\ (hold: the original), M, I / O, Ctrl+E; the settings stay after a reload',
+    name: 'keyboard: Space, J / K / L, \\\\ (hold: the original), I / O, Ctrl+E; the settings stay after a reload',
     timeout: 180000,
     async fn() {
       await withApp(DESKTOP, async (page) => {
@@ -420,9 +413,6 @@ export const tests = [
         assert((await S(page)).view === 'original', 'hold \\: the original');
         await page.keyboard.up('\\');
         assert((await S(page)).view === 'result', 'release: back');
-        await page.keyboard.press('m');
-        assert((await S(page)).view === 'mask', 'M: the mask view');
-        await page.keyboard.press('m');
         await page.keyboard.press('i');
         assert((await page.evaluate(() => window.neofx.player.inPoint)) !== null, 'I: In');
         await page.keyboard.press('Control+e');
@@ -494,7 +484,7 @@ export const tests = [
         await page.click('#menu button[data-act="presets"]');
         const pv = await page.evaluate(() => [document.getElementById('inspector').dataset.tab, [...document.querySelectorAll('#inspector details')].filter((d) => d.offsetParent !== null).map((d) => d.dataset.name).join()]);
         assert(pv[0] === 'presets' && pv[1] === 'presets', `the Presets tab: ${pv}`);
-        assert(await page.isVisible('#randomizeBtn') && await page.isVisible('#resetBtn') && await page.isVisible('.presetCard[data-preset="neon"]'), 'Randomize all, Reset, the looks in the tab');
+        assert(await page.isVisible('#randomizeBtn') && await page.isVisible('#resetBtn') && await page.isVisible('.presetCard[data-preset="kaleido"]'), 'Randomize all, Reset, the looks in the tab');
         // Pinch zoom with two touch pointers.
         const z = await page.evaluate(() => {
           const area = document.getElementById('preview');
@@ -526,8 +516,8 @@ export const tests = [
     timeout: 120000,
     async fn() {
       await withApp(DESKTOP, async (page, f) => {
-        const acc = await page.evaluate(() => [document.getElementById('fileInput').accept, document.getElementById('maskFileInput').accept]);
-        assert(acc.join() === 'video/*,video/*', `accept ${acc}`);
+        const acc = await page.evaluate(() => [document.getElementById('fileInput').accept, !!document.getElementById('maskFileInput')]);
+        assert(acc.join() === 'video/*,false', `accept ${acc}`);
         const r = await page.evaluate(async () => {
           const N = window.neofx;
           const seen = [];
@@ -549,7 +539,7 @@ export const tests = [
     timeout: 120000,
     async fn() {
       await withApp(PHONE, async (page, f) => {
-        assert(await page.evaluate(() => document.getElementById('fileInput').multiple && document.getElementById('maskFileInput').multiple), 'multiple');
+        assert(await page.evaluate(() => document.getElementById('fileInput').multiple), 'multiple');
         // An iPad: Safari gives a Mac user agent, with touch points.
         await page.evaluate(() => {
           Object.defineProperty(Navigator.prototype, 'maxTouchPoints', { get: () => 5 });
@@ -569,14 +559,12 @@ export const tests = [
         const b = await page.evaluate(() => window.neofx.store.usedBudget);
         assert(b <= 256 * 1048576, `budget ${b}`);
         // A GPU reset during a loop: a new engine (on the main thread: an iPad), the edit stays
-        // (settings, the garbage matte, the frame), the budget halves.
-        await page.evaluate(async () => {
+        // (settings, the frame), the budget halves.
+        await page.evaluate(() => {
           const N = window.neofx;
           N.change('timemap.maxDelay', 12);
-          N.change('cutout.mode', 'overlay');
-          await N.gpu.call({ cmd: 'matteStroke', points: [[0.2, 0.2], [0.4, 0.4]], size: 30, hardness: 1, mode: 'never' });
+          N.change('map.type', 'spiral');
         });
-        await page.evaluate(() => window.neofx.snapMatte());
         await page.waitForTimeout(600);
         await page.evaluate(() => window.neofx.player.seek(20));
         await page.click('[data-act=loop]');
@@ -587,12 +575,11 @@ export const tests = [
         await page.waitForFunction(() => window.neofx.gpu !== window.__oldGpu && /restored/.test(document.getElementById('message').textContent) && document.getElementById('loading').hidden, null, { timeout: 30000 });
         const after = await page.evaluate(async () => {
           const N = window.neofx;
-          const m = await N.gpu.call({ cmd: 'matteGet' });
           const px = await N.gpu.call({ cmd: 'read' });
-          return { mode: N.gpu.mode, playing: N.player.playing, cur: N.player.current, delay: N.settings.timemap.maxDelay, cut: N.settings.cutout.mode, matte: !m.empty, drawn: px.pixels.some((v, i) => i % 4 !== 3 && v > 0), budget: N.store.usedBudget, view: document.getElementById('view') === N.preview.canvas };
+          return { mode: N.gpu.mode, playing: N.player.playing, cur: N.player.current, delay: N.settings.timemap.maxDelay, map: N.settings.map.type, drawn: px.pixels.some((v, i) => i % 4 !== 3 && v > 0), budget: N.store.usedBudget, view: document.getElementById('view') === N.preview.canvas };
         });
         assert(old === 'worker' && after.mode === 'main', `the engine: ${old} -> ${after.mode}`);
-        assert(!after.playing && after.delay === 12 && after.cut === 'overlay' && after.matte && after.drawn && after.view, `after the restart ${JSON.stringify(after)}`);
+        assert(!after.playing && after.delay === 12 && after.map === 'spiral' && after.drawn && after.view, `after the restart ${JSON.stringify(after)}`);
         assert(after.budget <= 128 * 1048576, `the budget halves: ${after.budget}`);
       }, { noFile: true, allowErrors: true });
     },
@@ -681,13 +668,9 @@ export const tests = [
     },
   },
   {
-    name: 'robustness: settings messages join while one is at the GPU worker (the order stays); playback ends when the decoder has no more frames; the keyboard is off under a dialog; Esc cancels a running export; the start animations stop; the mask video size',
+    name: 'robustness: settings messages join while one is at the GPU worker (the order stays); playback ends when the decoder has no more frames; the keyboard is off under a dialog; Esc cancels a running export; the start animations stop',
     timeout: 180000,
     async fn() {
-      const m = maskVideoSize(960, 540, 300, 2048, 256 * 1048576);
-      assert(m.width === 960 && m.height === 540 && m.count === 300, `a short mask video keeps the working size: ${JSON.stringify(m)}`);
-      const big = maskVideoSize(1920, 1080, 6000, 2048, 256 * 1048576);
-      assert(big.count === 2048 && big.width * big.height * big.count <= 256 * 1048576 * 1.01 && Math.abs(big.width / big.height - 16 / 9) < 0.02, `a long one is smaller and in the layer limit: ${JSON.stringify(big)}`);
       await withApp(DESKTOP, async (page) => {
         // 1. Many settings at once: fewer messages, the last one wins, and a call after them sees it.
         const r = await page.evaluate(async () => {

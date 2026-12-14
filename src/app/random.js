@@ -24,14 +24,14 @@ const range = (r, a, b, step = 0) => {
 };
 const hex = (r) => `#${[0, 0, 0].map(() => Math.floor(64 + r() * 192).toString(16).padStart(2, '0')).join('')}`;
 
-// The sections that Randomize can change (the cutout is not random: it depends on the footage).
+// The sections that Randomize can change.
 export const RANDOM_SECTIONS = ['map', 'adjust', 'anim', 'time', 'source', 'time2', 'composite', 'look'];
 
-// Change the settings S of one section with r. limits: { maxDelay, maxAge, maxAgeEdge }.
+// Change the settings S of one section with r. limits: { maxDelay, maxAge }.
 export function randomizeSection(S, section, r, limits) {
   const M = S.map;
   if (section === 'map') {
-    const list = MAPS.filter((m) => !m.usesMask && m.id !== 'motion').map((m) => m.id);
+    const list = MAPS.filter((m) => m.id !== 'motion').map((m) => m.id);
     M.source = 'builtin';
     M.type = pick(r, list);
     const spec = MAPS.find((m) => m.id === M.type);
@@ -56,8 +56,7 @@ export function randomizeSection(S, section, r, limits) {
     });
   } else if (section === 'source') {
     const sl = S.slitscan;
-    if (sl.source === 'edge' || S.cutout.mode === 'scan') sl.edgeAngle = Math.round(range(r, 0, 360));
-    else Object.assign(sl, { x: range(r, 0.25, 0.75, 0.001), y: range(r, 0.25, 0.75, 0.001), angle: Math.round(range(r, 0, 360)) });
+    Object.assign(sl, { x: range(r, 0.25, 0.75, 0.001), y: range(r, 0.25, 0.75, 0.001), angle: Math.round(range(r, 0, 360)) });
     sl.flip = r() < 0.5;
   } else if (section === 'time2') {
     const sl = S.slitscan;
@@ -65,7 +64,6 @@ export function randomizeSection(S, section, r, limits) {
       time: r() < 0.85, rateType: pick(r, RATE_TYPES.map(([id]) => id).filter((id) => id !== 'curve')),
       rate: range(r, 0.25, 4, 0.05), rateEnd: range(r, 0.25, 6, 0.05),
       maxAge: Math.max(1, Math.round(range(r, 30, Math.max(31, Math.min(600, limits.maxAge))))),
-      maxAgeEdge: Math.max(1, Math.round(range(r, 20, Math.max(21, Math.min(240, limits.maxAgeEdge))))),
       sampling: r() < 0.5 ? 'sharp' : 'blend',
     });
   } else if (section === 'composite') {

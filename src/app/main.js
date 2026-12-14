@@ -10,14 +10,11 @@ import { Timeline } from './ui/timeline.js';
 import { Inspector } from './ui/inspector.js';
 import { DEFAULTS, clone, setPath, migrateSettings } from './settings.js';
 import { MAPS } from '../maps/builtin.js';
-import { loadImageMap, loadVideoMap, maskVideoSize } from '../maps/mapsource.js';
+import { loadImageMap, loadVideoMap } from '../maps/mapsource.js';
 import { THUMB_W, THUMB_H } from './ui/inspector.js';
 import { Analysis } from './analysis.js';
 import { LineHandles } from './ui/handles.js';
-import { PreviewTools } from './ui/tools.js';
-import { plateIndices } from '../analysis/cleanplate.js';
 import { makeWorker } from './player.js';
-import { usesMask } from '../maps/builtin.js';
 import { Exporter, cleanExportStorage } from './export.js';
 import { ExportDialog } from './ui/exportdialog.js';
 import { layerCount } from '../gpu/store.js';
@@ -36,14 +33,13 @@ import { PreviewAudio } from './audio.js';
 const $ = (id) => document.getElementById(id);
 const VERSION = '@VERSION@';
 const DECODE_WORKER = "@WORKER:io/demux.js,io/timeline.js,io/decode-worker.js";
-const GPU_WORKER = "@WORKER:maps/builtin.js,maps/curve.js,modes/slit.js,analysis/regions.js,gpu/store.js,gpu/gl.js,gpu/blend.js,gpu/mapgen.js,gpu/slit.js,gpu/mask.js,gpu/edge.js,mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-none.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/splice.js,gpu/moshfx.js,gpu/engine.js,gpu/gpu-worker.js";
-const ANALYSIS_WORKER = "@WORKER:analysis/cleanplate.js,analysis/analysis-worker.js";
+const GPU_WORKER = "@WORKER:maps/builtin.js,maps/curve.js,modes/slit.js,gpu/store.js,gpu/gl.js,gpu/blend.js,gpu/mapgen.js,gpu/slit.js,mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-none.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/splice.js,gpu/moshfx.js,gpu/engine.js,gpu/gpu-worker.js";
 const ENCODE_WORKER = "@WORKER:io/encode-worker.js";
 // The mosh analysis pass: the neomosh encoder (the page compiles the WebAssembly codec once and gives it
 // to the workers).
 const MOSH_WORKER = "@WORKER:mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-none.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/codec/encoder.js,io/demux.js,mosh/mosh-worker.js";
 
-let player, preview, timeline, gpu, inspector, analysis, handles, tools, exportDialog, gpuCaps, platform;
+let player, preview, timeline, gpu, inspector, analysis, handles, exportDialog, gpuCaps, platform;
 let exporter = null; // the export that runs
 let moshPass = null; // the mosh analysis pass (Time Map and Slit Scan with Mosh on)
 let kernels = null; // the compiled WebAssembly codec (or null: JavaScript)
@@ -54,9 +50,6 @@ const history = new History();
 const locks = new Set(); // the sections that Randomize keeps
 let lastSeed = 0;
 const LOCAL_KEY = 'neofx.settings';
-// The state of the preview tools and the clean plate (not part of the settings).
-const toolState = { tool: null, brush: { size: 40, hardness: 0.7 }, plateText: '', plateOk: false, matteVersion: 0, overlay: false, undoCount: 0 };
-let edgeStats = null; // the Subject edge source: the measured GPU time and the Max age limit
 let currentFile = null;
 const settings = clone(DEFAULTS);
 // The store state: { short (the preview setting), width, height, n, bytes, budget }.
@@ -121,7 +114,7 @@ function modeChanged() {
 }
 
 // ---- Mosh (Time Map and Slit Scan): the analysis pass encodes the video once at the mosh size.
-const moshOn = () => (settings.mode === 'timemap' && !!settings.timemap.mosh) || (settings.mode === 'slitscan' && !!settings.slitscan.mosh && settings.slitscan.source !== 'edge' && settings.cutout.mode !== 'scan' && !!settings.slitscan.time);
+const moshOn = () => (settings.mode === 'timemap' && !!settings.timemap.mosh) || (settings.mode === 'slitscan' && !!settings.slitscan.mosh && !!settings.slitscan.time);
 const moshDims = () => moshSize(player.info.width, player.info.height, Number(settings.mosh.size));
 const moshKey = () => {
   const d = moshDims();
@@ -137,6 +130,13 @@ function scheduleMosh() {
     if (!moshOn() || moshKey() !== key) return;
     const d = moshDims();
     quiet(gpu.call({ cmd: 'moshClear' }));
+    // An encode of this look that was made before: no new pass.
+    if (moshPass.restore(key)) {
+      moshPass.resend(key);
+      status();
+      redrawPaused();
+      return;
+    }
     moshPass.start(currentFile, player.frameCount, key, fileKeys(currentFile), { w: d.w, h: d.h, settings: lookOf(settings.mosh), rotation: player.info.rotation });
     status();
   }, 300);
@@ -163,21 +163,19 @@ function status() {
 }
 
 // Make the store for the working size (plan §6.4). The store is empty after this.
-async function configureStore() {
+// saved: a slit history from before an export (slitSave), put back when it is for this size and line.
+async function configureStore(saved = null) {
   const info = player.info;
   const { width, height } = workingSize(info.width, info.height, store.short);
   const r = await gpu.call({ cmd: 'configure', width, height, rotation: info.rotation, budget: store.budget || defaultBudget(navigator.userAgent, navigator.maxTouchPoints), failAlloc: store.failAlloc, frames: info.times.length });
-  Object.assign(store, { width, height, n: r.n, bytes: r.bytes, usedBudget: r.budget, rows: r.rows, edgeRows: r.edgeRows });
+  Object.assign(store, { width, height, n: r.n, bytes: r.bytes, usedBudget: r.budget, rows: r.rows });
   if (settings.slitscan.maxAge > r.rows) settings.slitscan.maxAge = r.rows;
-  if (r.edgeRows && settings.slitscan.maxAgeEdge > r.edgeRows) settings.slitscan.maxAgeEdge = r.edgeRows;
-  edgeStats = null;
   if (analysis) analysis.doneKey = ''; // the history is new and empty
   // The engine keeps the mosh packets over a new store; a new engine (a GPU restart) gets them again.
   if (moshPass && moshPass.data) {
     const st = await gpu.call({ cmd: 'moshStatus' });
     if (st.key !== moshPass.data.key) moshPass.resend(moshPass.data.key);
   }
-  toolState.plateOk = !!r.plate; // the engine keeps the clean plate (scaled) when the size changes
   player.setStore(r.n);
   preview.setSize(width, height);
   // The Max delay cannot be more than N - 1 (plan §6.4).
@@ -186,332 +184,63 @@ async function configureStore() {
   await applySettings();
   updateThumbs();
   handles.update();
+  if (saved) {
+    const key = slitKey();
+    const back = await gpu.call({ ...saved, cmd: 'slitLoad' }, [saved.pixels.buffer]).catch(() => null);
+    if (back && back.ok && slitKey() === key) analysis.doneKey = key;
+  }
   scheduleAnalysis();
   scheduleMosh();
-  ensurePlate();
   return r;
 }
 
-// The cutout needs the mask (plan §9): Cutout on, the Mask view, or a subject map.
-const maskUsed = () => settings.cutout.mode !== 'off' || settings.view === 'mask' || (settings.mode === 'timemap' && usesMask(settings.map));
-
-// Background difference needs a clean plate: make the Auto plate when the mask is used first.
-function ensurePlate() {
-  if (player.info && maskUsed() && settings.cutout.bgdiff.on && !toolState.plateOk && !plateJob && settings.cutout.plate === 'auto') makePlate('auto');
-}
-
-// The clean plate (plan §9.2). Auto: the median of 31 frames (decode worker + analysis worker).
-let plateJob = null;
-let platePromise = null; // the Auto plate that is being made
-function makePlate(kind) {
-  const p = makePlateNow(kind);
-  if (kind !== 'frame' && kind !== 'image') {
-    platePromise = p;
-    const clear = () => {
-      if (platePromise === p) platePromise = null;
-    };
-    p.then(clear, clear);
-  }
-  return p;
-}
-
-async function makePlateNow(kind) {
-  if (!player.info) return;
-  settings.cutout.plate = kind;
-  if (kind === 'frame') {
-    const r = await gpu.call({ cmd: 'plateFrame', index: Math.max(0, player.vcur) });
-    Object.assign(toolState, { plateOk: r.ok, plateText: r.ok ? `Frame ${player.current}` : 'No frame' });
-  } else if (kind === 'image') {
-    const input = $('plateFileInput');
-    input.value = '';
-    input.click();
-    return;
-  } else {
-    if (plateJob) plateJob.terminate();
-    const wk = (plateJob = makeWorker(DECODE_WORKER));
-    const list = plateIndices(player.frameCount);
-    toolState.plateText = 'Making the clean plate…';
-    inspector.build(settings, limits());
-    // The working size of the plate. When the engine gets another size while the frames come (the
-    // Preview setting, an export), the plate is made again.
-    const w0 = store.width, h0 = store.height;
-    let resized = false;
-    // Each frame as the store keeps it (Y, CbCr), from the GPU.
-    const frames = await new Promise((resolve, reject) => {
-      const Y = [], C = [];
-      // 'done' can come while the last frames are at the GPU: the end waits for them.
-      let pending = 0, ended = false;
-      const finish = () => {
-        if (!ended || pending) return;
-        // (A damaged file can give fewer frames: the median of the ones that came.)
-        if (Y.length) resolve({ Y, C });
-        else reject(new Error('The clean plate cannot be made: no frames.'));
-      };
-      wk.onerror = (e) => reject(new Error(e.message || 'Decode worker failed.'));
-      wk.onmessage = async (e) => {
-        const m = e.data;
-        try {
-          if (m.cmd === 'info') wk.postMessage({ cmd: 'list', job: 1, indices: list });
-          else if (m.cmd === 'frame') {
-            pending++;
-            const r = await gpu.call({ cmd: 'plateGrab', frame: m.frame }, [m.frame]);
-            pending--;
-            if (r.Y.length !== w0 * h0) {
-              resized = true;
-              return resolve(null);
-            }
-            wk.postMessage({ cmd: 'ack' });
-            Y.push(r.Y);
-            C.push(r.C);
-            setProgress((0.9 * Y.length) / list.length);
-            if (Y.length === list.length) resolve({ Y, C });
-            else finish();
-          } else if (m.cmd === 'done') {
-            ended = true;
-            finish();
-          } else if (m.cmd === 'error') reject(new Error(m.message));
-        } catch (err) {
-          reject(err); // the GPU call failed (a GPU restart makes the plate again)
-        }
-      };
-      wk.postMessage(openMsg(currentFile));
-    }).catch((e) => {
-      if (plateJob === wk && !restarting) showMessage(e.message);
-      return null;
-    });
-    wk.terminate();
-    if (plateJob !== wk) return;
-    plateJob = null;
-    if (!frames) {
-      setProgress(null);
-      toolState.plateText = '';
-      if (resized) ensurePlate();
-      else inspector.build(settings, limits());
-      return;
-    }
-    const aw = makeWorker(ANALYSIS_WORKER);
-    const med = await new Promise((resolve) => {
-      aw.onmessage = (e) => resolve(e.data);
-      aw.onerror = () => resolve(null);
-      aw.postMessage({ cmd: 'median', Y: frames.Y, C: frames.C }, [...frames.Y, ...frames.C].map((a) => a.buffer));
-    });
-    aw.terminate();
-    setProgress(null);
-    if (!med || store.width !== w0 || store.height !== h0) {
-      toolState.plateText = '';
-      if (med) ensurePlate();
-      else {
-        showMessage('The clean plate cannot be made (not enough memory).');
-        inspector.build(settings, limits());
-      }
-      return;
-    }
-    await gpu.call({ cmd: 'plateYuv', Y: med.Y, C: med.C }, [med.Y.buffer, med.C.buffer]);
-    Object.assign(toolState, { plateOk: true, plateText: `Median of ${frames.Y.length} frames` });
-    scheduleAnalysis();
-  }
-  inspector.build(settings, limits());
-}
-
-async function plateImage(file) {
-  if (!file) return;
-  try {
-    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
-    await gpu.call({ cmd: 'plateImage', bitmap }, [bitmap]);
-    Object.assign(toolState, { plateOk: true, plateText: file.name });
-    gpuState.plateFile = file;
-  } catch {
-    showMessage('This image file cannot be read (PNG, JPEG, or WebP).');
-  }
-  inspector.build(settings, limits());
-}
-
-// Mask import (plan §9.3): a black-and-white mask video, one frame for each source frame.
-function importMask() {
-  const input = $('maskFileInput');
-  input.value = '';
-  input.click();
-}
-
-async function loadMaskVideo(file) {
-  if (!file || !player.info) return;
-  const wk = makeWorker(DECODE_WORKER);
-  showMessage('');
-  try {
-    const note = await new Promise((resolve, reject) => {
-      let count = 0, rot = 0, done = 0, short = 0;
-      wk.onerror = (e) => reject(new Error(e.message || 'Decode worker failed.'));
-      wk.onmessage = async (e) => {
-        const m = e.data;
-        try {
-          if (m.cmd === 'error') return reject(new Error(m.message));
-          if (m.cmd === 'info') {
-            const want = Math.min(m.times.length, player.frameCount);
-            // The mask frames stay on the GPU: all of them in a memory budget (a long video gets a
-            // smaller mask), and in the layer limit of the GPU.
-            const budget = Math.min(256 * 1048576, defaultBudget(navigator.userAgent, navigator.maxTouchPoints) / 2);
-            const size = maskVideoSize(store.width, store.height, want, gpuCaps.maxLayers, budget);
-            count = size.count;
-            short = want - count;
-            rot = m.rotation;
-            await gpu.call({ cmd: 'maskImportBegin', width: size.width, height: size.height, count });
-            wk.postMessage({ cmd: 'play', job: 1, from: 0, to: count - 1 });
-          } else if (m.cmd === 'frame') {
-            await gpu.call({ cmd: 'maskImportFrame', i: m.index, frame: m.frame, rotation: rot }, [m.frame]);
-            wk.postMessage({ cmd: 'ack' });
-            setProgress(++done / count);
-          } else if (m.cmd === 'done') {
-            await gpu.call({ cmd: 'caps' }); // all frames are in
-            resolve(short > 0 ? `The mask video is longer than the GPU can hold: the frames after frame ${count - 1} use its mask.` : '');
-          }
-        } catch (err) {
-          reject(err);
-        }
-      };
-      wk.postMessage(openMsg(file));
-    });
-    settings.cutout.import = { on: true, name: file.name };
-    gpuState.maskFile = file;
-    if (note) showMessage(note);
-  } catch (e) {
-    showMessage(e.message);
-  }
-  wk.terminate();
-  setProgress(null);
-  inspector.build(settings, limits());
-  await applySettings();
-}
-
-async function removeMask() {
-  settings.cutout.import = { on: false, name: '' };
-  await gpu.call({ cmd: 'maskImportClear' });
-  inspector.build(settings, limits());
-  await applySettings();
-}
-
-function setTool(tool) {
-  tools.setTool(tool);
-}
-
-// The cutout overlay on the preview: while a brush is the tool, or with Show cutout.
-const BRUSHES = ['always', 'never', 'erase'];
-let overlaySent = false;
-function syncOverlay() {
-  const on = toolState.overlay || BRUSHES.includes(toolState.tool);
-  if (on === overlaySent) return;
-  overlaySent = on;
-  quiet(gpu.call({ cmd: 'refine', on }));
-}
-
-function toggleOverlay() {
-  toolState.overlay = !toolState.overlay;
-  syncOverlay();
-  inspector.build(settings, limits());
-}
-
-// Undo for the matte (the last strokes, a Clear): the matte before each one, read from the GPU.
-const MATTE_UNDO = 8;
-const matteUndo = []; // promises of { pixels, width, height }
-function matteCheckpoint() {
-  matteUndo.push(gpu.call({ cmd: 'matteGet' }).catch(() => null));
-  if (matteUndo.length > MATTE_UNDO) matteUndo.shift();
-  if (toolState.undoCount !== matteUndo.length) {
-    toolState.undoCount = matteUndo.length;
-    const b = document.querySelector('#inspector button[data-act="undoStroke"]');
-    if (b) b.disabled = false;
-  }
-}
-
-async function undoStroke() {
-  const p = matteUndo.pop();
-  toolState.undoCount = matteUndo.length;
-  const m = p && (await p);
-  if (m) {
-    const r = await gpu.call({ cmd: 'matteSetPixels', pixels: m.pixels, width: m.width, height: m.height }, [m.pixels.buffer]).catch(() => null);
-    if (r && r.ok) {
-      toolState.matteVersion++;
-      scheduleAnalysis();
-      snapMatte();
-    }
-  }
-  inspector.build(settings, limits());
-}
-
-// [ and ]: the brush size.
-function brushSize(k) {
-  const b = toolState.brush;
-  b.size = Math.round(Math.min(400, Math.max(2, b.size * k + (k > 1 ? 1 : -1))));
-  const row = inspector.rows['tools.brushSize'];
-  if (row) row.setValue(b.size);
-}
-
-async function pick(u, v) {
-  const r = await gpu.call({ cmd: 'pick', index: Math.max(0, player.vcur), u, v });
-  const hex = `#${r.rgb.map((c) => c.toString(16).padStart(2, '0')).join('')}`;
-  settings.cutout.chroma.on = true;
-  change('cutout.chroma.key', hex);
-  tools.setTool(null);
-}
-
-const limits = () => ({ maxDelay: Math.max(0, store.n - 1), maxAge: Math.max(1, store.rows || 1), maxAgeEdge: Math.max(1, store.edgeRows || 1) });
-
-// Mode 2 with the Subject edge source (or Scan object).
-const edgeMode = () => settings.mode === 'slitscan' && (settings.slitscan.source === 'edge' || settings.cutout.mode === 'scan');
-
-// The GPU time of the trail and the Max age limit (plan §8.4), shown in the inspector.
-let edgeTimer = 0;
-function refreshEdgeStats() {
-  clearTimeout(edgeTimer);
-  edgeTimer = setTimeout(async () => {
-    if (!edgeMode() || !player.info) return;
-    const r = await gpu.call({ cmd: 'slitStatus' });
-    edgeStats = r.edge;
-    const note = document.querySelector('#inspector .edgeLimit');
-    if (note && edgeStats) note.textContent = `Limit: ${edgeStats.limit} frames (GPU ${edgeStats.ms.toFixed(1)} ms for ${edgeStats.maxAge} frames; target 20 ms)`;
-  }, 200);
-}
+const limits = () => ({ maxDelay: Math.max(0, store.n - 1), maxAge: Math.max(1, store.rows || 1) });
 
 // Mode 2: the analysis pass fills the slit history for the line (plan §8.3). It runs again when the
 // line, the slit width, the working size, or the file changes (300 ms after the last change).
 const slitKey = () => {
   const sl = settings.slitscan;
-  if (edgeMode()) {
-    // The emitters need the mask: its settings, the clean plate, the matte, the imported mask.
-    // (Overlay and Scan object make the same mask: the cutout mode is not in the key.)
-    return JSON.stringify(['edge', currentFile && currentFile.name, sl.edgeAngle, sl.flip, { ...settings.cutout, mode: undefined }, toolState.plateText, toolState.matteVersion, store.width, store.height]);
-  }
   return JSON.stringify([currentFile && currentFile.name, sl.x, sl.y, sl.angle, sl.flip, sl.width, store.width, store.height]);
 };
+// When the store can hold the full video, the pass runs once when the file opens, in either mode: it
+// puts every frame in the store, and each later line of the Slit Scan is made from there. (A video
+// longer than the store needs the line: its pass runs in the Slit Scan.) stored: the file and size of
+// the store that the pass filled; after an export (a new store) it is not run again by itself.
 let analysisTimer = 0;
+let stored = '';
+const importPass = { on: true }; // (off in the tests of the frame store, which need frames that are not in it)
+const storeKey = () => JSON.stringify([currentFile && currentFile.name, player.frameCount, store.width, store.height]);
+const keepAll = () => !player.wrap && store.n >= player.frameCount;
 function scheduleAnalysis() {
   clearTimeout(analysisTimer);
-  if (settings.mode !== 'slitscan' || !player.info || !currentFile) return;
-  // The edge source with background difference: wait for the clean plate (it schedules again).
-  const C = settings.cutout;
-  if (edgeMode() && C.bgdiff.on && !C.import.on && !toolState.plateOk) return;
+  if (!player.info || !currentFile) return;
+  if (settings.mode !== 'slitscan' && (!importPass.on || !keepAll() || stored === storeKey())) return;
   const key = slitKey();
   if (key === analysis.doneKey || key === analysis.key) return;
   analysisTimer = setTimeout(async () => {
-    if (settings.mode !== 'slitscan' || slitKey() !== key) return;
+    if (slitKey() !== key) return;
+    if (settings.mode !== 'slitscan') {
+      if (!importPass.on || !keepAll() || stored === storeKey() || key === analysis.key) return;
+      analysis.start(currentFile, player.frameCount, key, fileKeys(currentFile), true);
+      return;
+    }
     // Each video is decoded for the history once: when the frame store holds every frame (or the
     // history of this line is in the cache), the engine makes it without a decode.
     if (await historyWithoutDecode(key)) return;
     if (settings.mode !== 'slitscan' || slitKey() !== key || key === analysis.key) return;
     // The pass also fills the frame store when it can hold the full video: then this is the last one.
-    const keep = !player.wrap && store.n >= player.frameCount;
-    analysis.start(currentFile, player.frameCount, key, fileKeys(currentFile), keep);
+    analysis.start(currentFile, player.frameCount, key, fileKeys(currentFile), keepAll());
   }, 300);
 }
 
-// The history of the slit (or edge) settings with key, from the frames in the store or the cache of
-// the engine. Returns true when it is complete (no analysis pass). The edge history is made in parts.
+// The history of the slit line with key, from the frames in the store or the cache of the engine.
+// Returns true when it is complete (no analysis pass).
 async function historyWithoutDecode(key) {
   try {
     let r;
     do {
       r = await gpu.call({ cmd: 'slitRebuild' });
       if (slitKey() !== key || settings.mode !== 'slitscan') return true; // a newer key schedules itself
-      if (!r.done) setProgress(r.edge ? r.edge.filled / Math.max(1, Math.min(player.frameCount, r.edge.rows)) : 0.5);
     } while (!r.done);
     setProgress(null);
     if (!r.complete) return false;
@@ -519,7 +248,6 @@ async function historyWithoutDecode(key) {
     analysis.doneKey = key;
     if (!player.playing && !player.busy && player.vcur >= 0) quiet(gpu.call({ cmd: 'render', index: player.vcur }));
     status();
-    refreshEdgeStats();
     return true;
   } catch {
     setProgress(null);
@@ -643,13 +371,8 @@ function change(path, value, final) {
   }
   setPath(settings, path, value);
   if (path === 'mode') modeChanged();
-  if (path === 'mode' || path === 'loopPixels' || path.startsWith('mosh.') || path.endsWith('.mosh') || path === 'slitscan.source' || path === 'cutout.mode') scheduleMosh();
-  // The Subject edge source needs the cutout (plan §8.5); Scan object is Mode 2 only.
-  if (path === 'slitscan.source' && value === 'edge' && settings.cutout.mode === 'off') settings.cutout.mode = 'overlay';
-  if (path === 'cutout.mode' && value === 'off' && settings.slitscan.source === 'edge') settings.slitscan.source = 'line';
-  if (path === 'mode' && value === 'timemap' && settings.cutout.mode === 'scan') settings.cutout.mode = 'overlay';
-  const rebuild = ['timemap.mosh', 'slitscan.mosh', 'map.source', 'map.type', 'mode', 'composite.mode', 'composite.decay', 'look.tint', 'slitscan.time', 'slitscan.rateType',
-    'cutout.mode', 'cutout.bgdiff.on', 'cutout.chroma.on', 'cutout.luma.on', 'cutout.hysteresis', 'subject.outline', 'slitscan.source'];
+  if (path === 'mode' || path === 'loopPixels' || path.startsWith('mosh.') || path.endsWith('.mosh') || path === 'slitscan.time') scheduleMosh();
+  const rebuild = ['timemap.mosh', 'slitscan.mosh', 'map.source', 'map.type', 'mode', 'composite.mode', 'composite.decay', 'look.tint', 'slitscan.time', 'slitscan.rateType'];
   if (rebuild.includes(path) || (path === 'look.offset' && (value > 0) !== !!document.querySelector('[data-key="look.offsetAngle"]'))) {
     inspector.build(settings, limits());
     updateThumbs();
@@ -660,9 +383,7 @@ function change(path, value, final) {
   handles.update();
   saveLocal();
   undoButtons();
-  if (path === 'mode' || path.startsWith('slitscan.') || (edgeMode() && path.startsWith('cutout.'))) scheduleAnalysis();
-  refreshEdgeStats();
-  if (path === 'view' || path.startsWith('cutout.') || path.startsWith('map.')) ensurePlate();
+  if (path === 'mode' || path.startsWith('slitscan.')) scheduleAnalysis();
   quiet(applySettings());
 }
 
@@ -722,18 +443,14 @@ async function openFile(file) {
   try {
     timeline.reset();
     if (analysis) analysis.stop();
-    if (plateJob) plateJob.terminate();
-    plateJob = null;
-    Object.assign(toolState, { plateOk: false, plateText: '', undoCount: 0 });
     // The packets of the mosh are for the old video.
     clearTimeout(moshTimer);
     moshPass.stop();
     moshPass.data = null;
     moshPass.doneKey = '';
+    moshPass.cache.clear();
+    stored = '';
     quiet(gpu.call({ cmd: 'moshClear' }));
-    matteUndo.length = 0;
-    settings.cutout.import = { on: false, name: '' };
-    gpuState.maskFile = gpuState.plateFile = null;
     currentFile = file;
     let info;
     sound.close();
@@ -773,10 +490,18 @@ async function exportVideo(opts, onProgress = () => {}) {
   stopReverse();
   analysis.stop();
   clearTimeout(analysisTimer);
-  // An Auto clean plate that is being made: the export waits for it (the mask needs it).
-  if (platePromise) await platePromise.catch(() => {});
   if (exporter) throw new Error('Nothing to export.');
   const view = settings.view;
+  // The history of the line stays on the page over the export (it makes a new store): no new pass after it.
+  let saved = null;
+  if (analysis.doneKey && analysis.doneKey === slitKey()) {
+    try {
+      saved = await gpu.call({ cmd: 'slitSave' });
+      if (!saved.pixels) saved = null;
+    } catch {
+      saved = null;
+    }
+  }
   settings.view = 'result'; // the export is the result, whatever the preview shows
   let an = null, rejectAnalysis = null;
   exporter = new Exporter({
@@ -819,7 +544,7 @@ async function exportVideo(opts, onProgress = () => {}) {
     // The preview again (the engine store is new; the delay cap of the preview loop). After a GPU
     // reset, the restart does it.
     if (!exportLost) {
-      await configureStore();
+      await configureStore(saved);
       await syncWrap(true);
       await player.seek(Math.max(0, player.current));
       status();
@@ -858,13 +583,9 @@ function keys(e) {
     timeline.setOut();
     syncWrap();
   }
-  else if (k === 'm' || k === 'M') change('view', settings.view === 'mask' ? 'result' : 'mask');
   else if ((k === 'e' || k === 'E') && (e.ctrlKey || e.metaKey)) openExport();
-  else if ((k === 'z' || k === 'Z') && (e.ctrlKey || e.metaKey) && !e.shiftKey && BRUSHES.includes(toolState.tool) && matteUndo.length) undoStroke(); // while painting: the last stroke
   else if ((k === 'z' || k === 'Z') && (e.ctrlKey || e.metaKey)) (e.shiftKey ? redo() : undo());
   else if ((k === 'y' || k === 'Y') && (e.ctrlKey || e.metaKey)) redo();
-  else if (k === '[' && BRUSHES.includes(toolState.tool)) brushSize(0.8);
-  else if (k === ']' && BRUSHES.includes(toolState.tool)) brushSize(1.25);
   else if (k === 'j' || k === 'J') playReverse();
   else if (k === 'k' || k === 'K') stopAll();
   else if (k === 'l' || k === 'L') {
@@ -958,7 +679,6 @@ function replaceSettings(next) {
   updateThumbs();
   if (player.info) {
     scheduleAnalysis();
-    ensurePlate();
   }
   saveLocal();
   undoButtons();
@@ -998,10 +718,9 @@ function loadLocal() {
     const t = localStorage.getItem(LOCAL_KEY);
     if (!t) return null;
     const s = merge(DEFAULTS, migrateSettings(JSON.parse(t)));
-    // The files of custom maps and mask videos are not stored: back to the built-in map, no import.
+    // The files of custom maps are not stored: back to the built-in map.
     if (s.map.source !== 'builtin') s.map.source = 'builtin';
-    s.cutout.import = { on: false, name: '' };
-    if (s.view === 'split' || s.view === 'mask') s.view = 'result';
+    if (s.view === 'split' || s.view === 'mask') s.view = 'result'; // (mask: the removed Mask view)
     return s;
   } catch {
     return null;
@@ -1028,15 +747,14 @@ function toggleLock(name) {
   inspector.build(settings, limits());
 }
 
-// Reset all the settings to the defaults (one undo step). The view, the Split divider and an
-// imported mask video stay (they belong to the footage and the screen, not to the look).
+// Reset all the settings to the defaults (one undo step). The view, the Split divider and the map
+// files stay (they belong to the footage and the screen, not to the look).
 function resetSettings() {
   history.record(JSON.stringify(settings), 'reset');
   history.cut();
   const s = clone(DEFAULTS);
   s.view = settings.view;
   s.splitPos = settings.splitPos;
-  s.cutout.import = clone(settings.cutout.import);
   s.map.image = clone(settings.map.image);
   s.map.video = clone(settings.map.video);
   return replaceSettings(s);
@@ -1146,9 +864,9 @@ async function presetThumb(p) {
   c.width = 160;
   c.height = 90;
   const ctx = c.getContext('2d');
-  // Maps of the frames or of the mask (Motion, Video luminance, Subject) have no picture without
-  // them: an icon (a disc and its trail) for those.
-  const iconMap = ['motion', 'self', 'subject', 'subjectdist'].includes(s.map.type);
+  // Maps of the frames (Motion, Video luminance) have no picture without them: an icon (a disc and
+  // its trail) for those.
+  const iconMap = ['motion', 'self'].includes(s.map.type);
   if (s.mode === 'timemap' && s.map.source === 'builtin' && !iconMap) {
     try {
       const r = await gpu.call({ cmd: 'thumbs', maps: [s.map], t: Math.max(0, player.vcur), width: 160, height: 90 });
@@ -1185,12 +903,11 @@ function slitThumb(ctx, s) {
   ctx.fillStyle = '#121316';
   ctx.fillRect(0, 0, W, H);
   const sl = s.slitscan, wp = sl.warp || {};
-  const edge = sl.source === 'edge' || s.cutout.mode === 'scan';
   // The source point and the scan direction d (the line is along e).
-  const L = edge ? [W / 2, H / 2] : [sl.x * W, sl.y * H];
-  const a = ((edge ? sl.edgeAngle : sl.angle - 90) * Math.PI) / 180;
+  const L = [sl.x * W, sl.y * H];
+  const a = ((sl.angle - 90) * Math.PI) / 180;
   let d = [Math.cos(a), Math.sin(a)];
-  if (sl.flip && !edge) d = [-d[0], -d[1]];
+  if (sl.flip) d = [-d[0], -d[1]];
   const e = [-d[1], d[0]];
   const colors = s.look.tint && s.look.tintColors && s.look.tintColors.length >= 2 ? s.look.tintColors : ['#ffffff', '#eee100'];
   const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
@@ -1222,7 +939,7 @@ function slitThumb(ctx, s) {
   };
   // The lines of equal age (faint), then the path of each source sample along the trail (the
   // streaks: drift slants them, the wave bends them, twist turns them, spread fans them out).
-  const span = edge ? 14 : 100;
+  const span = 100;
   const steps = sl.time ? M : 10;
   const distOf = (i) => (sl.time ? S[i] * scale : i * 7.5);
   ctx.lineWidth = 1;
@@ -1238,7 +955,7 @@ function slitThumb(ctx, s) {
     ctx.stroke();
   }
   ctx.lineWidth = 1.5;
-  for (let v = -span; v <= span; v += edge ? 5 : 9) {
+  for (let v = -span; v <= span; v += 9) {
     for (let i = 0; i < steps * 2; i++) {
       const u0 = i / (steps * 2), u1 = (i + 1) / (steps * 2);
       const d0 = sl.time ? distOf(Math.floor(u0 * steps)) + (distOf(Math.min(steps, Math.floor(u0 * steps) + 1)) - distOf(Math.floor(u0 * steps))) * ((u0 * steps) % 1) : u0 * 75;
@@ -1251,19 +968,12 @@ function slitThumb(ctx, s) {
       ctx.stroke();
     }
   }
-  if (edge) {
-    ctx.fillStyle = '#fff';
-    ctx.beginPath();
-    ctx.arc(L[0], L[1], 12, 0, 2 * Math.PI);
-    ctx.fill();
-  } else {
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(L[0] - e[0] * 120, L[1] - e[1] * 120);
-    ctx.lineTo(L[0] + e[0] * 120, L[1] + e[1] * 120);
-    ctx.stroke();
-  }
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(L[0] - e[0] * 120, L[1] - e[1] * 120);
+  ctx.lineTo(L[0] + e[0] * 120, L[1] + e[1] * 120);
+  ctx.stroke();
   return ctx.getImageData(0, 0, W, H);
 }
 
@@ -1277,16 +987,6 @@ async function savePreset() {
       fr.readAsDataURL(mapInfo.imageBlob);
     });
     if (url) assets.mapImage = url;
-  }
-  if (player.info) {
-    const m = await gpu.call({ cmd: 'matteGet' });
-    if (!m.empty) {
-      const c = document.createElement('canvas');
-      c.width = m.width;
-      c.height = m.height;
-      c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(m.pixels.buffer), m.width, m.height), 0, 0);
-      assets.matte = c.toDataURL('image/png');
-    }
   }
   const file = presetFile(settings, VERSION, assets);
   const blob = new Blob([JSON.stringify(file, null, 1)], { type: 'application/json' });
@@ -1313,13 +1013,9 @@ async function loadPreset(file) {
   history.cut();
   const s = { ...p.settings, view: settings.view, splitPos: settings.splitPos };
   const notes = [];
-  // A video map (and a mask video) is stored by its name: ask for the file.
+  // A video map is stored by its name: ask for the file.
   const video = s.map.source === 'video' ? s.map.video.name : null;
   if (video) s.map.source = 'builtin';
-  if (s.cutout.import.on) {
-    notes.push(`Open the mask video "${s.cutout.import.name}" in Cutout.`);
-    s.cutout.import = { on: false, name: '' };
-  }
   if (s.map.source === 'image' && !p.assets.mapImage) s.map.source = 'builtin';
   await replaceSettings(s);
   if (p.assets.mapImage && settings.map.source === 'image') {
@@ -1331,13 +1027,6 @@ async function loadPreset(file) {
     } catch {
       notes.push('The image map of the preset cannot be read.');
     }
-  }
-  if (p.assets.matte && player.info) {
-    const m = await gpu.call({ cmd: 'matteGet' });
-    const bitmap = await createImageBitmap(dataUrlBlob(p.assets.matte), { resizeWidth: m.width, resizeHeight: m.height, colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-    await gpu.call({ cmd: 'matteSet', bitmap }, [bitmap]);
-    toolState.matteVersion++;
-    snapMatte();
   }
   if (video) {
     notes.unshift(`This preset uses the video map "${video}": open it.`);
@@ -1358,22 +1047,10 @@ function makeGpu(canvas) {
 }
 
 // What the engine holds that is not in the settings: kept here, so a restart can put it back.
-const gpuState = { matte: null, mapVideoFile: null, maskFile: null, plateFile: null };
+const gpuState = { mapVideoFile: null };
 const gpuLosses = [];
 let restarting = null;
 let exportLost = false;
-
-// The garbage matte, read back (after the strokes end), so a GPU restart keeps it.
-let matteTimer = 0;
-function snapMatte() {
-  clearTimeout(matteTimer);
-  matteTimer = setTimeout(async () => {
-    try {
-      const m = await gpu.call({ cmd: 'matteGet' });
-      gpuState.matte = m.empty ? null : m;
-    } catch { /* the GPU restarts */ }
-  }, 400);
-}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const visible = () => new Promise((r) => {
@@ -1386,8 +1063,8 @@ const visible = () => new Promise((r) => {
   document.addEventListener('visibilitychange', f);
 });
 
-// A new canvas, a new context, a new engine; then the store, the settings, the custom map, the
-// mask video, the clean plate, the matte, and the frame on the preview, as they were. The store
+// A new canvas, a new context, a new engine; then the store, the settings, the custom map, the mosh
+// packets, and the frame on the preview, as they were. The store
 // budget halves (most resets are out of memory).
 function restartGpu() {
   if (restarting) return restarting;
@@ -1415,33 +1092,17 @@ function restartGpu() {
       old.replaceWith(c);
       preview.canvas = c;
       handles.canvas = c;
-      tools.bind(c);
       gpu = makeGpu(c);
       gpuCaps = await gpu.ready;
       analysis.gpu = gpu;
       window.neofx.gpu = gpu;
-      overlaySent = false;
-      matteUndo.length = 0; // (the matte of the new engine can have another size)
-      toolState.undoCount = 0;
-      syncOverlay();
       if (player.info) {
         await configureStore();
         player.setWrap(false);
         await syncWrap(true);
         if (settings.map.source === 'image' && mapInfo.imageBlob) await loadImageMap(mapInfo.imageBlob, gpu).catch(() => {});
         if (settings.map.source === 'video' && gpuState.mapVideoFile) await loadMapFile(gpuState.mapVideoFile, 'video');
-        if (settings.cutout.import.on && gpuState.maskFile) await loadMaskVideo(gpuState.maskFile);
-        if (settings.cutout.plate === 'image' && gpuState.plateFile) await plateImage(gpuState.plateFile);
-        else if (settings.cutout.plate === 'frame') toolState.plateOk = false;
-        if (gpuState.matte) {
-          const m = await gpu.call({ cmd: 'matteGet' });
-          const src = gpuState.matte;
-          const bitmap = await createImageBitmap(new ImageData(new Uint8ClampedArray(src.pixels.buffer.slice(0)), src.width, src.height), { resizeWidth: m.width, resizeHeight: m.height, colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-          await gpu.call({ cmd: 'matteSet', bitmap }, [bitmap]);
-          toolState.matteVersion++;
-        }
         await applySettings();
-        ensurePlate();
         scheduleAnalysis();
         await player.seek(t);
         status();
@@ -1561,7 +1222,7 @@ async function start() {
       if (!restarting) showMessage(`The mosh analysis stopped: ${msg}`);
     },
   });
-  handles = new LineHandles($('preview'), $('view'), { change, settings, tools: toolState, edgeMode: () => edgeMode() });
+  handles = new LineHandles($('preview'), $('view'), { change, settings });
   analysis = new Analysis(DECODE_WORKER, gpu, {
     onProgress: (f) => {
       setProgress(f);
@@ -1576,40 +1237,12 @@ async function start() {
     },
     onStored: analysisStored,
     onDone: () => {
+      if (keepAll()) stored = storeKey();
       status();
-      refreshEdgeStats();
-    },
-  });
-  tools = new PreviewTools($('preview'), $('view'), {
-    pick,
-    strokeStart: matteCheckpoint,
-    stroke: (points, mode) => {
-      toolState.matteVersion++;
-      scheduleAnalysis();
-      snapMatte();
-      return quiet(gpu.call({ cmd: 'matteStroke', points, size: toolState.brush.size, hardness: toolState.brush.hardness, mode }));
-    },
-    brush: toolState.brush,
-    onTool: (t) => {
-      toolState.tool = t;
-      syncOverlay();
-      for (const b of document.querySelectorAll('#inspector .toolRow button[data-act]')) b.classList.toggle('on', b.dataset.act === t || (b.dataset.act === 'overlay' && toolState.overlay));
-      handles.update();
     },
   });
   inspector = new Inspector($('inspector'), {
-    change, openMap, info: () => mapInfo, tools: toolState, setTool, plate: makePlate, importMask, removeMask,
-    toggleOverlay,
-    undoStroke,
-    clearMatte: () => {
-      matteCheckpoint();
-      toolState.matteVersion++;
-      clearTimeout(matteTimer);
-      gpuState.matte = null;
-      scheduleAnalysis();
-      return gpu.call({ cmd: 'matteClear' });
-    },
-    edgeStats: () => edgeStats,
+    change, openMap, info: () => mapInfo,
     moshPass: () => moshPass,
     moshDefault: () => {
       // One undo step: the encoder look back to the neomosh defaults.
@@ -1627,7 +1260,7 @@ async function start() {
     for (const k of Object.keys(settings)) delete settings[k];
     Object.assign(settings, saved);
   }
-  inspector.build(settings, { maxDelay: 999, maxAge: 600, maxAgeEdge: 512 });
+  inspector.build(settings, { maxDelay: 999, maxAge: 600 });
   quiet(gpu.setSettings(clone(settings)));
   for (const b of document.querySelectorAll('#viewBar button[data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
   for (const b of document.querySelectorAll('#viewBar button[data-zoom]')) {
@@ -1705,10 +1338,8 @@ async function start() {
       $('benchClose').disabled = false;
     }
   });
-  Object.assign(window.neofx, { sound, setMuted, moshPass, scheduleMosh, toggleOverlay, undoStroke, cleanExportStorage, restartGpu, snapMatte, benchmark, undo, redo, history, randomize, resetSettings, pickPreset, locks, toggleLock, openPresets, savePreset, loadPreset, PRESETS, setView, playReverse, stopAll, exportVideo, exportDialog, cancelExport: () => exporter && exporter.cancel(), refreshEdgeStats, edgeMode, player, preview, timeline, gpu, store, settings, inspector, openFile, configureStore, change, applySettings, loadMapFile, updateThumbs, analysis, handles, slitKey, tools, toolState, makePlate, loadMaskVideo, removeMask });
-  for (const id of ['fileInput', 'maskFileInput', 'mapFileInput']) watchPicker($(id));
-  $('plateFileInput').addEventListener('change', (e) => plateImage(e.target.files[0]));
-  $('maskFileInput').addEventListener('change', (e) => loadMaskVideo(e.target.files[0]));
+  Object.assign(window.neofx, { sound, setMuted, moshPass, scheduleMosh, cleanExportStorage, restartGpu, benchmark, undo, redo, history, randomize, resetSettings, pickPreset, locks, toggleLock, openPresets, savePreset, loadPreset, PRESETS, setView, playReverse, stopAll, exportVideo, exportDialog, cancelExport: () => exporter && exporter.cancel(), player, preview, timeline, gpu, store, settings, inspector, openFile, configureStore, change, applySettings, loadMapFile, updateThumbs, analysis, handles, slitKey, importPass });
+  for (const id of ['fileInput', 'mapFileInput']) watchPicker($(id));
   $('mapFileInput').addEventListener('change', (e) => loadMapFile(e.target.files[0], e.target.dataset.kind));
   $('resSelect').addEventListener('change', async (e) => {
     store.short = Number(e.target.value);
