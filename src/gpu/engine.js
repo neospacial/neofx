@@ -483,11 +483,14 @@ export class Engine {
     gl.uniform1i(p.u.u_layers, 4);
     gl.uniform1i(p.u.u_n, this.n);
     gl.uniform1i(p.u.u_t, index);
-    gl.uniform1f(p.u.u_max, Math.min(s.timemap.maxDelay, this.n - 1, this.depthCap));
+    // The moshed picture: delays up to the video length (the P-frames, not the store); the plain
+    // effect (and Refresh toward it): what the store holds.
+    const max = mosh ? this.moshMaxDelay() : Math.min(s.timemap.maxDelay, this.n - 1, this.depthCap);
+    gl.uniform1f(p.u.u_max, max);
     gl.uniform1i(p.u.u_steps, s.timemap.steps);
     gl.uniform1i(p.u.u_blend, s.timemap.blend ? 1 : 0);
     gl.uniform1i(p.u.u_view, VIEWS[s.view] ?? 0);
-    this.compositeUniforms(p, s, Math.min(s.timemap.maxDelay, this.n - 1, this.depthCap));
+    this.compositeUniforms(p, s, max);
     const L = s.look;
     const a = (L.offsetAngle * Math.PI) / 180;
     gl.uniform2f(p.u.u_shift, (L.offset * Math.cos(a)) / this.w, (L.offset * Math.sin(a)) / this.h);
@@ -512,11 +515,17 @@ export class Engine {
     return JSON.stringify([s.map, s.timemap.maxDelay, s.timemap.steps, s.timemap.blend, s.look.offset, s.look.offsetAngle, M.refresh, this.n, this.w, this.h]);
   }
 
+  // The Max delay of the moshed Time Map: up to the length of the video (the blocks take the P-frames of
+  // the mosh analysis, which has every frame; the frame store is only for the plain effect).
+  moshMaxDelay() {
+    return Math.max(0, Math.min(this.settings.timemap.maxDelay, (this.frameCount || 1) - 1));
+  }
+
   // The moshed Time Map of frame index in mosh.tex.out. False when there are no packets yet.
   moshTimemap(index) {
     const s = this.settings;
     const mf = this.mosh;
-    const maxDelay = Math.min(s.timemap.maxDelay, this.n - 1, this.depthCap);
+    const maxDelay = this.moshMaxDelay();
     return mf.ensure(index, {
       key: this.moshKeyTimemap(),
       span: maxDelay,
