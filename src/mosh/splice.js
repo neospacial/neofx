@@ -19,8 +19,10 @@ export const REC_PCM = 3;
 const RES_INTS = 417; // MbResidual layout (transform.js)
 
 // Parse a P packet { type: 'p', qp, bits, bitLen, hdrBits } of a picture of mbW x mbH macroblocks.
-// Returns { kind, mvx, mvy, qp, off, data }: off[i] is the start of the residual (or the PCM
-// samples) of block i in data, or −1.
+// Returns { kind, mvx, mvy, qp, off, data, bytes }: off[i] is the start of the residual (or the PCM
+// samples) of block i in data, or −1. A residual is sparse (most levels are 0): the count n of the
+// values that are not 0, then n pairs (index in the MbResidual layout, value). PCM samples are 384
+// values. bytes: the memory of the record.
 export function parsePacket(pkt, mbW, mbH) {
   if (pkt.type !== 'p') throw new Error('parsePacket: a P packet is needed');
   const n = mbW * mbH;
@@ -128,9 +130,18 @@ export function parsePacket(pkt, mbW, mbH) {
           }
         }
         r[416] = cbp;
+        let nz = 0;
+        for (let i = 0; i < RES_INTS; i++) if (r[i]) nz++;
+        const sp = new Int16Array(1 + nz * 2);
+        sp[0] = nz;
+        for (let i = 0, j = 1; i < RES_INTS; i++) {
+          if (!r[i]) continue;
+          sp[j++] = i;
+          sp[j++] = r[i];
+        }
         off[addr] = used;
-        chunks.push(r);
-        used += RES_INTS;
+        chunks.push(sp);
+        used += sp.length;
       }
     } else throw new Error(`Macroblock type ${mbType} is not supported`);
     addr++;
@@ -142,8 +153,11 @@ export function parsePacket(pkt, mbW, mbH) {
     data.set(c, o);
     o += c.length;
   }
-  return { kind, mvx, mvy, qp: qps, off, data };
+  return { kind, mvx, mvy, qp: qps, off, data, bytes: data.byteLength + n * 10 };
 }
+
+// The buffers of a record (the transfer list of a postMessage).
+export const recordBuffers = (r) => [r.kind.buffer, r.mvx.buffer, r.mvy.buffer, r.qp.buffer, r.off.buffer, r.data.buffer];
 
 // Make a picture in the decoder dec (its Y, U, V) from the reference picture (ref: { Y, U, V } of the
 // coded size) and, for each macroblock i, the record pick(i) = the parsed packet, or null (the block
@@ -170,7 +184,9 @@ export function compose(dec, ref, pick) {
     }
     dec.predict(mbx, mby, p.mvx[i], p.mvy[i]);
     if (k === REC_INTER && p.off[i] >= 0) {
-      res.all.set(p.data.subarray(p.off[i], p.off[i] + RES_INTS));
+      const all = res.all, d = p.data, o = p.off[i];
+      all.fill(0);
+      for (let j = 0, m = d[o]; j < m; j++) all[d[o + 1 + 2 * j]] = d[o + 2 + 2 * j];
       reconInterMB(res, p.qp[i], dec.predY, dec.predU, dec.predV, dec.Y, yOff, W, dec.U, dec.V, cOff, cW);
     } else {
       // A skip block, or a P block without residual: the prediction.

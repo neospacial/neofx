@@ -28,6 +28,7 @@ import { MoshPass } from './moshpass.js';
 import { MOSH_LOOK, moshSize, lookOf } from '../mosh/look.js';
 import { compileKernels } from '../mosh/codec/wasm.js';
 import { PREROLL } from '../gpu/moshfx.js';
+import { recordBuffers } from '../mosh/splice.js';
 import { PreviewAudio } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -37,7 +38,7 @@ const GPU_WORKER = "@WORKER:maps/builtin.js,maps/curve.js,modes/slit.js,gpu/stor
 const ENCODE_WORKER = "@WORKER:io/encode-worker.js";
 // The mosh analysis pass: the neomosh encoder (the page compiles the WebAssembly codec once and gives it
 // to the workers).
-const MOSH_WORKER = "@WORKER:mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-none.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/codec/encoder.js,io/demux.js,mosh/mosh-worker.js";
+const MOSH_WORKER = "@WORKER:mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-none.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/codec/encoder.js,io/demux.js,mosh/splice.js,mosh/mosh-worker.js";
 
 let player, preview, timeline, gpu, inspector, analysis, handles, exportDialog, gpuCaps, platform;
 let exporter = null; // the export that runs
@@ -450,7 +451,7 @@ async function openFile(file) {
     moshPass.doneKey = '';
     moshPass.cache.clear();
     stored = '';
-    quiet(gpu.call({ cmd: 'moshClear' }));
+    quiet(gpu.call({ cmd: 'moshClear', forget: true }));
     currentFile = file;
     let info;
     sound.close();
@@ -1210,8 +1211,10 @@ async function start() {
       setProgress(f);
       status();
     },
-    onPackets: (key, w, h, from, pkts, complete) => {
-      quiet(gpu.call({ cmd: 'moshPackets', key, w, h, from, pkts, complete }));
+    onPackets: (key, w, h, from, pkts, complete, recs) => {
+      const moved = [];
+      for (const r of recs || []) if (r) moved.push(...recordBuffers(r));
+      quiet(gpu.call({ cmd: 'moshPackets', key, w, h, from, pkts, complete, recs }, moved));
       redrawPaused();
     },
     onDone: () => {

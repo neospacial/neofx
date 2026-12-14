@@ -300,7 +300,7 @@ export const tests = [
     },
   },
   {
-    name: 'analysis on import: the frame pass runs when the file opens (Time Map); Slit Scan, presets and Mosh presets need no new pass; one encode for each encoder look (a return is cached); an export keeps the line history',
+    name: 'analysis on import: the frame pass runs when the file opens (Time Map); Slit Scan, presets and Mosh presets need no new pass; one encode for each encoder look (a return is cached), parsed in the pass; an export keeps the line history',
     timeout: 240000,
     async fn() {
       if (!chromium || !hasFfmpeg()) return console.log('      (skipped: no Playwright or FFmpeg)');
@@ -341,6 +341,15 @@ export const tests = [
         assert((await step(() => window.neofx.change('mosh.qp', 30))) === '', 'the look before: from the cache');
         const st = await page.evaluate(async () => window.neofx.gpu.call({ cmd: 'moshStatus' }));
         assert(st.key === (await page.evaluate(() => window.neofx.moshPass.doneKey)), `the engine has the cached packets ${JSON.stringify(st).slice(0, 200)}`);
+        // The analysis pass parses the P-frames: the preview does not (a large Max delay, a seek, play).
+        const pz = await page.evaluate(async () => {
+          const N = window.neofx;
+          N.change('timemap.maxDelay', 89);
+          await N.player.seek(85);
+          for (let i = 0; i < 3; i++) await N.player.step(1);
+          return (await N.gpu.call({ cmd: 'moshStatus' })).parses;
+        });
+        assert(pz === 0, `${pz} parses in the preview`);
         // An export (a new store): the history of the line is put back, with no new pass.
         await step(preset('timeline'));
         const ex = await step(async () => {
