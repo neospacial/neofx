@@ -20,7 +20,8 @@ const MBMAP_FRAG = "@GLSL:gpu/glsl/mbmap.frag";
 const YUVPACK_FRAG = "@GLSL:gpu/glsl/yuvpack.frag";
 export const PREROLL = 30; // frames made before a frame that comes out of order
 const CATCHUP = 12; // frames after the last one that are made in order (playback that dropped some)
-const PARSED_BYTES = 96 * 1048576; // the parsed P-frames that are kept
+const PARSED_BYTES = 128 * 1048576; // the parsed P-frames that are kept (about 37 KB each at 480p: a
+// window of a few thousand frames; the analysis pass parses them, so the preview does not)
 
 export class MoshFx {
   constructor(engine) {
@@ -39,20 +40,27 @@ export class MoshFx {
     this.lastT = null;
     this.stateKey = '';
     this.mbKey = '';
-    this.stats = { steps: 0, resets: 0, ms: 0 };
+    this.stats = { steps: 0, resets: 0, ms: 0, parses: 0 };
+    this.win = [0, 0]; // the frames the picture of now needs (they stay in the parsed cache first)
+    this.kept = new Map(); // key -> { parsed, bytes }: the parsed P-frames of other looks (a return to one)
   }
 
   // Packets of an analysis pass: frames from .. from + pkts.length − 1. A new key (or size) starts again.
   setPackets(m) {
     if (m.key !== this.key || m.w !== this.w || m.h !== this.h) {
+      this.park();
       this.key = m.key;
       this.pkts = [];
-      this.parsed.clear();
-      this.parsedBytes = 0;
+      const back = this.kept.get(m.key);
+      this.kept.delete(m.key);
+      this.parsed = back && m.w === this.w && m.h === this.h ? back.parsed : new Map();
+      this.parsedBytes = back && this.parsed === back.parsed ? back.bytes : 0;
       this.lastT = null;
       if (m.w !== this.w || m.h !== this.h || !this.dec) this.alloc(m.w, m.h);
     }
     for (let i = 0; i < m.pkts.length; i++) this.pkts[m.from + i] = m.pkts[i];
+    // The P-frames parsed by the analysis pass: into the cache (no parse in the preview).
+    if (m.recs) for (let i = 0; i < m.recs.length; i++) if (m.recs[i] && !this.parsed.has(m.from + i)) this.keep(m.from + i, m.recs[i]);
     // The picture was made without these P-frames (the pass was not there yet): it is made again.
     if (this.lastT !== null && m.from <= this.lastT) this.lastT = null;
     this.complete = !!m.complete;
@@ -60,11 +68,33 @@ export class MoshFx {
   }
 
   clear() {
+    this.park();
     this.key = '';
     this.pkts = [];
-    this.parsed.clear();
+    this.parsed = new Map();
     this.parsedBytes = 0;
     this.lastT = null;
+  }
+
+  // Keep the parsed P-frames of this key for a return to it (all the kept ones: half the budget).
+  park() {
+    if (!this.key || !this.parsed.size) return;
+    this.kept.delete(this.key);
+    this.kept.set(this.key, { parsed: this.parsed, bytes: this.parsedBytes });
+    let total = 0;
+    for (const v of this.kept.values()) total += v.bytes;
+    for (const [k, v] of this.kept) {
+      if (total <= PARSED_BYTES / 2) break;
+      this.kept.delete(k);
+      total -= v.bytes;
+    }
+  }
+
+  // A new file: nothing is kept.
+  forget() {
+    this.kept.clear();
+    this.clear();
+    this.kept.clear();
   }
 
   alloc(w, h) {
@@ -107,15 +137,31 @@ export class MoshFx {
     const p = this.pkts[s];
     if (!p || p.type !== 'p') return null;
     r = parsePacket(p, this.mbW, this.mbH);
-    r.bytes = r.data.byteLength + r.kind.length * 9;
+    this.stats.parses++;
+    this.keep(s, r);
+    return r;
+  }
+
+  // A parsed P-frame into the cache. Over the budget, the frames out of the window of now go first
+  // (the least recently used of them), then the least recently used.
+  keep(s, r) {
+    r.bytes = r.bytes || r.data.byteLength + r.kind.length * 10;
     this.parsed.set(s, r);
     this.parsedBytes += r.bytes;
-    while (this.parsedBytes > PARSED_BYTES && this.parsed.size > 1) {
-      const [k, v] = this.parsed.entries().next().value;
+    if (this.parsedBytes <= PARSED_BYTES) return;
+    const [lo, hi] = this.win;
+    for (const [k, v] of this.parsed) {
+      if (this.parsedBytes <= PARSED_BYTES) return;
+      if (k >= lo && k <= hi) continue;
       this.parsed.delete(k);
       this.parsedBytes -= v.bytes;
     }
-    return r;
+    for (const [k, v] of this.parsed) {
+      if (this.parsedBytes <= PARSED_BYTES || this.parsed.size <= 1) return;
+      if (k === s) continue;
+      this.parsed.delete(k);
+      this.parsedBytes -= v.bytes;
+    }
   }
 
   target(tex, w, h) {
@@ -195,9 +241,11 @@ export class MoshFx {
 
   // The moshed picture of frame t in tex.out. o: { key (the settings that change the picture),
   // refresh, draw(t, tex, w, h) (draws the plain effect of frame t into tex, at the mosh size),
-  // step(t) (one frame: the decoder picture of t − 1 -> t) }. Returns true when it is there.
+  // step(t) (one frame: the decoder picture of t − 1 -> t), span (the largest delay: the P-frames
+  // t − span .. t are used) }. Returns true when it is there.
   ensure(t, o) {
     if (!this.ready()) return false;
+    this.win = [t - (o.span || 0) - PREROLL - CATCHUP, t];
     const t0 = performance.now();
     const key = `${this.key}|${o.key}`;
     if (key !== this.stateKey) {

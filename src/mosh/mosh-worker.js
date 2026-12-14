@@ -7,12 +7,14 @@
 // In:  { cmd: 'kernels', module }                       the compiled WebAssembly codec (or null)
 //      { cmd: 'start', job, w, h, settings, rotation }   a new pass
 //      { cmd: 'frame', job, index, frame }               the next frame (VideoFrame, closed here)
-// Out: { cmd: 'packet', job, index, pkt } after each frame (pkt: { type, qp, bits, bitLen, hdrBits }),
+// Out: { cmd: 'packet', job, index, pkt, rec } after each frame (pkt: { type, qp, bits, bitLen, hdrBits };
+//      rec: the P-frame parsed into block records (splice.js), or null: the engine needs no parse),
 //      { cmd: 'error', job, message }
 
 import { Encoder } from './codec/encoder.js';
 import { setKernelsModule } from './codec/wasm.js';
 import { turnedCrop } from '../io/demux.js';
+import { parsePacket, recordBuffers } from './splice.js';
 
 let enc = null, job = 0, w = 0, h = 0, rotation = 0, canvas = null, ctx = null;
 
@@ -43,7 +45,8 @@ self.onmessage = (e) => {
       const [Y, U, V] = enc.inputFromRgba(ctx.getImageData(0, 0, w, h).data);
       const p = enc.encode(Y, U, V);
       const pkt = { type: p.type, qp: p.qp, bits: p.bits, bitLen: p.bitLen, hdrBits: p.hdrBits };
-      self.postMessage({ cmd: 'packet', job, index: m.index, pkt }, [pkt.bits.buffer]);
+      const rec = p.type === 'p' ? parsePacket(pkt, w >> 4, h >> 4) : null;
+      self.postMessage({ cmd: 'packet', job, index: m.index, pkt, rec }, [pkt.bits.buffer, ...(rec ? recordBuffers(rec) : [])]);
     } catch (err) {
       self.postMessage({ cmd: 'error', job: m.job, message: String(err && err.message ? err.message : err) });
     } finally {

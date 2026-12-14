@@ -28,6 +28,7 @@ import { MoshPass } from './moshpass.js';
 import { MOSH_LOOK, moshSize, lookOf } from '../mosh/look.js';
 import { compileKernels } from '../mosh/codec/wasm.js';
 import { PREROLL } from '../gpu/moshfx.js';
+import { recordBuffers } from '../mosh/splice.js';
 import { PreviewAudio } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -37,7 +38,7 @@ const GPU_WORKER = "@WORKER:maps/builtin.js,maps/curve.js,modes/slit.js,gpu/stor
 const ENCODE_WORKER = "@WORKER:io/encode-worker.js";
 // The mosh analysis pass: the neomosh encoder (the page compiles the WebAssembly codec once and gives it
 // to the workers).
-const MOSH_WORKER = "@WORKER:mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-none.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/codec/encoder.js,io/demux.js,mosh/mosh-worker.js";
+const MOSH_WORKER = "@WORKER:mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-none.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/codec/encoder.js,io/demux.js,mosh/splice.js,mosh/mosh-worker.js";
 
 let player, preview, timeline, gpu, inspector, analysis, handles, exportDialog, gpuCaps, platform;
 let exporter = null; // the export that runs
@@ -179,7 +180,7 @@ async function configureStore(saved = null) {
   player.setStore(r.n);
   preview.setSize(width, height);
   // The Max delay cannot be more than N - 1 (plan §6.4).
-  if (settings.timemap.maxDelay > r.n - 1) settings.timemap.maxDelay = r.n - 1;
+  clampDelay();
   inspector.build(settings, limits());
   await applySettings();
   updateThumbs();
@@ -194,7 +195,13 @@ async function configureStore(saved = null) {
   return r;
 }
 
-const limits = () => ({ maxDelay: Math.max(0, store.n - 1), maxAge: Math.max(1, store.rows || 1) });
+// Max delay: what the store holds (N − 1); with Mosh on in the Time Map, the length of the video (the
+// moshed blocks take the P-frames of the mosh analysis, not the store).
+const delayLimit = () => Math.max(0, settings.timemap.mosh && player && player.frameCount ? player.frameCount - 1 : store.n - 1);
+const limits = () => ({ maxDelay: delayLimit(), maxAge: Math.max(1, store.rows || 1) });
+function clampDelay() {
+  if (store.n && settings.timemap.maxDelay > delayLimit()) settings.timemap.maxDelay = delayLimit();
+}
 
 // Mode 2: the analysis pass fills the slit history for the line (plan §8.3). It runs again when the
 // line, the slit width, the working size, or the file changes (300 ms after the last change).
@@ -269,7 +276,7 @@ function effectDepth(hard = false) {
   if (settings.mode !== 'timemap') return 0;
   const m = settings.map;
   const motion = m.source === 'builtin' && m.type === 'motion' ? m.params.motion.frames + 1 : 0;
-  const need = Math.max(settings.timemap.maxDelay, motion);
+  const need = Math.max(Math.min(settings.timemap.maxDelay, Math.max(0, store.n - 1)), motion);
   return pre ? Math.min(need + pre, Math.max(need, store.n - 1)) : need;
 }
 
@@ -370,6 +377,7 @@ function change(path, value, final) {
     if (final) history.cut();
   }
   setPath(settings, path, value);
+  if (path === 'timemap.mosh') clampDelay();
   if (path === 'mode') modeChanged();
   if (path === 'mode' || path === 'loopPixels' || path.startsWith('mosh.') || path.endsWith('.mosh') || path === 'slitscan.time') scheduleMosh();
   const rebuild = ['timemap.mosh', 'slitscan.mosh', 'map.source', 'map.type', 'mode', 'composite.mode', 'composite.decay', 'look.tint', 'slitscan.time', 'slitscan.rateType'];
@@ -450,7 +458,7 @@ async function openFile(file) {
     moshPass.doneKey = '';
     moshPass.cache.clear();
     stored = '';
-    quiet(gpu.call({ cmd: 'moshClear' }));
+    quiet(gpu.call({ cmd: 'moshClear', forget: true }));
     currentFile = file;
     let info;
     sound.close();
@@ -554,7 +562,7 @@ async function exportVideo(opts, onProgress = () => {}) {
 
 // The export dialog: a warning when the Max delay does not fit the buffer at that size (plan §6.4).
 function exportCheck(w, h) {
-  if (settings.mode !== 'timemap') return '';
+  if (settings.mode !== 'timemap' || settings.timemap.mosh) return ''; // (Mosh: the P-frames, not the buffer)
   const n = layerCount(store.usedBudget || defaultBudget(navigator.userAgent, navigator.maxTouchPoints), gpuCaps.maxLayers, w, h);
   const depth = settings.timemap.maxDelay;
   return depth > n - 1 ? `The Max delay (${depth} frames) is more than the buffer at ${Math.min(w, h)}p (${n} frames). Choose a lower resolution, or a smaller Max delay.` : '';
@@ -671,6 +679,7 @@ const getPathSafe = (path) => {
 function replaceSettings(next) {
   for (const k of Object.keys(settings)) delete settings[k];
   Object.assign(settings, clone(next));
+  if (player && player.info) clampDelay();
   inspector.build(settings, limits());
   modeChanged();
   scheduleMosh();
@@ -1210,8 +1219,10 @@ async function start() {
       setProgress(f);
       status();
     },
-    onPackets: (key, w, h, from, pkts, complete) => {
-      quiet(gpu.call({ cmd: 'moshPackets', key, w, h, from, pkts, complete }));
+    onPackets: (key, w, h, from, pkts, complete, recs) => {
+      const moved = [];
+      for (const r of recs || []) if (r) moved.push(...recordBuffers(r));
+      quiet(gpu.call({ cmd: 'moshPackets', key, w, h, from, pkts, complete, recs }, moved));
       redrawPaused();
     },
     onDone: () => {
