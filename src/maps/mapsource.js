@@ -25,15 +25,6 @@ export function videoMapSize(w, h, n, short, maxLayers, budget = VIDEO_MAP_BUDGE
   return { width, height, count };
 }
 
-// The size and frame count for an imported mask video of n frames at the working size w x h: all
-// the frames (up to the texture layer limit) in the budget. A long video gets a smaller mask (a
-// mask is soft; the GPU scales it), not fewer frames.
-export function maskVideoSize(w, h, n, maxLayers, budget = VIDEO_MAP_BUDGET) {
-  const count = Math.max(1, Math.min(n, maxLayers));
-  const s = Math.min(1, Math.sqrt(budget / (w * h * count)));
-  return { width: Math.max(2, Math.round(w * s)), height: Math.max(2, Math.round(h * s)), count };
-}
-
 // opts: { workerSrc, short, maxLayers, onProgress(fraction) }. Resolves with { count, width, height, frames }.
 export function loadVideoMap(file, gpu, opts) {
   const wk = makeWorker(opts.workerSrc);
