@@ -13,7 +13,8 @@ const CACHE_BYTES = 96 * 1048576; // finished encodes kept for a return to a loo
 const bytesOf = (d) => d.pkts.reduce((a, p) => a + (p && p.bits ? p.bits.byteLength : 0), 0);
 
 export class MoshPass {
-  // opts: { onProgress(fraction | null), onPackets(key, w, h, from, pkts, complete), onDone(key), onError(message) }
+  // opts: { onProgress(fraction | null), onPackets(key, w, h, from, pkts, complete, recs), onDone(key), onError(message) }
+  // recs: the parsed P-frames of the worker (for the engine only: not kept here; none on a resend).
   constructor(decodeSrc, moshSrc, kernels, opts) {
     this.decodeSrc = decodeSrc;
     this.moshSrc = moshSrc;
@@ -87,6 +88,7 @@ export class MoshPass {
     mw.postMessage({ cmd: 'kernels', module: this.kernels });
     mw.postMessage({ cmd: 'start', job, w: o.w, h: o.h, settings: o.settings, rotation: o.rotation });
     let decoded = 0, encoded = 0, sent = 0, decodeDone = false;
+    let recs = [];
     const live = () => this.job === job && this.dw === dw;
     const fail = (message) => {
       if (!live()) return;
@@ -95,7 +97,8 @@ export class MoshPass {
     };
     const flush = (end) => {
       if (encoded - sent >= BATCH || (end && encoded > sent)) {
-        this.opts.onPackets(key, o.w, o.h, sent, data.pkts.slice(sent, encoded), end);
+        this.opts.onPackets(key, o.w, o.h, sent, data.pkts.slice(sent, encoded), end, recs.slice(sent, encoded));
+        recs = [];
         sent = encoded;
       }
     };
@@ -119,6 +122,7 @@ export class MoshPass {
       if (m.cmd === 'error') return fail(m.message);
       if (m.cmd === 'packet') {
         data.pkts[m.index] = m.pkt;
+        recs[m.index] = m.rec || null;
         encoded++;
         dw.postMessage({ cmd: 'ack' }); // (the decode worker sends the next frame)
         this.progress = encoded / count;
