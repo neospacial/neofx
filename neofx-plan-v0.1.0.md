@@ -197,6 +197,7 @@ The moshed picture (Time Map with Mosh, the Slit Scan Mosh trail) depends on eve
 - **Async.** The decompression is async: the engine runs its messages one after the other (one promise chain in the GPU worker and on the main thread). A draw that waited for a decompression and has a newer draw behind it does not draw.
 - **History.** A seek loads 30 frames of history more than the effect needs (the frames the steps from the checkpoint read).
 - **Export.** The export makes its frames in order from the first frame of its range; from frame 0 it saves checkpoints too. Its output is the same as before.
+- **Parsed P-frames.** Each P-frame is parsed into block records once (in the mosh worker, during the analysis) and kept in a cache of 128 MB. A Time Map step reads the record of every delay of the map, so the records of the current step are never dropped while it runs: over 128 MB, first the records outside the delay window go (oldest frame first), then the records the step does not read (oldest frame first); the records of the step itself may go past 128 MB up to a hard cap of 384 MB, and only past that the least recently used go (ported from neocut: at 1080 with a large Max delay, least-recently-used dropping parsed every record again each frame).
 
 ---
 
