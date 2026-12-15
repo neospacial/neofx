@@ -89,6 +89,43 @@ export class Engine {
     });
   }
 
+  // A message as it comes in (before the ones in front of it are done): the draws are counted, so that a
+  // draw that waited (a checkpoint of the mosh being decompressed) and has a newer one behind it does
+  // not draw.
+  stamp(m) {
+    if (m.cmd === 'render' || m.cmd === 'settings') m.drawSeq = this.drawSeq = (this.drawSeq || 0) + 1;
+  }
+
+  // A message, async: the messages are run one after the other (the GPU worker and the main thread
+  // chain them through one promise), and a seek of the mosh first decompresses its checkpoint.
+  async run(m) {
+    if (this.mosh && this.settings && this.n && !['configure', 'caps', 'moshClear', 'moshPackets'].includes(m.cmd)) {
+      const t = m.cmd === 'render' || (m.cmd === 'upload' && m.show) ? m.index : this.last.index;
+      const p = t >= 0 && m.delay === undefined && this.moshActive(m.cmd === 'settings' ? m.settings : this.settings) ? this.mosh.prepare(t) : null;
+      if (p) {
+        await p;
+        if (m.drawSeq && m.drawSeq !== this.drawSeq) {
+          // A newer draw is behind this one: no draw (the settings are kept).
+          if (m.cmd === 'settings') this.settings = m.settings;
+          return { cmd: 'rendered', index: m.cmd === 'render' ? m.index : this.last.index, skipped: true };
+        }
+      }
+    }
+    return this.handle(m);
+  }
+
+  // The mosh makes the picture with these settings.
+  moshActive(s) {
+    if (!s) return false;
+    if (s.mode === 'slitscan') return !!(s.slitscan.mosh && s.slitscan.time && this.slit.active());
+    return !!s.timemap.mosh;
+  }
+
+  // The frame store holds frame f (frames before 0 are black: there).
+  hasFrame(f) {
+    return f < 0 || (this.layerFrame && this.n > 0 && this.layerFrame[f % this.n] === f);
+  }
+
   handle(m) {
     if (m.cmd === 'caps') return { cmd: 'caps', ...this.caps };
     if (m.cmd === 'configure') return this.configure(m);
@@ -175,6 +212,13 @@ export class Engine {
     if (m.cmd === 'moshPackets') return this.mosh.setPackets(m);
     if (m.cmd === 'moshClear') return (m.forget ? this.mosh.forget() : this.mosh.clear(), { cmd: 'mosh' });
     if (m.cmd === 'moshStatus') return { cmd: 'mosh', ...this.mosh.status() };
+    if (m.cmd === 'moshHash') return { cmd: 'mosh', ...this.mosh.hash() };
+    if (m.cmd === 'moshConfig') {
+      // Tests: the checkpoint limit (bytes).
+      if (m.cpLimit) this.mosh.cpLimit = m.cpLimit;
+      this.mosh.trimCps();
+      return { cmd: 'mosh', ...this.mosh.status() };
+    }
     if (m.cmd === 'thumbs') return { cmd: 'thumbs', images: this.mapgen.thumbs(m.maps, m.t, m.width, m.height) };
     return null;
   }
@@ -526,9 +570,13 @@ export class Engine {
     const s = this.settings;
     const mf = this.mosh;
     const maxDelay = this.moshMaxDelay();
+    const M = s.map;
+    const motion = M.source === 'builtin' && M.type === 'motion' ? M.params.motion.frames + 1 : 0;
     return mf.ensure(index, {
       key: this.moshKeyTimemap(),
       span: maxDelay,
+      need: Math.max(Math.min(s.timemap.maxDelay, this.n - 1, this.depthCap), motion),
+      has: (f) => this.hasFrame(f),
       refresh: (s.mosh && s.mosh.refresh) || 0,
       draw: (t, tex, w, h) => {
         this.updateMap(t);
@@ -557,6 +605,8 @@ export class Engine {
     const key = JSON.stringify([sl.x, sl.y, sl.angle, sl.flip, sl.width, sl.rateType, sl.rate, sl.rateEnd, sl.curve, sl.maxAge, sl.sampling, sl.warp, refresh, this.n, this.w, this.h]);
     return mf.ensure(index, {
       key,
+      need: 0,
+      has: (f) => this.hasFrame(f),
       refresh: 0, // (in the step pass)
       draw: (t, tex, w, h) => {
         mf.target(tex, w, h);

@@ -41,7 +41,7 @@ A greyscale map gives each pixel a delay. Black = the current frame. White = the
 | Setting | Values | Default |
 |---|---|---|
 | Max delay (white) | 0 … N − 1 frames (N: the buffer of the status bar) | 30 |
-| Delay steps | 0 (smooth), 2 … 64 | 0 |
+| Delay steps | 1 … 64 (1 = smooth: no steps; older settings with 0 open as 1) | 1 |
 | Frame blend | On / Off. On: a delay between two frames mixes them (no steps on smooth gradients) | On |
 | Map source | Built-in / Image / Video | Built-in: Linear |
 
@@ -111,7 +111,7 @@ The first time Mosh is on, a **mosh analysis** pass encodes the video once with 
 
 The composite and the look (tint, brightness) apply on top. **Default look** sets the encoder look back. The 8 presets of the **Mosh** group set the map, the delay, the Refresh and the look, but not the encoder look or the Mosh size: a preset never encodes the video again. Each finished encode is kept (up to 96 MB of packets), so a return to an encoder look you used before needs no new pass either.
 
-The moshed picture depends on all the frames before it, so the frames are made in order: in playback and in the export one after the other (the export starts at the first frame of its range); after a seek or a step back, from 30 frames before (the preview after a seek is then very near the playback: in the test, a mean difference of 0.8 of 255). The mosh is made on the CPU (the WebAssembly codec in the GPU worker), about 4 ms for each frame at 480p for the blocks. The mosh analysis also parses each P-frame into block records once (stored sparse, about 37 KB a frame at 480p; up to 128 MB are kept, the frames of the current delay window first), so a large Max delay does not slow the preview down; with Refresh, or for the Mosh trail, the GPU picture is read back each frame.
+The moshed picture depends on all the frames before it, so the frames are made in order: in playback and in the export one after the other (the export starts at the first frame of its range); while they are made, the picture is saved every 30 frames (checkpoints, compressed without loss, up to 48 MB; over that, every other one goes and the spacing doubles, frame 0 stays). A seek or a step back restores the nearest checkpoint before the frame and makes the frames from there: exactly the picture of the playback from frame 0 (the same bytes). Before the first checkpoints (a new setting that changes the picture drops them), or when the frame store does not hold the history of those frames, a seek starts from the plain effect 30 frames before instead (very near, not the same). The mosh is made on the CPU (the WebAssembly codec in the GPU worker), about 4 ms for each frame at 480p for the blocks. The mosh analysis also parses each P-frame into block records once (stored sparse, about 37 KB a frame at 480p; up to 128 MB are kept; when that is full, the records the current frame reads stay, up to 384 MB, and the oldest records outside the delay window go first), so a large Max delay does not slow the preview down; with Refresh, or for the Mosh trail, the GPU picture is read back each frame.
 
 Old saved settings and preset files of the removed Datamosh mode open as the Time Map with Mosh on and their look.
 
@@ -180,7 +180,7 @@ The container row is a floor, not a target: it has no GPU, so every shader and t
 ## Known limits
 
 - Fragmented MP4 files are not supported.
-- Mosh: the blocks are 16 × 16 px of the Mosh size (the delay of a block is the map at its centre). The moshed picture is made in order from frame to frame: a seek makes it from 30 frames before (nearly, not exactly, the picture of the playback). Loop pixels is off while Mosh is on. The Mosh trail needs Time On.
+- Mosh: the blocks are 16 × 16 px of the Mosh size (the delay of a block is the map at its centre). The moshed picture is made in order from frame to frame: a seek is exact from a checkpoint (every 30 frames, saved while the frames are made in order); with no checkpoint before the frame yet, or no store history for it, it starts 30 frames before (nearly, not exactly, the picture of the playback). Loop pixels is off while Mosh is on. The Mosh trail needs Time On.
 - An In – Out export starts the audio at the first whole audio packet at or after In (up to one packet, about 20 ms, later than the video).
 - HDR input (for example HLG from a phone) is shown and exported as SDR with the colour conversion of the browser.
 - Audio pass-through supports AAC (`mp4a`) and Opus.

@@ -16,8 +16,16 @@ function transfers(reply) {
   return [];
 }
 
+// The messages run one after the other (a seek of the mosh can wait for a checkpoint to decompress).
+let chain = Promise.resolve();
+
 self.onmessage = (e) => {
   const { id, msg } = e.data;
+  if (engine) engine.stamp(msg);
+  chain = chain.then(() => runOne(id, msg));
+};
+
+async function runOne(id, msg) {
   try {
     let reply;
     if (msg.cmd === 'init') {
@@ -25,11 +33,11 @@ self.onmessage = (e) => {
       engine = new Engine(msg.canvas);
       engine.onLost = () => self.postMessage({ event: 'lost' });
       reply = { cmd: 'caps', ...engine.caps };
-    } else reply = engine.handle(msg);
+    } else reply = await engine.run(msg);
     if (engine && engine.lost) self.postMessage({ id, error: 'The GPU context was lost.' });
     else self.postMessage({ id, reply }, transfers(reply));
   } catch (err) {
     if (msg.frame) try { msg.frame.close(); } catch { /* closed */ }
     self.postMessage({ id, error: String(err && err.message ? err.message : err) });
   }
-};
+}

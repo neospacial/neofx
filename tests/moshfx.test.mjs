@@ -34,7 +34,11 @@ function clips() {
       '-t', '3', '-r', '30', '-c:v', 'libx264', '-crf', '14', '-g', '30', pan]);
   }
   if (!fs.existsSync(still)) run('ffmpeg', ['-v', 'error', '-y', '-loop', '1', '-i', bg, '-vf', 'crop=320:176:200:100,format=yuv420p', '-t', '2', '-r', '30', '-c:v', 'libx264', '-crf', '14', still]);
-  return { pan, still };
+  const long = path.join(dir, 'panlong.mp4');
+  if (!fs.existsSync(long)) {
+    run('ffmpeg', ['-v', 'error', '-y', '-loop', '1', '-i', bg, '-vf', "crop=320:176:x='mod(t*40,880)':y=100,format=yuv420p", '-t', '10', '-r', '30', '-c:v', 'libx264', '-crf', '14', '-g', '30', long]);
+  }
+  return { pan, still, long };
 }
 
 async function withMosh(file, fn) {
@@ -66,6 +70,25 @@ async function withMosh(file, fn) {
         for (let y = r.height - 1; y >= 0; y -= 2) for (let x = 0; x < r.width; x += 2) {
           const i = (y * r.width + x) * 4;
           out.push(Math.round(0.2126 * r.pixels[i] + 0.7152 * r.pixels[i + 1] + 0.0722 * r.pixels[i + 2]));
+        }
+        return out;
+      };
+      // The decoder picture of the mosh at frame t (a hash of Y, U, V), after a seek to t.
+      window.__hashAt = async (t) => {
+        for (let i = 0; i < 10 && (N.player.current !== t || N.player.busy); i++) {
+          await N.player.seek(t);
+          await new Promise((res) => setTimeout(res, 30));
+        }
+        await N.gpu.call({ cmd: 'render', index: N.player.vcur });
+        return N.gpu.call({ cmd: 'moshHash' });
+      };
+      // Play in order from frame 0 (each frame the next one); the hashes of the frames in want.
+      window.__inOrder = async (want) => {
+        const out = {};
+        await window.__hashAt(0);
+        for (let t = 0; t < N.player.frameCount; t++) {
+          if (t > 0) await N.player.step(1);
+          if (want.includes(t)) out[t] = await N.gpu.call({ cmd: 'moshHash' });
         }
         return out;
       };
@@ -257,6 +280,79 @@ export const tests = [
         assert(r.diff > 3, `a delay past the store is a different picture: ${r.diff.toFixed(2)}`);
         assert(r.frames === 90 && r.after === 80, `the export: ${r.frames} frames, Max delay ${r.after}`);
         assert(r.limitOff === r.n - 1 && r.delayOff === r.n - 1, `Mosh off: limit ${r.limitOff}, Max delay ${r.delayOff}`);
+      });
+    },
+  },
+  {
+    name: 'Mosh checkpoints: a seek (back, forward past the catch-up, to 0, 29, 30, 31, the last frame) gives the same Y, U, V bytes as playing from frame 0; Time Map and the Mosh trail',
+    timeout: 300000,
+    async fn() {
+      const { pan } = clips();
+      const order = [89, 31, 29, 0, 30, 70, 45, 31, 89, 60];
+      const want = [...new Set(order)];
+      for (const [name, set] of [
+        ['Time Map', { 'map.type': 'radial', 'timemap.maxDelay': 20, 'timemap.mosh': true, 'mosh.refresh': 0.15 }],
+        ['Mosh trail', { mode: 'slitscan', 'slitscan.time': true, 'slitscan.rate': 2, 'slitscan.mosh': true, 'mosh.refresh': 0.05 }],
+      ]) {
+        await withMosh(pan, async (page) => {
+          const r = await page.evaluate(async ([set, order, want]) => {
+            const N = window.neofx;
+            await window.__set(set);
+            await window.__wait(() => !!N.moshPass.doneKey && !N.moshPass.running);
+            await new Promise((res) => setTimeout(res, 300));
+            const ref = await window.__inOrder(want);
+            const s0 = await N.gpu.call({ cmd: 'moshStatus' });
+            const seeks = [];
+            for (const t of order) {
+              const h = await window.__hashAt(t);
+              const st = await N.gpu.call({ cmd: 'moshStatus' });
+              seeks.push({ t, h, seekMs: st.seekMs, unpackMs: st.unpackMs });
+            }
+            const s1 = await N.gpu.call({ cmd: 'moshStatus' });
+            return { ref, seeks, s0, s1 };
+          }, [set, order, want]);
+          for (const t of want) assert(r.ref[t].t === t && r.ref[t].exact, `${name}: the playback at ${t}: ${JSON.stringify(r.ref[t])}`);
+          for (const s of r.seeks) assert(s.h.t === s.t && s.h.exact && s.h.hash === r.ref[s.t].hash, `${name}: seek to ${s.t}: ${JSON.stringify(s.h)} (playback ${r.ref[s.t].hash})`);
+          assert(r.s1.fallbacks === r.s0.fallbacks && r.s1.restores > r.s0.restores, `${name}: restores ${r.s0.restores} -> ${r.s1.restores}, fallbacks ${r.s1.fallbacks}`);
+          assert(r.s0.cps.join() === '0,30,60', `${name}: checkpoints ${r.s0.cps}`);
+          const ms = r.seeks.map((s) => s.seekMs);
+          console.log(`      | ${name}: ${r.seeks.length} seeks exact; seek ${Math.min(...ms).toFixed(0)}–${Math.max(...ms).toFixed(0)} ms (decompress ${Math.max(...r.seeks.map((s) => s.unpackMs)).toFixed(1)} ms); checkpoints ${(r.s1.cpPacked / 1024).toFixed(0)} KB of ${(r.s1.cpRaw / 1024).toFixed(0)} KB raw (${((100 * r.s1.cpPacked) / r.s1.cpRaw).toFixed(0)} %)`);
+        });
+      }
+    },
+  },
+  {
+    name: 'Mosh checkpoints: under the memory limit on a long clip (every other one goes, the spacing doubles, frame 0 stays); a seek with no store history falls back (counted)',
+    timeout: 300000,
+    async fn() {
+      const { long } = clips();
+      await withMosh(long, async (page) => {
+        const r = await page.evaluate(async () => {
+          const N = window.neofx;
+          await window.__set({ 'map.type': 'radial', 'timemap.maxDelay': 20, 'timemap.mosh': true, 'mosh.refresh': 0.05 });
+          await window.__wait(() => !!N.moshPass.doneKey && !N.moshPass.running, 120000);
+          const raw = 320 * 176 * 1.5;
+          const limit = Math.round(raw * 1.2); // (a few compressed pictures)
+          await N.gpu.call({ cmd: 'moshConfig', cpLimit: limit });
+          await window.__inOrder([]);
+          await new Promise((res) => setTimeout(res, 800)); // (the last compressions)
+          const st = await N.gpu.call({ cmd: 'moshConfig' });
+          const h = await window.__hashAt(150);
+          // A store too small for the history: the fallback.
+          N.store.budget = 12 * 320 * 176 * 1.5;
+          await N.configureStore();
+          await window.__set({ 'timemap.maxDelay': 10 });
+          await window.__hashAt(250);
+          const s2 = await N.gpu.call({ cmd: 'moshStatus' });
+          await window.__hashAt(100);
+          const s3 = await N.gpu.call({ cmd: 'moshStatus' });
+          return { limit, st, h, s2, s3, frames: N.player.frameCount };
+        });
+        console.log(`      | ${r.frames} frames, limit ${(r.limit / 1024).toFixed(0)} KB: ${r.st.cps.length} checkpoints (${r.st.cps.join(', ')}), ${(r.st.cpBytes / 1024).toFixed(0)} KB, spacing ${r.st.cpEvery}`);
+        assert(r.st.cpBytes <= r.limit && r.st.cps[0] === 0 && r.st.cpEvery > 30, `under the limit: ${JSON.stringify([r.st.cpBytes, r.st.cps, r.st.cpEvery])}`);
+        assert(r.st.cps.every((k) => k % r.st.cpEvery === 0), `the spacing: ${r.st.cps}`);
+        assert(r.h.exact, 'a seek on the thinned checkpoints is still exact (the history is in the store)');
+        assert(r.s3.fallbacks > r.s2.fallbacks || r.s2.fallbacks > r.st.fallbacks, `a fallback: ${r.st.fallbacks}, ${r.s2.fallbacks}, ${r.s3.fallbacks}`);
       });
     },
   },
