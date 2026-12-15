@@ -164,11 +164,7 @@ export class Inspector {
       const time = sec('time', 'Time');
       const T = S.timemap;
       add(time, slider({ key: 'timemap.maxDelay', label: 'Max delay', min: 0, max: limits.maxDelay, step: 1, value: Math.min(T.maxDelay, limits.maxDelay), def: Math.min(30, limits.maxDelay), unit: 'f', onChange: on('timemap.maxDelay') }));
-      add(time, slider({ key: 'timemap.steps', label: 'Delay steps', min: 0, max: 64, step: 1, value: T.steps, def: 0, onChange: (v) => {
-        const f = fixSteps(v, T.steps);
-        this.rows['timemap.steps'].setValue(f);
-        this.app.change('timemap.steps', f);
-      } }));
+      add(time, slider({ key: 'timemap.steps', label: 'Delay steps', min: 1, max: 64, step: 1, value: fixSteps(T.steps), def: 1, onChange: (v) => this.app.change('timemap.steps', fixSteps(v)) }));
       add(time, toggle({ key: 'timemap.blend', label: 'Frame blend', value: T.blend, onChange: on('timemap.blend') }));
       add(time, toggle({ key: 'loopPixels', label: 'Loop pixels', value: !!S.loopPixels, onChange: on('loopPixels') }));
       time.append(el('p', 'note', S.timemap.mosh ? 'Loop pixels is off while Mosh is on.' : 'Loop pixels: the delayed pixels at the start take their frames from the end of the video (or of In – Out), not black, so the result loops without a cut. The Max delay is at most the loop length − 1.'));

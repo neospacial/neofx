@@ -16,7 +16,7 @@ export const DEFAULTS = {
   loopPixels: false,
   timemap: {
     maxDelay: 30, // frames (white); the store limits it to N - 1
-    steps: 0, // 0 = smooth, else 2..64
+    steps: 1, // 1..64: 1 = smooth (no steps), else the count of delay steps
     blend: true, // frame blend
     mosh: false, // Mosh: each 16 x 16 block takes the P-frame (motion and changes) of its delayed time
   },
@@ -78,6 +78,8 @@ export function migrateSettings(s) {
     s.timemap = { ...(s.timemap || {}), mosh: true };
   }
   if (s && s.mosh) for (const k of ['fps', 'guide', 'preview']) delete s.mosh[k];
+  // Delay steps: 0 (smooth) is 1 now (one range 1..64).
+  if (s && s.timemap && s.timemap.steps !== undefined) s.timemap.steps = fixSteps(s.timemap.steps);
   // The cutout, the Subject edge source and the Mask view (removed).
   if (s) {
     delete s.cutout;
@@ -104,5 +106,5 @@ export function setPath(o, path, v) {
   keys.reduce((x, k) => x[k], o)[last] = v;
 }
 
-// The delay steps setting: 0 or 2..64 (1 is not a valid value).
-export const fixSteps = (v, prev = 0) => (v === 1 ? (prev > 1 ? 0 : 2) : Math.max(0, Math.min(64, Math.round(v))));
+// The delay steps setting: one range 1..64 (1 = smooth; the old 0 is 1).
+export const fixSteps = (v) => Math.max(1, Math.min(64, Math.round(Number(v) || 1)));

@@ -209,7 +209,7 @@ For each output pixel *p* at frame *t*:
 ```
 v      = map(p, t)            // 0..1, after the map adjustments (§7.5)
 d      = v × MaxDelay         // frames, a float
-d      = quantize(d)          // if Delay steps > 0
+d      = quantize(d)          // if Delay steps > 1
 src    = t − d
 if src < 0:  output = black (D8)   // "not online"
 else if FrameBlend on:  output = mix(frame[floor(src)], frame[ceil(src)], fract(src))
@@ -223,7 +223,7 @@ else:  output = frame[round(src)]
 | Setting | Values | Default |
 |---|---|---|
 | Max delay (white) | 0 … *N* − 1 frames | min(30, *N* − 1) |
-| Delay steps | 0 (smooth), 2 … 64 | 0 |
+| Delay steps | 1 … 64, one range (1 = smooth, the same as no steps; changed from "0, or 2 … 64" as in neocut) | 1 |
 | Frame blend | On / Off | On |
 | Map source | Built-in / Image / Video | Built-in: Linear |
 | Spatial offset (optional) | 0 … 64 px, angle | 0 — each delayed pixel also moves by *v* × offset. Gives a "drag" look. |
