@@ -186,6 +186,18 @@ Mode 2 does not need warm-up after the analysis pass (§8.3, §8.4), because its
 - Show the limit in the status bar: "Buffer: 240 frames at 540p (≈ 330 MB)".
 - At export, the store is at the export resolution. Compute *N* for that resolution before the export starts. If the Max delay is larger than *N* − 1, tell the user, and offer a lower export resolution.
 
+### 6.5 Mosh: seek from checkpoints
+
+The moshed picture (Time Map with Mosh, the Slit Scan Mosh trail) depends on every frame before it, so it is made in order (`src/gpu/moshfx.js`). Seek rule (ported from neocut, which uses the same codec):
+
+- **Checkpoints.** While the frames are made in order from frame 0, save the decoder picture (`Decoder.snapshot()`: Y, U, V) every 30 frames (frames 0, 30, 60, …). Only an exact picture (made from frame 0, or from an exact checkpoint, with every P-frame and the store history of each step) is saved. Each checkpoint belongs to the state key (the mosh analysis plus the settings that change the picture): a new key drops all of them; P-frames that arrive later drop the ones from their first frame on.
+- **Compression.** Each checkpoint is compressed without loss in the background (`CompressionStream('deflate-raw')` over Y, U, V, as neomosh stores its pause points); without `CompressionStream`, the planes are kept as they are.
+- **Memory limit.** 48 MB of compressed checkpoints. Over it: drop every other checkpoint (frame 0 stays) and double the spacing. A checkpoint counts when its compression is done.
+- **Seek to frame t** (not the next frame): restore the nearest checkpoint at or before t (`Decoder.setRef`) and make the frames from there to t with the same steps (and Refresh) as the playback: the same Y, U, V bytes as playing from frame 0. With no checkpoint yet, make them from frame 0. A seek makes at most max(120, spacing) frames. When the frame store does not hold the history the steps need (the plain effect of each step), or the walk is longer: the fallback, from the plain effect 30 frames before t (not the playback picture; counted in the stats).
+- **Async.** The decompression is async: the engine runs its messages one after the other (one promise chain in the GPU worker and on the main thread). A draw that waited for a decompression and has a newer draw behind it does not draw.
+- **History.** A seek loads 30 frames of history more than the effect needs (the frames the steps from the checkpoint read).
+- **Export.** The export makes its frames in order from the first frame of its range; from frame 0 it saves checkpoints too. Its output is the same as before.
+
 ---
 
 ## 7. Mode 1 — Time Map
