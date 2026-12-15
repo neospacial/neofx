@@ -5,8 +5,12 @@
 //   centre). Where the delays of the blocks differ, the motion drags the picture of one time into the
 //   blocks of another: the mosh. One delay everywhere gives the plain (delayed) video.
 //   Refresh r: the picture moves a share r toward the plain effect each frame (else the errors stay).
-// The picture depends on all the frames before it: the frames are made in order. A step back, a
-// seek, or a change of the settings starts again PREROLL frames before (from the plain effect).
+// The picture depends on all the frames before it: the frames are made in order. While they are,
+// the decoder picture is saved every CP_EVERY frames (checkpoints: frames 0, 30, 60, …, compressed
+// without loss). A step back or a seek restores the nearest checkpoint at or before the frame and
+// makes the frames from there with the same steps as the playback: the same bytes as playing from
+// frame 0. With no usable checkpoint (none yet, or the frame store does not hold the frames the steps
+// need), it starts from the plain effect PREROLL frames before (an approximation, counted in stats).
 //
 // The state is a decoder picture (the mosh size, BT.709 limited YUV 4:2:0) on the CPU; the result goes
 // to a texture for the shaders (RGBA). The plain effect comes back from the GPU as YUV (yuvpack.frag).
@@ -18,8 +22,12 @@ import { parsePacket, compose } from '../mosh/splice.js';
 const QUAD_VERT = "@GLSL:gpu/glsl/quad.vert";
 const MBMAP_FRAG = "@GLSL:gpu/glsl/mbmap.frag";
 const YUVPACK_FRAG = "@GLSL:gpu/glsl/yuvpack.frag";
-export const PREROLL = 30; // frames made before a frame that comes out of order
+export const PREROLL = 30; // the fallback start: frames made before a frame that comes out of order
 const CATCHUP = 12; // frames after the last one that are made in order (playback that dropped some)
+export const CP_EVERY = 30; // the first spacing of the checkpoints (it doubles when they pass the limit)
+const CP_BYTES = 48 * 1048576; // the compressed checkpoints that are kept
+const WALK_MAX = 120; // the most frames a seek makes from a checkpoint (or frame 0), at least the
+// spacing of the checkpoints; more: the fallback
 const PARSED_BYTES = 128 * 1048576; // the parsed P-frames that are kept (about 37 KB each at 480p: a
 // window of a few thousand frames; the analysis pass parses them, so the preview does not)
 
@@ -43,6 +51,15 @@ export class MoshFx {
     this.stats = { steps: 0, resets: 0, ms: 0, parses: 0 };
     this.win = [0, 0]; // the frames the picture of now needs (they stay in the parsed cache first)
     this.kept = new Map(); // key -> { parsed, bytes }: the parsed P-frames of other looks (a return to one)
+    // Checkpoints of the state key: frame -> { raw ({ Y, U, V }) until it is compressed, packed, bytes }.
+    this.cps = new Map();
+    this.cpEvery = CP_EVERY;
+    this.cpBytes = 0;
+    this.cpLimit = CP_BYTES;
+    this.cpGen = 0; // a new generation: the compressions that run are for checkpoints that are gone
+    this.unpacked = null; // { gen, k, Y, U, V }: the checkpoint that the next seek restores (prepare())
+    this.exact = false; // the decoder picture is the one of the playback from frame 0
+    Object.assign(this.stats, { restores: 0, walks: 0, fallbacks: 0, seekMs: 0, unpackMs: 0, cpRaw: 0, cpPacked: 0, cpSaved: 0 });
   }
 
   // Packets of an analysis pass: frames from .. from + pkts.length − 1. A new key (or size) starts again.
@@ -56,19 +73,23 @@ export class MoshFx {
       this.parsed = back && m.w === this.w && m.h === this.h ? back.parsed : new Map();
       this.parsedBytes = back && this.parsed === back.parsed ? back.bytes : 0;
       this.lastT = null;
+      this.dropCps(-1);
       if (m.w !== this.w || m.h !== this.h || !this.dec) this.alloc(m.w, m.h);
     }
     for (let i = 0; i < m.pkts.length; i++) this.pkts[m.from + i] = m.pkts[i];
     // The P-frames parsed by the analysis pass: into the cache (no parse in the preview).
     if (m.recs) for (let i = 0; i < m.recs.length; i++) if (m.recs[i] && !this.parsed.has(m.from + i)) this.keep(m.from + i, m.recs[i]);
-    // The picture was made without these P-frames (the pass was not there yet): it is made again.
+    // The picture was made without these P-frames (the pass was not there yet): it is made again,
+    // and the checkpoints from there are not valid.
     if (this.lastT !== null && m.from <= this.lastT) this.lastT = null;
+    this.dropCps(m.from - 1);
     this.complete = !!m.complete;
     return { cmd: 'mosh', key: this.key, count: this.pkts.length };
   }
 
   clear() {
     this.park();
+    this.dropCps(-1);
     this.key = '';
     this.pkts = [];
     this.parsed = new Map();
@@ -239,34 +260,171 @@ export class MoshFx {
     }
   }
 
+  // ---- Checkpoints ----
+
+  // Drop the checkpoints after frame `after` (−1: all of them; then the spacing starts again).
+  dropCps(after) {
+    let dropped = false;
+    for (const [k, e] of this.cps) {
+      if (k <= after) continue;
+      this.cps.delete(k);
+      this.cpBytes -= e.bytes;
+      dropped = true;
+    }
+    if (after < 0) {
+      this.cpEvery = CP_EVERY;
+      this.cpBytes = 0;
+      this.cpGen++;
+    }
+    if (dropped && this.unpacked && this.unpacked.k > after) this.unpacked = null;
+  }
+
+  // Save the decoder picture as the checkpoint of frame k; it is compressed in the background.
+  saveCp(k) {
+    const s = this.dec.snapshot();
+    const e = { raw: s, packed: null, bytes: s.Y.length + s.U.length + s.V.length, pending: typeof CompressionStream === 'function' };
+    this.cps.set(k, e);
+    this.cpBytes += e.bytes;
+    this.stats.cpSaved++;
+    this.stats.cpRaw += e.bytes;
+    const gen = this.cpGen;
+    packRef(s).then((Z) => {
+      e.pending = false;
+      if (!Z || gen !== this.cpGen || this.cps.get(k) !== e) return this.trimCps();
+      this.cpBytes += Z.byteLength - e.bytes;
+      e.packed = Z;
+      e.raw = null;
+      e.bytes = Z.byteLength;
+      this.stats.cpPacked += Z.byteLength;
+      this.trimCps();
+    });
+    this.trimCps();
+  }
+
+  // Over the limit: drop every other checkpoint (frame 0 stays) and double the spacing. (A checkpoint
+  // that is being compressed counts when it is done: its raw size is not what it keeps.)
+  trimCps() {
+    const counted = () => {
+      let n = 0;
+      for (const e of this.cps.values()) if (!e.pending) n += e.bytes;
+      return n;
+    };
+    while (this.cps.size > 1 && counted() > this.cpLimit) {
+      this.cpEvery *= 2;
+      for (const [k, e] of this.cps) {
+        if (k % this.cpEvery === 0) continue;
+        this.cps.delete(k);
+        this.cpBytes -= e.bytes;
+        if (this.unpacked && this.unpacked.k === k) this.unpacked = null;
+      }
+    }
+  }
+
+  walkMax() {
+    return Math.max(WALK_MAX, this.cpEvery);
+  }
+
+  // The newest checkpoint at or before t, or −1.
+  cpAtOrBefore(t) {
+    let k = -1;
+    for (const f of this.cps.keys()) if (f <= t && f > k) k = f;
+    return k;
+  }
+
+  // Before a frame is made (the engine calls it before each message that can draw): the checkpoint
+  // that a seek to t restores is decompressed (async). null when nothing is to do.
+  prepare(t) {
+    if (!this.ready() || t < 0 || t === this.lastT) return null;
+    if (this.lastT !== null && t > this.lastT && t - this.lastT <= CATCHUP) return null;
+    const k = this.cpAtOrBefore(t);
+    if (k < 0 || t - k > this.walkMax()) return null;
+    if (this.lastT !== null && this.exact && this.lastT < t && this.lastT > k) return null; // (on from there)
+    const e = this.cps.get(k);
+    if (!e.packed || (this.unpacked && this.unpacked.gen === this.cpGen && this.unpacked.k === k)) return null;
+    const gen = this.cpGen, t0 = performance.now();
+    return unpackRef(e.packed).then((all) => {
+      if (gen !== this.cpGen || this.cps.get(k) !== e) return;
+      const n = this.dec.Y.length, cn = this.dec.U.length;
+      if (all.length !== n + 2 * cn) return;
+      this.unpacked = { gen, k, Y: all.subarray(0, n), U: all.subarray(n, n + cn), V: all.subarray(n + cn) };
+      this.stats.unpackMs = performance.now() - t0;
+    });
+  }
+
+  // The decoder picture of checkpoint k (false when it is not there yet: not decompressed).
+  restore(k) {
+    const e = this.cps.get(k);
+    if (!e) return false;
+    const u = this.unpacked;
+    const p = e.raw || (u && u.gen === this.cpGen && u.k === k ? u : null);
+    if (!p) return false;
+    this.dec.setRef(p.Y, p.U, p.V);
+    return true;
+  }
+
   // The moshed picture of frame t in tex.out. o: { key (the settings that change the picture),
   // refresh, draw(t, tex, w, h) (draws the plain effect of frame t into tex, at the mosh size),
   // step(t) (one frame: the decoder picture of t − 1 -> t), span (the largest delay: the P-frames
-  // t − span .. t are used) }. Returns true when it is there.
+  // t − span .. t are used), need (the frames of history the plain effect of a frame reads),
+  // has(f) (the frame store holds frame f) }. Returns true when it is there.
   ensure(t, o) {
     if (!this.ready()) return false;
-    this.win = [t - (o.span || 0) - PREROLL - CATCHUP, t];
+    this.win = [t - (o.span || 0) - this.walkMax() - CATCHUP, t];
     const t0 = performance.now();
     const key = `${this.key}|${o.key}`;
     if (key !== this.stateKey) {
       this.stateKey = key;
       this.lastT = null;
+      this.exact = false;
+      this.dropCps(-1);
     }
     if (this.lastT !== t) {
+      // The steps a .. b read the plain effect of their frames: the store must hold its history.
+      const need = o.need || 0;
+      const has = o.has || (() => true);
+      const stored = (a, b) => {
+        for (let f = Math.max(0, a - need); f <= b; f++) if (!has(f)) return false;
+        return true;
+      };
       let from;
-      if (this.lastT !== null && t > this.lastT && t - this.lastT <= CATCHUP) from = this.lastT + 1;
-      else {
-        // From the plain effect, PREROLL frames before.
-        const j0 = Math.max(0, t - PREROLL);
-        this.readEffect(o.draw, j0, null);
-        this.stats.resets++;
-        from = j0 + 1;
+      if (this.lastT !== null && t > this.lastT && t - this.lastT <= CATCHUP) {
+        from = this.lastT + 1;
+        if (this.exact && !stored(from, t)) this.exact = false;
+      } else {
+        const k = this.cpAtOrBefore(t);
+        const on = this.lastT !== null && this.exact && this.lastT < t && this.lastT > k ? this.lastT : -1;
+        if (on >= 0 && t - on <= this.walkMax() && stored(on + 1, t)) {
+          from = on + 1; // (the picture of now is nearer than the checkpoint)
+          this.stats.restores++;
+        } else if (k >= 0 && t - k <= this.walkMax() && stored(k + 1, t) && this.restore(k)) {
+          from = k + 1;
+          this.exact = true;
+          this.stats.restores++;
+        } else if (k < 0 && t <= this.walkMax() && stored(0, t)) {
+          // No checkpoint yet: from frame 0, as the playback.
+          this.readEffect(o.draw, 0, null);
+          from = 1;
+          this.exact = true;
+          this.stats.walks++;
+        } else {
+          // The fallback: from the plain effect, PREROLL frames before (not the playback picture).
+          const j0 = Math.max(0, t - PREROLL);
+          this.readEffect(o.draw, j0, null);
+          from = j0 + 1;
+          this.exact = j0 === 0 && stored(0, t);
+          this.stats.resets++;
+          if (j0 > 0) this.stats.fallbacks++;
+        }
+        if (from === 1 && this.exact && !this.cps.has(0)) this.saveCp(0);
       }
       for (let j = from; j <= t; j++) {
         o.step(j);
         this.refresh(o.draw, j, o.refresh);
         this.stats.steps++;
+        if (!this.pkts[j] && j > 0) this.exact = false; // (its P-frame is not there yet)
+        if (this.exact && j % this.cpEvery === 0 && !this.cps.has(j)) this.saveCp(j);
       }
+      if (from !== this.lastT + 1 || this.lastT === null) this.stats.seekMs = performance.now() - t0;
       this.lastT = t;
       this.upload();
     }
@@ -321,6 +479,31 @@ export class MoshFx {
   }
 
   status() {
-    return { key: this.key, count: this.pkts.length, w: this.w, h: this.h, lastT: this.lastT, parsed: this.parsed.size, delays: this.delays ? [...new Set(this.delays)].slice(0, 12) : [], ...this.stats };
+    return { key: this.key, count: this.pkts.length, w: this.w, h: this.h, lastT: this.lastT, parsed: this.parsed.size, delays: this.delays ? [...new Set(this.delays)].slice(0, 12) : [], ...this.stats,
+      exact: this.exact, cps: [...this.cps.keys()].sort((a, b) => a - b), cpBytes: this.cpBytes, cpEvery: this.cpEvery, cpLimit: this.cpLimit };
   }
+
+  // Tests: a hash of the decoder picture (FNV-1a over Y, U, V), with the frame and whether it is exact.
+  hash() {
+    let h = 0x811c9dc5;
+    for (const p of [this.dec.Y, this.dec.U, this.dec.V]) for (let i = 0; i < p.length; i++) h = Math.imul(h ^ p[i], 16777619);
+    return { t: this.lastT, exact: this.exact, hash: h >>> 0 };
+  }
+}
+
+// A checkpoint picture compressed without loss (deflate-raw, as neomosh stores its pause points). Null
+// without CompressionStream (then the planes are kept as they are).
+async function packRef(s) {
+  if (typeof CompressionStream !== 'function') return null;
+  try {
+    const out = new Blob([s.Y, s.U, s.V]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+    return new Uint8Array(await new Response(out).arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
+async function unpackRef(Z) {
+  const out = new Blob([Z]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(out).arrayBuffer());
 }

@@ -109,12 +109,15 @@ export class GpuClient {
       return Promise.reject(new Error('The GPU was restarted.'));
     }
     if (this.engine) {
-      try {
-        return Promise.resolve(this.engine.handle(msg));
-      } catch (e) {
+      // One after the other, as in the worker (a seek of the mosh can wait for a checkpoint).
+      const engine = this.engine;
+      engine.stamp(msg);
+      const p = (this.chain || Promise.resolve()).then(() => engine.run(msg));
+      this.chain = p.catch(() => {});
+      return p.catch((e) => {
         if (msg.frame) try { msg.frame.close(); } catch { /* closed */ }
-        return Promise.reject(e);
-      }
+        throw e;
+      });
     }
     const id = this.next++;
     return new Promise((resolve, reject) => {
