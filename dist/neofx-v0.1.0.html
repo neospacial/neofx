@@ -6089,7 +6089,7 @@ const DEFAULTS = {
   loopPixels: false,
   timemap: {
     maxDelay: 30, // frames (white); the store limits it to N - 1
-    steps: 0, // 0 = smooth, else 2..64
+    steps: 1, // 1..64: 1 = smooth (no steps), else the count of delay steps
     blend: true, // frame blend
     mosh: false, // Mosh: each 16 x 16 block takes the P-frame (motion and changes) of its delayed time
   },
@@ -6151,6 +6151,8 @@ function migrateSettings(s) {
     s.timemap = { ...(s.timemap || {}), mosh: true };
   }
   if (s && s.mosh) for (const k of ['fps', 'guide', 'preview']) delete s.mosh[k];
+  // Delay steps: 0 (smooth) is 1 now (one range 1..64).
+  if (s && s.timemap && s.timemap.steps !== undefined) s.timemap.steps = fixSteps(s.timemap.steps);
   // The cutout, the Subject edge source and the Mask view (removed).
   if (s) {
     delete s.cutout;
@@ -6177,8 +6179,8 @@ function setPath(o, path, v) {
   keys.reduce((x, k) => x[k], o)[last] = v;
 }
 
-// The delay steps setting: 0 or 2..64 (1 is not a valid value).
-const fixSteps = (v, prev = 0) => (v === 1 ? (prev > 1 ? 0 : 2) : Math.max(0, Math.min(64, Math.round(v))));
+// The delay steps setting: one range 1..64 (1 = smooth; the old 0 is 1).
+const fixSteps = (v) => Math.max(1, Math.min(64, Math.round(Number(v) || 1)));
 
 return { DEFAULTS, clone, migrateSettings, getPath, setPath, fixSteps };
 })();
@@ -7603,7 +7605,7 @@ function randomizeSection(S, section, r, limits) {
   } else if (section === 'time') {
     Object.assign(S.timemap, {
       maxDelay: Math.max(1, Math.round(range(r, 8, Math.max(9, Math.min(120, limits.maxDelay))))),
-      steps: r() < 0.3 ? Math.floor(range(r, 2, 16)) : 0, blend: r() < 0.7,
+      steps: r() < 0.3 ? Math.floor(range(r, 2, 16)) : 1, blend: r() < 0.7,
     });
   } else if (section === 'source') {
     const sl = S.slitscan;
@@ -7801,11 +7803,7 @@ class Inspector {
       const time = sec('time', 'Time');
       const T = S.timemap;
       add(time, slider({ key: 'timemap.maxDelay', label: 'Max delay', min: 0, max: limits.maxDelay, step: 1, value: Math.min(T.maxDelay, limits.maxDelay), def: Math.min(30, limits.maxDelay), unit: 'f', onChange: on('timemap.maxDelay') }));
-      add(time, slider({ key: 'timemap.steps', label: 'Delay steps', min: 0, max: 64, step: 1, value: T.steps, def: 0, onChange: (v) => {
-        const f = fixSteps(v, T.steps);
-        this.rows['timemap.steps'].setValue(f);
-        this.app.change('timemap.steps', f);
-      } }));
+      add(time, slider({ key: 'timemap.steps', label: 'Delay steps', min: 1, max: 64, step: 1, value: fixSteps(T.steps), def: 1, onChange: (v) => this.app.change('timemap.steps', fixSteps(v)) }));
       add(time, toggle({ key: 'timemap.blend', label: 'Frame blend', value: T.blend, onChange: on('timemap.blend') }));
       add(time, toggle({ key: 'loopPixels', label: 'Loop pixels', value: !!S.loopPixels, onChange: on('loopPixels') }));
       time.append(el('p', 'note', S.timemap.mosh ? 'Loop pixels is off while Mosh is on.' : 'Loop pixels: the delayed pixels at the start take their frames from the end of the video (or of In – Out), not black, so the result loops without a cut. The Max delay is at most the loop length − 1.'));

@@ -41,7 +41,7 @@ A greyscale map gives each pixel a delay. Black = the current frame. White = the
 | Setting | Values | Default |
 |---|---|---|
 | Max delay (white) | 0 … N − 1 frames (N: the buffer of the status bar) | 30 |
-| Delay steps | 0 (smooth), 2 … 64 | 0 |
+| Delay steps | 1 … 64 (1 = smooth: no steps; older settings with 0 open as 1) | 1 |
 | Frame blend | On / Off. On: a delay between two frames mixes them (no steps on smooth gradients) | On |
 | Map source | Built-in / Image / Video | Built-in: Linear |
 

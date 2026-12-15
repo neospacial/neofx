@@ -100,6 +100,13 @@ export const tests = [
       assert(tr.mode === 'slitscan' && tr.slitscan.mosh, 'the Mosh trail preset');
       const tm = applyPreset(curM, PRESETS.find((x) => x.id === 'wave'));
       assert(tm.mosh.qp === 40 && tm.mosh.size === 720 && !tm.timemap.mosh, 'a Time Map preset keeps the mosh look, Mosh off');
+      // Delay steps: one range 1..64 (1 = smooth); an old 0 opens as 1.
+      const oldSteps = parsePresetFile(JSON.stringify({ app: 'neofx', settings: { mode: 'timemap', timemap: { steps: 0 } } })).settings;
+      assert(DEFAULTS.timemap.steps === 1 && oldSteps.timemap.steps === 1 && parsePresetFile(JSON.stringify({ app: 'neofx', settings: { timemap: { steps: 7 } } })).settings.timemap.steps === 7, `delay steps ${oldSteps.timemap.steps}`);
+      for (const sec of RANDOM_SECTIONS) {
+        const st = randomizeSection(clone(DEFAULTS), sec, rng(9), lim).timemap.steps;
+        assert(st >= 1 && st <= 64, `randomize steps ${st}`);
+      }
       // The Datamosh mode (removed): saved settings and preset files open as Time Map with Mosh on.
       const oldDm = parsePresetFile(JSON.stringify({ app: 'neofx', settings: { mode: 'datamosh', mosh: { size: 480, fps: 24, guide: 0.4, preview: true, qp: 36 } } })).settings;
       assert(oldDm.mode === 'timemap' && oldDm.timemap.mosh && oldDm.mosh.qp === 36 && !('guide' in oldDm.mosh) && !('fps' in oldDm.mosh), `migrated ${JSON.stringify(oldDm.mosh)}`);

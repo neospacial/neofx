@@ -52,7 +52,7 @@ export function randomizeSection(S, section, r, limits) {
   } else if (section === 'time') {
     Object.assign(S.timemap, {
       maxDelay: Math.max(1, Math.round(range(r, 8, Math.max(9, Math.min(120, limits.maxDelay))))),
-      steps: r() < 0.3 ? Math.floor(range(r, 2, 16)) : 0, blend: r() < 0.7,
+      steps: r() < 0.3 ? Math.floor(range(r, 2, 16)) : 1, blend: r() < 0.7,
     });
   } else if (section === 'source') {
     const sl = S.slitscan;
