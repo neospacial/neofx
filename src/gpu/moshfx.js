@@ -30,6 +30,7 @@ const WALK_MAX = 120; // the most frames a seek makes from a checkpoint (or fram
 // spacing of the checkpoints; more: the fallback
 const PARSED_BYTES = 128 * 1048576; // the parsed P-frames that are kept (about 37 KB each at 480p: a
 // window of a few thousand frames; the analysis pass parses them, so the preview does not)
+const PARSED_HARD = 384 * 1048576; // the records the current step reads may go past PARSED_BYTES up to this
 
 export class MoshFx {
   constructor(engine) {
@@ -50,6 +51,7 @@ export class MoshFx {
     this.mbKey = '';
     this.stats = { steps: 0, resets: 0, ms: 0, parses: 0 };
     this.win = [0, 0]; // the frames the picture of now needs (they stay in the parsed cache first)
+    this.inUse = null; // the frames whose records the current step reads (never dropped while it does)
     this.kept = new Map(); // key -> { parsed, bytes }: the parsed P-frames of other looks (a return to one)
     // Checkpoints of the state key: frame -> { raw ({ Y, U, V }) until it is compressed, packed, bytes }.
     this.cps = new Map();
@@ -163,25 +165,36 @@ export class MoshFx {
     return r;
   }
 
-  // A parsed P-frame into the cache. Over the budget, the frames out of the window of now go first
-  // (the least recently used of them), then the least recently used.
+  // A parsed P-frame into the cache. Over PARSED_BYTES: first the records out of the window of now go
+  // (the oldest frame first), then the ones the current step does not read (the oldest frame first).
+  // The records of the step stay, also past PARSED_BYTES (a Time Map step reads the record of every
+  // delay: LRU would drop the one the next frame reads first, and parse each one again each frame),
+  // up to PARSED_HARD; only past that, the least recently used go.
   keep(s, r) {
     r.bytes = r.bytes || r.data.byteLength + r.kind.length * 10;
     this.parsed.set(s, r);
     this.parsedBytes += r.bytes;
     if (this.parsedBytes <= PARSED_BYTES) return;
     const [lo, hi] = this.win;
-    for (const [k, v] of this.parsed) {
+    const use = this.inUse;
+    const keys = [...this.parsed.keys()].sort((a, b) => a - b);
+    const drop = (k) => {
+      const v = this.parsed.get(k);
+      if (!v) return;
+      this.parsed.delete(k);
+      this.parsedBytes -= v.bytes;
+    };
+    for (const k of keys) {
       if (this.parsedBytes <= PARSED_BYTES) return;
-      if (k >= lo && k <= hi) continue;
-      this.parsed.delete(k);
-      this.parsedBytes -= v.bytes;
+      if ((k < lo || k > hi) && k !== s && !(use && use.has(k))) drop(k);
     }
-    for (const [k, v] of this.parsed) {
-      if (this.parsedBytes <= PARSED_BYTES || this.parsed.size <= 1) return;
-      if (k === s) continue;
-      this.parsed.delete(k);
-      this.parsedBytes -= v.bytes;
+    for (const k of keys) {
+      if (this.parsedBytes <= PARSED_BYTES) return;
+      if (k !== s && !(use && use.has(k))) drop(k);
+    }
+    for (const [k] of this.parsed) {
+      if (this.parsedBytes <= PARSED_HARD || this.parsed.size <= 1) return;
+      if (k !== s) drop(k);
     }
   }
 
@@ -456,16 +469,26 @@ export class MoshFx {
         }
       }
     }
-    compose(D, D, (i) => {
-      const s = t - delays[i];
-      return s >= 1 ? this.recs(s) : null;
-    });
+    // The records this step reads stay in the cache while it does.
+    const use = new Set();
+    for (let i = 0; i < delays.length; i++) if (t - delays[i] >= 1) use.add(t - delays[i]);
+    this.inUse = use;
+    try {
+      compose(D, D, (i) => {
+        const s = t - delays[i];
+        return s >= 1 ? this.recs(s) : null;
+      });
+    } finally {
+      this.inUse = null;
+    }
   }
 
   // One frame of the Mosh trail: the P-frame of t on the picture before (all the blocks).
   stepAll(t) {
     const D = this.dec;
+    this.inUse = new Set([t]);
     const r = t >= 1 ? this.recs(t) : null;
+    this.inUse = null;
     if (r) compose(D, D, () => r);
   }
 
@@ -479,7 +502,7 @@ export class MoshFx {
   }
 
   status() {
-    return { key: this.key, count: this.pkts.length, w: this.w, h: this.h, lastT: this.lastT, parsed: this.parsed.size, delays: this.delays ? [...new Set(this.delays)].slice(0, 12) : [], ...this.stats,
+    return { key: this.key, count: this.pkts.length, w: this.w, h: this.h, lastT: this.lastT, parsed: this.parsed.size, parsedBytes: this.parsedBytes, delays: this.delays ? [...new Set(this.delays)].slice(0, 12) : [], ...this.stats,
       exact: this.exact, cps: [...this.cps.keys()].sort((a, b) => a - b), cpBytes: this.cpBytes, cpEvery: this.cpEvery, cpLimit: this.cpLimit };
   }
 
