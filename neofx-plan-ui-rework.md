@@ -27,7 +27,7 @@ All of it, as a mode:
 | Glow, scanlines, colour split, grain, vignette, beat pulse | FX tab |
 | 12 looks, Surprise me, Reset | PRESETS tab |
 | WebGL2 cell painter + 2D fallback | Same code, its own canvas in the preview |
-| MP4 (H.264 + AAC), WebM/VP9/Opus fallback; PNG for stills | One export for all modes (§6); no WebM: neofx's own MP4 muxer, Opus-in-MP4 where there is no AAC encoder |
+| MP4 (H.264 + AAC), WebM/VP9/Opus fallback; PNG for stills | One export for all modes (§6): MP4 with H.264 and AAC only, never WebM |
 | Opening screen: character grid + glass orb behind the plus | Kept as the start screen |
 | Determinism (frame = pure function of time), resolution-independent grid | Kept; tested the same way |
 
@@ -78,7 +78,7 @@ On a desktop: Files and Camera (if a camera is there), plus drag and drop anywhe
 
 ### 4.5 Built-in camera
 A live camera view in the app (front / back switch on phones, sound on/off). Record and stop. The
-recording is encoded by neofx itself (WebCodecs H.264 + AAC, or Opus where there is no AAC encoder)
+recording is encoded by neofx itself (WebCodecs H.264 + AAC)
 and written with neofx's MP4 muxer, so it opens like any MP4 on every browser (MediaRecorder writes
 WebM on some). When it stops: **Save** (download the MP4 to the device) and **Use** (load it as the
 video source); both can be done. No effects run live on the camera.
@@ -165,9 +165,9 @@ picture** (PNG).
 
 - **Video:** H.264 with the browser's encoder (WebCodecs), as now. No WebM.
 - **Sound:** the video's own track is copied as it is (no encoding, as now). A separate audio file
-  that is AAC or Opus in MP4 / M4A is copied too. Any other audio (MP3, WAV, FLAC, OGG, …, and the
-  ASCII audio-only case) is encoded: AAC where the browser has an AAC encoder, otherwise Opus in MP4
-  (neofx's muxer writes both). A replacement audio file shorter than the video just ends early (the
+  that is AAC in MP4 / M4A is copied too. Any other audio (MP3, WAV, FLAC, OGG, …, and the ASCII
+  audio-only case) is encoded to AAC. Never WebM, never Opus. A browser with no AAC encoder
+  (WebCodecs `AudioEncoder`; Chrome on Linux has none): open point §9.11. A replacement audio file shorter than the video just ends early (the
   rest is silent); a longer one is cut at the end of the video.
 - The export plays on the preview as it renders (neoascii), with the progress bar as the stop button.
 
@@ -203,4 +203,6 @@ Each phase is committed and tested on its own.
 7. ← → stay frame step; modes change with `[` `]`, Shift + scroll, swipes and the side arrows.
 8. Swipes: on the preview and the panel's title strip, not from a slider, handle or the split line.
 9. Lengths in ASCII: the video's length when there is a video, else the audio's.
-10. One export sheet; no WebM (MP4 with AAC, or Opus where there is no AAC encoder).
+10. One export sheet. MP4 only, AAC only: never WebM, never Opus.
+11. **Open:** audio that must be encoded on a browser with no AAC encoder (own AAC encoder in the app,
+    or that export without sound).
