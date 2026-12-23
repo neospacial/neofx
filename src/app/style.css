@@ -370,3 +370,9 @@ a.button{display:inline-flex;align-items:center;text-decoration:none}
   #transport button,#viewBar button,.tabBar button,#bottomBar button,#modePrev,#modeNext{min-height:44px}
   #muteBtn,#undoBtn,#redoBtn{min-width:44px}
 }
+/* Wide screens: the mute button sits just left of the timeline. */
+@media (min-width:1024px){
+  #muteBtn{order:1}
+  #transport .strip{order:2}
+  #transport [data-act="loop"],#viewBar{order:3}
+}

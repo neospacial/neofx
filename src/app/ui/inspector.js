@@ -12,7 +12,7 @@ import { MOSH_SIZES, MOSH_LOOK, MOSH_DEFAULTS } from '../../mosh/look.js';
 
 // The section tools: grey line icons (not emoji, which are in colour and differ between systems).
 const ICON = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
-const DICE = ICON('<rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><circle cx="8.5" cy="8.5" r="1.7" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/>');
+const DICE = ICON('<rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><circle cx="8.5" cy="8.5" r="1.9" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.9" fill="currentColor" stroke="none"/>');
 const LOCK_ON = ICON('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>');
 const LOCK_OFF = ICON('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>');
 
