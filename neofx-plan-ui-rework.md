@@ -59,6 +59,9 @@ world, styles, styles2, asciify, combos, params) with the logic unchanged. What 
   the sources (as neoascii keeps the style).
 - The Time Map / Slit Scan analysis (frames, mosh) still runs once per video, at load, even when you
   start in ASCII.
+- A still alone plays for 10 s (30 fps) and saves as a PNG (Save picture); with an audio file it
+  plays for the audio's length and exports as an MP4 too. An audio file alone: 30 fps for its length.
+- Several files picked or dropped at once: the first video (or picture) and the first audio file.
 
 ## 4. Layout
 
@@ -167,7 +170,7 @@ picture** (PNG).
 - **Sound:** the video's own track is copied as it is (no encoding, as now). A separate audio file
   that is AAC in MP4 / M4A is copied too. Any other audio (MP3, WAV, FLAC, OGG, …, and the ASCII
   audio-only case) is encoded to AAC. Never WebM, never Opus. A browser with no AAC encoder
-  (WebCodecs `AudioEncoder`; Chrome on Linux has none): open point §9.11. A replacement audio file shorter than the video just ends early (the
+  (WebCodecs `AudioEncoder`; Chrome on Linux has none) uses the app's own AAC encoder (§9.11). A replacement audio file shorter than the video just ends early (the
   rest is silent); a longer one is cut at the end of the video.
 - The export plays on the preview as it renders (neoascii), with the progress bar as the stop button.
 
@@ -204,5 +207,6 @@ Each phase is committed and tested on its own.
 8. Swipes: on the preview and the panel's title strip, not from a slider, handle or the split line.
 9. Lengths in ASCII: the video's length when there is a video, else the audio's.
 10. One export sheet. MP4 only, AAC only: never WebM, never Opus.
-11. **Open:** audio that must be encoded on a browser with no AAC encoder (own AAC encoder in the app,
-    or that export without sound).
+11. AAC encoding: the app's own AAC-LC encoder (`src/audio/aac.js`, AacCodec v1.0.0, a copy of the
+    template in `tests/ref/aac-codec-v1.0.0.html`). The browser's AAC encoder when it has one and its
+    delay can be measured, else the built-in one (in a Worker). Same MP4 either way.

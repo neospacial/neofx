@@ -16,6 +16,8 @@ const audioConfig = (a) => ({ codec: a.codec, sampleRate: a.sampleRate, numberOf
 export class PreviewAudio {
   constructor() {
     this.track = null; // the audio track of the open file, or null
+    this.buffer = null; // a separate audio file (an AudioBuffer): it replaces the track (plan neofx-plan-ui-rework.md §3)
+    this.origin = 0; // the file time (us) of the video's first frame: the start of the separate audio
     this.file = null;
     this.ctx = null;
     this.gain = null;
@@ -27,7 +29,15 @@ export class PreviewAudio {
   }
 
   get available() {
-    return !!this.track;
+    return !!(this.track || this.buffer);
+  }
+
+  // A separate audio file, decoded (null: none). It plays from the video's first frame (origin, us)
+  // and ends where it ends (silence after it); it replaces the video's own track.
+  setBuffer(buffer, origin = 0) {
+    this.stop();
+    this.buffer = buffer || null;
+    this.origin = origin;
   }
 
   // A new file: its audio track, when this browser can decode it.
@@ -97,6 +107,7 @@ export class PreviewAudio {
   // wall (performance.now() ms). wall null: not yet (prepare).
   start(us, wall) {
     const r = this.run;
+    if (this.buffer) return this.startBuffer(us, wall, r);
     if (wall !== null && r && r.wall === null && Math.abs(r.from - us) < 100000) {
       // The prepared run: the clock is known now; the decoded packets that wait are scheduled.
       Object.assign(r, { us, wall, from: us });
@@ -133,6 +144,53 @@ export class PreviewAudio {
     };
     pump();
     void ctx;
+  }
+
+  // The separate audio file: one buffer source from the playhead (wall null: prepared, waits for the
+  // clock).
+  startBuffer(us, wall, r) {
+    if (wall !== null && r && r.buffer && r.wall === null && Math.abs(r.from - us) < 100000) {
+      Object.assign(r, { us, wall, from: us });
+      this.sync(r);
+      return this.playBuffer(r);
+    }
+    this.stop();
+    if (this.muted) return;
+    this.ensureContext();
+    ++this.gen;
+    const run = { us, wall, from: us, sources: new Set(), queue: [], timer: 0, dec: null, offset: 0, buffer: true };
+    this.run = run;
+    if (wall !== null) {
+      this.sync(run);
+      this.playBuffer(run);
+    }
+  }
+
+  playBuffer(run) {
+    const ctx = this.ctx, B = this.buffer;
+    let at = this.ctxTime(run, run.from);
+    let offset = (run.from - this.origin) / 1e6;
+    const now = ctx.currentTime + 0.005;
+    if (at < now) {
+      offset += now - at;
+      at = now;
+    }
+    if (offset < 0) {
+      at -= offset;
+      offset = 0;
+    }
+    if (offset >= B.duration) return; // past its end: silence
+    const src = ctx.createBufferSource();
+    src.buffer = B;
+    src.connect(this.gain);
+    src.onended = () => {
+      run.sources.delete(src);
+      src.disconnect();
+    };
+    src.start(at, offset);
+    if (this.log) this.log.push({ us: run.from, at, now: ctx.currentTime }); // (tests)
+    run.sources.add(src);
+    this.stats.scheduled++;
   }
 
   stop() {

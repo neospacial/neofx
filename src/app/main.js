@@ -34,12 +34,16 @@ import { AsciiMode, analyse, buildPeaks } from '../ascii/ascii.js';
 import { asciiTabs, renderItems } from '../ascii/controls.js';
 import { decodeTrackMono, FrameSamples } from '../ascii/source.js';
 import { Shared } from '../ascii/neoascii.js';
+import { kindOf, loadAudio, loadStill, mixMono, exportAudio } from './sources.js';
 
 const $ = (id) => document.getElementById(id);
 const VERSION = '@VERSION@';
 const DECODE_WORKER = "@WORKER:io/demux.js,io/timeline.js,io/decode-worker.js";
 const GPU_WORKER = "@WORKER:maps/builtin.js,maps/curve.js,modes/slit.js,gpu/store.js,gpu/gl.js,gpu/blend.js,gpu/mapgen.js,gpu/slit.js,mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-none.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/splice.js,gpu/moshfx.js,gpu/engine.js,gpu/gpu-worker.js";
 const ENCODE_WORKER = "@WORKER:io/encode-worker.js";
+// The clock of a source with no video frames (an audio file or a still): ASCII mode only.
+const CLOCK_WORKER = "@WORKER:io/clock-worker.js";
+const STILL_SECONDS = 10; // the length of a still with no audio file
 // The mosh analysis pass: the neomosh encoder (the page compiles the WebAssembly codec once and gives it
 // to the workers).
 const MOSH_WORKER = "@WORKER:mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-none.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/codec/encoder.js,io/demux.js,mosh/splice.js,mosh/mosh-worker.js";
@@ -63,7 +67,12 @@ const history = new History();
 const locks = new Set(); // the sections that Randomize keeps
 let lastSeed = 0;
 const LOCAL_KEY = 'neofx.settings';
-let currentFile = null;
+let currentFile = null; // the video (null: none)
+// The other sources (plan neofx-plan-ui-rework.md §3): a separate audio file { name, buffer, aac,
+// duration, table } (it replaces the sound of the video) and a still picture { name, canvas, width,
+// height } (in place of a video, ASCII only).
+let audioSrc = null;
+let stillSrc = null;
 const settings = clone(DEFAULTS);
 // The store state: { short (the preview setting), width, height, n, bytes, budget }.
 const store = { short: 540, budget: 0, failAlloc: 0 };
@@ -388,6 +397,11 @@ async function syncWrap(force = false) {
 // A setting changed in the UI. final: the end of a drag (the next change is a new undo step).
 // The view (and the split divider) is not a look: no undo step.
 function change(path, value, final) {
+  if (path === 'mode' && value !== 'ascii' && !currentFile && player && player.info) {
+    showMessage('Add a video to use Time Map and Slit Scan.');
+    inspector.refresh(settings);
+    return;
+  }
   if (path !== 'view' && path !== 'splitPos' && JSON.stringify(getPathSafe(path)) !== JSON.stringify(value)) {
     history.record(JSON.stringify(settings), path);
     if (final) history.cut();
@@ -453,46 +467,73 @@ function watchPicker(input) {
   };
   input.addEventListener('cancel', end);
   // Before the handlers that open the file (they show their own text).
-  input.addEventListener('change', end); // (several files: the first one is used)
+  input.addEventListener('change', end); // (several files: a video or picture, and an audio file)
 }
 
+// The video goes: its analysis, its mosh packets, its sound track.
+function dropVideo() {
+  timeline.reset();
+  if (analysis) analysis.stop();
+  clearTimeout(moshTimer);
+  moshPass.stop();
+  moshPass.data = null;
+  moshPass.doneKey = '';
+  moshPass.cache.clear();
+  stored = '';
+  quiet(gpu.call({ cmd: 'moshClear', forget: true }));
+  currentFile = null;
+  sound.close();
+}
+
+// Several files at once: the first video (or picture) and the first audio file, the picture first.
+async function openFiles(list) {
+  const files = [...(list || [])];
+  const pic = files.find((f) => kindOf(f) === 'video') || files.find((f) => kindOf(f) === 'image');
+  const snd = files.find((f) => kindOf(f) === 'audio');
+  if (!pic && !snd) return openFile(files[0]);
+  if (pic) await openFile(pic);
+  if (snd) await openFile(snd);
+}
+
+// Open a file: a video replaces the video (or the still), an audio file replaces the audio file, a
+// still replaces the video (plan neofx-plan-ui-rework.md §3).
 async function openFile(file) {
   if (!file) return;
-  // The name or the type says video; the reader checks the file (MP4 / MOV only).
-  if (!/\.(mp4|mov|m4v)$/i.test(file.name) && !/^video\//.test(file.type)) {
-    showMessage('Only MP4 and MOV files are supported.');
+  const kind = kindOf(file);
+  if (!kind) {
+    showMessage('Open a video (MP4, MOV), an audio file or a picture.');
     return;
   }
+  if (kind === 'audio') return openAudio(file);
+  if (kind === 'image') return openStill(file);
   showMessage('');
   setLoading(`Opening ${file.name}…`);
   try {
-    timeline.reset();
-    if (analysis) analysis.stop();
-    // The packets of the mosh are for the old video.
-    clearTimeout(moshTimer);
-    moshPass.stop();
-    moshPass.data = null;
-    moshPass.doneKey = '';
-    moshPass.cache.clear();
-    stored = '';
-    quiet(gpu.call({ cmd: 'moshClear', forget: true }));
+    dropVideo();
+    stillSrc = null;
     currentFile = file;
     let info;
-    sound.close();
+    sound.setBuffer(null);
     muteButton();
     try {
       info = await player.open(file);
     } catch (e) {
-      setState('start');
-      $('view').hidden = true;
+      currentFile = null;
+      if (audioSrc) await openClock().catch(() => {});
+      else {
+        setState('start');
+        $('view').hidden = true;
+      }
       showMessage(e.message);
       return;
     }
     setLoading(`Preparing ${file.name}…`);
-    // The sound: its track is read in the background (the picture does not wait for it).
+    // The sound: its track is read in the background (the picture does not wait for it). An audio
+    // file replaces it (from the first frame).
     const soundReady = sound.open(file);
+    if (audioSrc) sound.setBuffer(audioSrc.buffer, info.times[0]);
     soundReady.then(() => file === currentFile && muteButton());
-    asciiSources(file, info, soundReady);
+    asciiSources(soundReady);
     setState('open');
     $('view').hidden = false;
     modeChanged();
@@ -510,6 +551,74 @@ async function openFile(file) {
   }
 }
 
+// An audio file: with a video, it replaces the video's sound (from frame 0; silence after its end,
+// cut at the end of the video); with no video, it is the clock (ASCII only).
+async function openAudio(file) {
+  showMessage('');
+  setLoading(`Opening ${file.name}…`);
+  try {
+    let src;
+    try {
+      src = await loadAudio(file);
+    } catch (e) {
+      showMessage(e.message);
+      return;
+    }
+    audioSrc = src;
+    if (currentFile && player.info) {
+      sound.setBuffer(src.buffer, player.info.times[0]);
+      muteButton();
+      asciiSources();
+      status();
+      return;
+    }
+    await openClock();
+  } finally {
+    setLoading(null);
+  }
+}
+
+// A still picture: it replaces the video (ASCII only). With an audio file, the clock is its length.
+async function openStill(file) {
+  showMessage('');
+  setLoading(`Opening ${file.name}…`);
+  try {
+    let st;
+    try {
+      st = await loadStill(file);
+    } catch (e) {
+      showMessage(e.message);
+      return;
+    }
+    dropVideo();
+    stillSrc = st;
+    await openClock();
+  } finally {
+    setLoading(null);
+  }
+}
+
+// The player on a clock (no video frames): the length of the audio file, else STILL_SECONDS; 30 fps.
+async function openClock() {
+  const dur = audioSrc ? audioSrc.duration : STILL_SECONDS;
+  const w = stillSrc ? stillSrc.width : 1280, h = stillSrc ? stillSrc.height : 720;
+  const name = (stillSrc || audioSrc).name;
+  await player.open({ name, durationUs: Math.round(dur * 1e6), fps: 30, width: w, height: h }, CLOCK_WORKER);
+  player.setStore(0);
+  sound.setBuffer(audioSrc ? audioSrc.buffer : null, 0);
+  muteButton();
+  if (settings.mode !== 'ascii') {
+    settings.mode = 'ascii';
+    inspector.build(settings, limits());
+  }
+  setState('open');
+  preview.setSize(w, h);
+  modeChanged();
+  asciiSources();
+  await player.seek(0);
+  status();
+}
+
 // ASCII mode: the sources of a new file. The picture styles run at once (on a table of silence of
 // the video's length); the audio styles when the analysis of the sound is done.
 function videoSeconds(info) {
@@ -518,22 +627,43 @@ function videoSeconds(info) {
   const step = n > 1 ? (T[n - 1] - T[0]) / (n - 1) : 33333;
   return (T[n - 1] - T[0] + step) / 1e6;
 }
-async function asciiSources(file, info, soundReady) {
+// The sound of the ASCII styles: the audio file when there is one (its analysis is kept: it runs
+// once per file), else the video's track.
+async function asciiSources(soundReady = null) {
   const job = ++asciiJob;
+  const file = currentFile;
   samples.clear();
   asciiIndex = -1;
-  const duration = videoSeconds(info);
-  ascii.setSources({ table: null, duration, video: true });
-  if (settings.mode === 'ascii') inspector.build(settings, limits());
-  await soundReady;
-  if (job !== asciiJob || !sound.track) return;
+  const duration = player.info ? videoSeconds(player.info) : 1;
+  const base = { duration, video: !!(file || stillSrc), still: !file && !!stillSrc };
+  if (stillSrc) ascii.setPicture(stillSrc.canvas);
+  const cached = audioSrc && audioSrc.table;
+  ascii.setSources({ table: cached ? audioSrc.table : null, ...base, peaks: cached ? audioSrc.peaks : null });
+  settings.ascii = ascii.state();
+  if (settings.mode === 'ascii') {
+    inspector.build(settings, limits());
+    paintAscii();
+  }
+  if (cached) return;
   try {
-    const pcm = await decodeTrackMono(file, sound.track, () => job !== asciiJob);
-    if (!pcm || job !== asciiJob) return;
-    const table = await analyse(pcm.mono, pcm.sampleRate, null, () => job !== asciiJob);
+    let mono, rate;
+    const src = audioSrc;
+    if (src) {
+      mono = mixMono(src.buffer);
+      rate = src.buffer.sampleRate;
+    } else {
+      await soundReady;
+      if (job !== asciiJob || !file || !sound.track) return;
+      const pcm = await decodeTrackMono(file, sound.track, () => job !== asciiJob);
+      if (!pcm || job !== asciiJob) return;
+      ({ mono, sampleRate: rate } = pcm);
+    }
+    const table = await analyse(mono, rate, null, () => job !== asciiJob);
     if (!table || job !== asciiJob) return;
-    // (The video's length leads: the table of the track keeps its own time.)
-    ascii.setSources({ table, duration, video: true, peaks: buildPeaks(pcm.mono, 1400) });
+    const peaks = buildPeaks(mono, 1400);
+    if (src) Object.assign(src, { table, peaks });
+    // (The video's length leads: the table of the sound keeps its own time, from frame 0.)
+    ascii.setSources({ table, ...base, peaks });
     settings.ascii = ascii.state();
     if (settings.mode === 'ascii') {
       inspector.build(settings, limits());
@@ -583,15 +713,31 @@ function asciiChanged(final) {
 
 // The export of ASCII mode: each frame drawn at the export size on a canvas of its own (the same
 // frame time as the preview: the same picture, the grid is in columns).
+// Save picture (plan neofx-plan-ui-rework.md §6): the ASCII frame at the playhead as a PNG, at the
+// size of the source (long side at most 3840). Returns a Blob.
+function savePicture(width = 0, height = 0) {
+  if (!player || !player.info) return Promise.reject(new Error('Nothing to save.'));
+  const iw = player.info.width, ih = player.info.height, k = Math.min(1, 3840 / Math.max(iw, ih));
+  const cv = document.createElement('canvas');
+  cv.width = width || Math.round(iw * k);
+  cv.height = height || Math.round(ih * k);
+  const T = player.info.times, i = Math.max(0, player.current);
+  if (stillSrc && !currentFile) ascii.setPicture(stillSrc.canvas);
+  ascii.paint(cv, (T[i] - T[0]) / 1e6);
+  return new Promise((res, rej) => cv.toBlob((b) => (b ? res(b) : rej(new Error('The picture could not be made.'))), 'image/png'));
+}
+
 function asciiExportFrame() {
   const one = new FrameSamples(1);
   const cv = document.createElement('canvas');
   return (frame, t, us, durUs, width, height) => {
-    let pic;
-    try {
-      pic = one.put(0, frame);
-    } finally {
-      frame.close();
+    let pic = stillSrc && !currentFile ? stillSrc.canvas : null;
+    if (frame) {
+      try {
+        pic = one.put(0, frame);
+      } finally {
+        frame.close();
+      }
     }
     if (pic) ascii.setPicture(pic);
     if (cv.width !== width || cv.height !== height) {
@@ -630,9 +776,10 @@ async function exportVideo(opts, onProgress = () => {}) {
   clearTimeout(analysisTimer);
   if (exporter) throw new Error('Nothing to export.');
   const view = settings.view;
+  const asciiOnly = settings.mode === 'ascii'; // (no engine store: the preview's stays as it is)
   // The history of the line stays on the page over the export (it makes a new store): no new pass after it.
   let saved = null;
-  if (analysis.doneKey && analysis.doneKey === slitKey()) {
+  if (!asciiOnly && analysis.doneKey && analysis.doneKey === slitKey()) {
     try {
       saved = await gpu.call({ cmd: 'slitSave' });
       if (!saved.pixels) saved = null;
@@ -643,10 +790,12 @@ async function exportVideo(opts, onProgress = () => {}) {
   settings.view = 'result'; // the export is the result, whatever the preview shows
   let an = null, rejectAnalysis = null;
   exporter = new Exporter({
-    gpu, decodeSrc: DECODE_WORKER, encodeSrc: ENCODE_WORKER, settings,
-    file: () => currentFile,
+    gpu, decodeSrc: currentFile ? DECODE_WORKER : CLOCK_WORKER, encodeSrc: ENCODE_WORKER, settings,
+    file: () => currentFile || { name: player.info.name, durationUs: player.info.durationUs, fps: player.info.fps, width: player.info.width, height: player.info.height },
     info: () => player.info,
-    asciiFrame: settings.mode === 'ascii' ? asciiExportFrame() : null,
+    asciiFrame: asciiOnly ? asciiExportFrame() : null,
+    // A separate audio file: the export's sound (AAC copied from an M4A, else encoded).
+    audioTrack: audioSrc ? (start, dur, cancelled) => exportAudio(audioSrc, start, dur, { cancelled, encoder: opts.aacEncoder }) : null,
     configure: async (w, h) => {
       await gpu.call({ cmd: 'settings', settings: clone(settings) });
       const r = await gpu.call({ cmd: 'configure', width: w, height: h, rotation: player.info.rotation, budget: store.usedBudget || store.budget || defaultBudget(navigator.userAgent, navigator.maxTouchPoints), frames: player.frameCount });
@@ -683,8 +832,10 @@ async function exportVideo(opts, onProgress = () => {}) {
     // The preview again (the engine store is new; the delay cap of the preview loop). After a GPU
     // reset, the restart does it.
     if (!exportLost) {
-      await configureStore(saved);
-      await syncWrap(true);
+      if (!asciiOnly) {
+        await configureStore(saved);
+        await syncWrap(true);
+      }
       await player.seek(Math.max(0, player.current));
       status();
     }
@@ -810,6 +961,7 @@ const getPathSafe = (path) => {
 function replaceSettings(next) {
   for (const k of Object.keys(settings)) delete settings[k];
   Object.assign(settings, clone(next));
+  if (!currentFile && player && player.info) settings.mode = 'ascii'; // (no video: ASCII only)
   if (!settings.ascii) settings.ascii = ascii.state();
   ascii.load(settings.ascii);
   paintAscii();
@@ -1336,13 +1488,14 @@ async function start() {
   }
   player = new Player(DECODE_WORKER, {
     consume: (index, frame, show) => {
+      if (!frame) return Promise.resolve(show && paintAscii(index)); // (a clock: no video frames)
       if (settings.mode !== 'ascii') return gpu.call({ cmd: 'upload', index, frame, show }, [frame]);
       const cv = samples.put(index, frame);
       if (show) paintAscii(index, cv);
       return gpu.call({ cmd: 'upload', index, frame, show: false }, [frame]);
     },
     render: (index) => (settings.mode === 'ascii' ? Promise.resolve(paintAscii(index)) : gpu.call({ cmd: 'render', index })),
-    needsFrame: (v) => settings.mode === 'ascii' && ascii.hasVideo && !samples.has(v),
+    needsFrame: (v) => settings.mode === 'ascii' && !!currentFile && !samples.has(v),
     onState: () => {
       timeline.update();
       status();
@@ -1495,7 +1648,7 @@ async function start() {
       $('benchClose').disabled = false;
     }
   });
-  Object.assign(window.neofx, { ascii, samples, paintAscii, sound, setMuted, moshPass, scheduleMosh, cleanExportStorage, restartGpu, benchmark, undo, redo, history, randomize, resetSettings, pickPreset, locks, toggleLock, openPresets, savePreset, loadPreset, PRESETS, setView, playReverse, stopAll, exportVideo, exportDialog, cancelExport: () => exporter && exporter.cancel(), player, preview, timeline, gpu, store, settings, inspector, openFile, configureStore, change, applySettings, loadMapFile, updateThumbs, analysis, handles, slitKey, importPass });
+  Object.assign(window.neofx, { openFiles, savePicture, ascii, samples, paintAscii, sources: () => ({ video: currentFile, audio: audioSrc, still: stillSrc }), sound, setMuted, moshPass, scheduleMosh, cleanExportStorage, restartGpu, benchmark, undo, redo, history, randomize, resetSettings, pickPreset, locks, toggleLock, openPresets, savePreset, loadPreset, PRESETS, setView, playReverse, stopAll, exportVideo, exportDialog, cancelExport: () => exporter && exporter.cancel(), player, preview, timeline, gpu, store, settings, inspector, openFile, configureStore, change, applySettings, loadMapFile, updateThumbs, analysis, handles, slitKey, importPass });
   for (const id of ['fileInput', 'mapFileInput']) watchPicker($(id));
   $('mapFileInput').addEventListener('change', (e) => loadMapFile(e.target.files[0], e.target.dataset.kind));
   $('resSelect').addEventListener('change', async (e) => {
@@ -1508,7 +1661,7 @@ async function start() {
     status();
   });
   $('openBtn').addEventListener('click', () => $('fileInput').click());
-  $('fileInput').addEventListener('change', (e) => openFile(e.target.files[0]));
+  $('fileInput').addEventListener('change', (e) => openFiles(e.target.files));
   document.addEventListener('keydown', keys);
   document.addEventListener('dragover', (e) => {
     e.preventDefault();
@@ -1518,7 +1671,7 @@ async function start() {
   document.addEventListener('drop', (e) => {
     e.preventDefault();
     document.body.classList.remove('drag');
-    openFile(e.dataTransfer.files[0]);
+    openFiles(e.dataTransfer.files);
   });
 }
 

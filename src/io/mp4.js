@@ -267,7 +267,9 @@ export function muxMp4(video, opts = {}) {
   let aTotal = 0, aMovieDur = 0;
   if (audio) {
     for (const s of audio.samples) aTotal += s.duration;
-    aMovieDur = Math.round(((aTotal - (audio.mediaTime || 0)) * MOVIE_TIMESCALE) / audio.timescale);
+    // audio.length (optional): the samples to play after mediaTime (an encoded track: not the padding of its last frame).
+    const play = Math.min(aTotal - (audio.mediaTime || 0), audio.length ?? Infinity);
+    aMovieDur = Math.round((play * MOVIE_TIMESCALE) / audio.timescale);
   }
 
   const head = ftyp();
@@ -292,7 +294,7 @@ export function muxMp4(video, opts = {}) {
         const aMinf = box('minf', fullBox('smhd', 0, 0, new Bytes().u16(0).u16(0)), dinf(), aStbl);
         const aMdia = box('mdia', mdhd(audio.timescale, aTotal), hdlr('soun', 'neofx audio'), aMinf);
         traks.push(box('trak', tkhd(2, aMovieDur, 0, 0, true),
-          ...(audio.mediaTime ? [edts(aMovieDur, audio.mediaTime)] : []), aMdia));
+          ...(audio.mediaTime || audio.length != null ? [edts(aMovieDur, audio.mediaTime || 0)] : []), aMdia));
       }
       return box('moov', mvhd(Math.max(movieDur, aMovieDur), traks.length + 1), ...traks);
     };

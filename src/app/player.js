@@ -72,9 +72,11 @@ export class Player {
   }
 
   // Open a file. Resolves with the info, or rejects with the message for the user.
-  open(file) {
+  // src: another worker of the same messages (io/clock-worker.js: a source with no video frames).
+  open(file, src = this.src) {
     this.close();
-    this.wk = makeWorker(this.src);
+    this.openSrc = src;
+    this.wk = makeWorker(src);
     return new Promise((resolve, reject) => {
       this.wk.onmessage = (e) => {
         const m = e.data;
@@ -121,7 +123,7 @@ export class Player {
   }
 
   startThumbs(file) {
-    const wk = (this.thumbWk = makeWorker(this.src));
+    const wk = (this.thumbWk = makeWorker(this.openSrc || this.src));
     wk.onmessage = (e) => {
       const m = e.data;
       if (wk !== this.thumbWk) return m.bitmap && m.bitmap.close(); // an old file
@@ -298,7 +300,7 @@ export class Player {
 
   // A frame of a job that was cancelled.
   drop(frame) {
-    frame.close();
+    if (frame) frame.close();
     if (this.wk) this.wk.postMessage({ cmd: 'ack' });
   }
 

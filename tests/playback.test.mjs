@@ -257,7 +257,7 @@ export const tests = [
         assert(r.error === 'Only MP4 and MOV files are supported.', `junk: ${r.error}`);
         await page.setInputFiles('#fileInput', txt);
         const m = await page.textContent('#message');
-        assert(m === 'Only MP4 and MOV files are supported.', `txt: ${m}`);
+        assert(m === 'Open a video (MP4, MOV), an audio file or a picture.', `txt: ${m}`);
       } finally {
         await browser.close();
       }

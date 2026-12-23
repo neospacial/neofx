@@ -519,12 +519,12 @@ export const tests = [
     },
   },
   {
-    name: 'opening a file: the loading indicator shows until the preview is there; the file inputs take video/* (iOS picker)',
+    name: 'opening a file: the loading indicator shows until the preview is there; the file input takes video, audio and pictures',
     timeout: 120000,
     async fn() {
       await withApp(DESKTOP, async (page, f) => {
         const acc = await page.evaluate(() => [document.getElementById('fileInput').accept, !!document.getElementById('maskFileInput')]);
-        assert(acc.join() === 'video/*,false', `accept ${acc}`);
+        assert(/^video\/\*,audio\/\*,image\/\*/.test(acc[0]) && acc[1] === false, `accept ${acc}`);
         const r = await page.evaluate(async () => {
           const N = window.neofx;
           const seen = [];

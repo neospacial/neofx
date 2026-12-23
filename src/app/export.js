@@ -140,30 +140,35 @@ export class Exporter {
     }
     if (!config) throw new Error('This browser has no H.264 encoder for this video.');
     this.check();
-    // The exact frame times (source timescale) and the audio packets.
-    const d = await demuxMp4(file);
-    const ts = d.timescale;
-    const ptsOf = d.samples.map((s) => s.dts + s.cto - d.mediaTime);
+    // The exact frame times (source timescale) and the audio packets. A source with no video frames
+    // (io/clock-worker.js: an audio file or a still, ASCII mode): the times of its clock, 90 kHz.
+    const clock = !!info.clock;
+    const d = clock ? null : await demuxMp4(file);
+    const ts = clock ? 90000 : d.timescale;
+    const ptsOf = clock ? null : d.samples.map((s) => s.dts + s.cto - d.mediaTime);
     const frameSample = info.frameSamples; // frame index -> sample index
-    const pts = (t) => ptsOf[frameSample[t]];
+    const pts = clock ? (t) => Math.round((info.times[t] * 9) / 100) : (t) => ptsOf[frameSample[t]];
+    const durOf = (t) => (clock ? Math.round(90000 / info.fps) : d.samples[frameSample[t]].duration);
+    // ASCII mode draws on the main thread: no engine store, no history, no analysis.
+    const ascii = !!A.asciiFrame;
     // 2. The engine at the export size; Mode 2: the analysis pass at that size.
     await A.gpu.call({ cmd: 'exporting', on: true });
     try {
-      const conf = await A.configure(width, height);
+      const conf = ascii ? { n: 1 } : await A.configure(width, height);
       // Perfect loop (Time Map): the history of the first frames is the end of the range. Store
       // indices: the end frames of the range (the pass before) at their frame index, the range at
       // frame index + L. The delay is at most L − 1.
-      const wrapL = A.wrap && A.wrap() ? total : 0;
+      const wrapL = !ascii && A.wrap && A.wrap() ? total : 0;
       // (The mosh asks for some frames more than the effect needs: as many as the store holds.)
-      const want = wrapL ? Math.min(A.depth(), wrapL - 1) : A.depth();
-      const hard = A.hardDepth ? (wrapL ? Math.min(A.hardDepth(), wrapL - 1) : A.hardDepth()) : want;
+      const want = ascii ? 0 : wrapL ? Math.min(A.depth(), wrapL - 1) : A.depth();
+      const hard = ascii ? 0 : A.hardDepth ? (wrapL ? Math.min(A.hardDepth(), wrapL - 1) : A.hardDepth()) : want;
       // Loop pixels, Slit Scan: the source frames of the trail wrap into the range (the analysis pass
       // fills the history of every frame).
       const slitLoop = A.slitLoop && A.slitLoop() ? [a, total] : null;
-      await A.gpu.call({ cmd: 'wrap', cap: wrapL ? wrapL - 1 : null, forget: true, loop: slitLoop });
+      if (!ascii) await A.gpu.call({ cmd: 'wrap', cap: wrapL ? wrapL - 1 : null, forget: true, loop: slitLoop });
       const depth = Math.min(want, conf.n - 1);
       if (hard > conf.n - 1) throw new Error(`The Max delay (${hard} frames) is more than the buffer at ${Math.min(width, height)}p (${conf.n} frames). Choose a lower resolution.`);
-      if (A.settings.mode === 'slitscan') {
+      if (!ascii && A.settings.mode === 'slitscan') {
         onProgress({ done: 0, total, fps: 0, eta: 0, phase: 'analysis' });
         await A.analyse((f) => onProgress({ done: 0, total, fps: 0, eta: 0, phase: 'analysis', analysis: f }));
       }
@@ -240,7 +245,7 @@ export class Exporter {
               const show = !history && t >= a;
               const index = history ? t : t + wrapL;
               const us = Math.round(((pts(t) - pts(a)) * 1e6) / ts);
-              const durUs = Math.round(((t + 1 < info.times.length ? pts(t + 1) - pts(t) : d.samples[frameSample[t]].duration) * 1e6) / ts);
+              const durUs = Math.round(((t + 1 < info.times.length ? pts(t + 1) - pts(t) : durOf(t)) * 1e6) / ts);
               // ASCII mode: the frame is drawn on the main thread (A.asciiFrame closes the source frame).
               const r = show && A.asciiFrame
                 ? { frame: A.asciiFrame(m.frame, t, us, durUs, width, height) }
@@ -280,16 +285,22 @@ export class Exporter {
       await waitFor(() => this.flushed);
       if (chunks.length !== total) throw new Error(`The encoder gave ${chunks.length} of ${total} frames.`);
       // 5. Mux: video (the source timescale) + the audio packets of the range (copied, D16).
-      const lastDur = d.samples[frameSample[b]].duration;
+      const lastDur = durOf(b);
       const { samples, mediaTime } = chunkSamples(chunks, lastDur);
       // Never write a file with broken frame times (it would play too fast, or not at all).
       const bad = checkSamples(samples);
       if (bad) throw new Error(`The export stopped: ${bad}. Please report this with the name of the browser.`);
       const video = { width, height, timescale: ts, avcc: description, samples, mediaTime, dataParts: packer.done() };
       let audio = null;
-      const au = d.audio;
-      if (opts.audio && au) {
-        const usA = info.times[a], usB = info.times[b] + (info.times[b + 1] !== undefined ? info.times[b + 1] - info.times[b] : (lastDur * 1e6) / ts);
+      const au = d && d.audio;
+      const usA = info.times[a], usB = info.times[b] + (info.times[b + 1] !== undefined ? info.times[b + 1] - info.times[b] : (lastDur * 1e6) / ts);
+      if (opts.audio && A.audioTrack) {
+        // A separate audio file: from the time of frame a (it starts at frame 0), as long as the
+        // range; AAC (copied from an M4A, else encoded).
+        onProgress({ done, total, fps: 0, eta: 0, phase: 'audio' });
+        audio = await A.audioTrack((usA - info.times[0]) / 1e6, (usB - usA) / 1e6, () => this.cancelled);
+        this.check();
+      } else if (opts.audio && au) {
         // Whole packets of the range; from frame 0, also the priming packets before time 0 (with the
         // source edit list).
         const list = au.samples.filter((s) => (a === 0 || s.us >= usA - 1) && s.us < usB - 1);
@@ -312,11 +323,11 @@ export class Exporter {
       const r = muxMp4(video, { audio });
       const name = opts.name;
       const saved = await saveParts(r.parts, r.size, name, { opfs: opts.opfs });
-      return { ...saved, name, size: r.size, config, width, height, frames: chunks.length, audio: !!audio };
+      return { ...saved, name, size: r.size, config, width, height, frames: chunks.length, audio: !!audio, audioEncoder: audio ? audio.encoder || 'copy' : null };
     } finally {
       for (const w of this.workers) w.terminate();
       this.workers = [];
-      await A.gpu.call({ cmd: 'exporting', on: false });
+      await A.gpu.call({ cmd: 'exporting', on: false }).catch(() => {});
     }
   }
 }
