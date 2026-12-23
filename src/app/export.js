@@ -241,7 +241,10 @@ export class Exporter {
               const index = history ? t : t + wrapL;
               const us = Math.round(((pts(t) - pts(a)) * 1e6) / ts);
               const durUs = Math.round(((t + 1 < info.times.length ? pts(t + 1) - pts(t) : d.samples[frameSample[t]].duration) * 1e6) / ts);
-              const r = await A.gpu.call({ cmd: 'upload', index, frame: m.frame, show, grab: show ? { timestamp: us, duration: durUs } : undefined }, [m.frame]);
+              // ASCII mode: the frame is drawn on the main thread (A.asciiFrame closes the source frame).
+              const r = show && A.asciiFrame
+                ? { frame: A.asciiFrame(m.frame, t, us, durUs, width, height) }
+                : await A.gpu.call({ cmd: 'upload', index, frame: m.frame, show, grab: show ? { timestamp: us, duration: durUs } : undefined }, [m.frame]);
               if (show) {
                 frames.add(us, t);
                 const key = us - lastKey >= opts.keyint * 1e6;

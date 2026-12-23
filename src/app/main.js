@@ -581,6 +581,29 @@ function asciiChanged(final) {
   paintAscii();
 }
 
+// The export of ASCII mode: each frame drawn at the export size on a canvas of its own (the same
+// frame time as the preview: the same picture, the grid is in columns).
+function asciiExportFrame() {
+  const one = new FrameSamples(1);
+  const cv = document.createElement('canvas');
+  return (frame, t, us, durUs, width, height) => {
+    let pic;
+    try {
+      pic = one.put(0, frame);
+    } finally {
+      frame.close();
+    }
+    if (pic) ascii.setPicture(pic);
+    if (cv.width !== width || cv.height !== height) {
+      cv.width = width;
+      cv.height = height;
+    }
+    const T = player.info.times;
+    ascii.paint(cv, (T[t] - T[0]) / 1e6);
+    return new VideoFrame(cv, { timestamp: us, duration: durUs });
+  };
+}
+
 // The PRESETS tab of ASCII mode: neoascii's looks, Surprise me and Reset (each one undo step).
 const asciiApp = {
   change: (path, value, final) => change(path, value, final),
@@ -623,6 +646,7 @@ async function exportVideo(opts, onProgress = () => {}) {
     gpu, decodeSrc: DECODE_WORKER, encodeSrc: ENCODE_WORKER, settings,
     file: () => currentFile,
     info: () => player.info,
+    asciiFrame: settings.mode === 'ascii' ? asciiExportFrame() : null,
     configure: async (w, h) => {
       await gpu.call({ cmd: 'settings', settings: clone(settings) });
       const r = await gpu.call({ cmd: 'configure', width: w, height: h, rotation: player.info.rotation, budget: store.usedBudget || store.budget || defaultBudget(navigator.userAgent, navigator.maxTouchPoints), frames: player.frameCount });
@@ -1471,7 +1495,7 @@ async function start() {
       $('benchClose').disabled = false;
     }
   });
-  Object.assign(window.neofx, { sound, setMuted, moshPass, scheduleMosh, cleanExportStorage, restartGpu, benchmark, undo, redo, history, randomize, resetSettings, pickPreset, locks, toggleLock, openPresets, savePreset, loadPreset, PRESETS, setView, playReverse, stopAll, exportVideo, exportDialog, cancelExport: () => exporter && exporter.cancel(), player, preview, timeline, gpu, store, settings, inspector, openFile, configureStore, change, applySettings, loadMapFile, updateThumbs, analysis, handles, slitKey, importPass });
+  Object.assign(window.neofx, { ascii, samples, paintAscii, sound, setMuted, moshPass, scheduleMosh, cleanExportStorage, restartGpu, benchmark, undo, redo, history, randomize, resetSettings, pickPreset, locks, toggleLock, openPresets, savePreset, loadPreset, PRESETS, setView, playReverse, stopAll, exportVideo, exportDialog, cancelExport: () => exporter && exporter.cancel(), player, preview, timeline, gpu, store, settings, inspector, openFile, configureStore, change, applySettings, loadMapFile, updateThumbs, analysis, handles, slitKey, importPass });
   for (const id of ['fileInput', 'mapFileInput']) watchPicker($(id));
   $('mapFileInput').addEventListener('change', (e) => loadMapFile(e.target.files[0], e.target.dataset.kind));
   $('resSelect').addEventListener('change', async (e) => {

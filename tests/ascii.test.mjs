@@ -1,0 +1,158 @@
+// ASCII mode (plan neofx-plan-ui-rework.md §2): neoascii's engine in neofx.
+// - The engine in Node: every audio style gives the same frame at the same time after different
+//   histories (neoascii's determinism rule).
+// - In the browser, a video with sound: every style once the sound is analysed (in the background); a seek gives the same frame as stepping to it; the export is the ASCII picture, with
+//   its frame count and the sound.
+// - A video with no sound: the picture styles only.
+
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import path from 'node:path';
+import { assert, hasFfmpeg, OUT_DIR, run, probe } from './lib/util.mjs';
+import { launch, open } from './playback.test.mjs';
+import { AsciiMode, analyse } from '../src/ascii/ascii.js';
+import { Grid } from '../src/ascii/neoascii.js';
+
+let chromium = null;
+try {
+  chromium = createRequire(import.meta.url)('playwright').chromium;
+} catch {
+  chromium = null;
+}
+
+function clips() {
+  const dir = path.join(OUT_DIR, 'ascii');
+  fs.mkdirSync(dir, { recursive: true });
+  const av = path.join(dir, 'av.mp4'), mute = path.join(dir, 'mute.mp4');
+  if (!fs.existsSync(av)) run('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30', '-f', 'lavfi', '-i', 'sine=frequency=220:beep_factor=4:sample_rate=48000', '-t', '3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '30', '-c:a', 'aac', '-shortest', av]);
+  if (!fs.existsSync(mute)) run('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30', '-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-an', mute]);
+  return { av, mute };
+}
+
+async function withPage(file, fn) {
+  if (!chromium || !hasFfmpeg()) return console.log('      (skipped: no Playwright or FFmpeg)');
+  const { browser, page, errors } = await launch({ width: 1280, height: 800 }, '', false);
+  try {
+    await open(page, file);
+    await page.evaluate(() => {
+      const N = window.neofx;
+      window.__wait = (f, ms = 60000) => new Promise((res, rej) => {
+        const t0 = performance.now();
+        const k = () => (f() ? res() : performance.now() - t0 > ms ? rej(new Error('timeout')) : setTimeout(k, 40));
+        k();
+      });
+      // A hash of the ASCII frame on the preview (the levels of every cell).
+      window.__frame = async (t) => {
+        for (let i = 0; i < 10 && (N.player.current !== t || N.player.busy); i++) {
+          await N.player.seek(t);
+          await new Promise((r) => setTimeout(r, 30));
+        }
+        await window.__wait(() => !N.player.busy);
+        const cv = document.getElementById('asciiView');
+        const T = N.player.info.times;
+        const r = N.ascii.build((T[t] - T[0]) / 1e6, cv.width, cv.height);
+        let h = 0x811c9dc5;
+        for (const a of [r.lv.lev, r.lv.shade]) for (let i = 0; i < a.length; i++) h = Math.imul(h ^ Math.round(a[i] * 1000), 16777619);
+        return h >>> 0;
+      };
+    });
+    await fn(page);
+    assert(!errors.length, errors.join('; '));
+  } finally {
+    await browser.close();
+  }
+}
+
+export const tests = [
+  {
+    name: 'ASCII engine (Node): every audio style gives the same frame at the same time after different histories',
+    async fn() {
+      const sr = 22050, n = sr * 4, mono = new Float32Array(n);
+      for (let i = 0; i < n; i++) mono[i] = Math.sin((i * 2 * Math.PI * 110) / sr) * (i % 11025 < 2000 ? 1 : 0.2) + Math.sin(i * 0.9) * 0.1;
+      const A = new AsciiMode();
+      A.setSources({ table: await analyse(mono, sr) });
+      const same = [], ran = [];
+      const flat = (r) => JSON.stringify([Array.from(r.lv.lev), Array.from(r.lv.shade), r.pulse]);
+      for (const st of A.styles().filter((s) => s.ok)) {
+        A.setStyle(st.id);
+        A.build(1.0, 1280, 720);
+        A.build(3.3, 1280, 720);
+        const a = flat(A.build(2.0, 1280, 720));
+        A.build(0.2, 1280, 720);
+        const b = flat(A.build(2.0, 1280, 720));
+        (a === b ? same : []).push(st.id);
+        ran.push(st.id);
+        assert(Grid.get().cols > 10, `${st.id}: a grid`);
+      }
+      console.log(`      | ${same.length} of ${ran.length} audio styles the same after different histories`);
+      assert(ran.length === 9 && same.length === 9, `audio styles: ${same.join(',')} of ${ran.join(',')}`);
+    },
+  },
+  {
+    name: 'ASCII mode, a video with sound: every style after the analysis; a seek = stepping to the frame; the export is the ASCII picture with its sound',
+    timeout: 300000,
+    async fn() {
+      const { av } = clips();
+      await withPage(av, async (page) => {
+        const r = await page.evaluate(async () => {
+          const N = window.neofx;
+          N.change('mode', 'ascii');
+          const early = N.ascii.styles().filter((s) => s.ok).map((s) => s.id);
+          await window.__wait(() => N.ascii.hasAudio);
+          const all = N.ascii.styles().filter((s) => s.ok).map((s) => s.id);
+          const seekStep = {};
+          for (const st of ['asciify', 'bars', 'curtain']) {
+            N.change('ascii.style', st, true);
+            const direct = await window.__frame(45);
+            await window.__frame(40);
+            for (let i = 0; i < 5; i++) await N.player.step(1);
+            const stepped = await window.__frame(45);
+            seekStep[st] = direct === stepped;
+          }
+          N.change('ascii.style', 'asciify', true);
+          const ex = await N.exportVideo({ width: 320, height: 180, quality: 'high', keyint: 2, range: [0, 59], audio: true, hardware: 'hardware', name: 'a.mp4' });
+          const buf = new Uint8Array(await ex.blob.arrayBuffer());
+          let s = '';
+          for (let i = 0; i < buf.length; i += 32768) s += String.fromCharCode(...buf.subarray(i, i + 32768));
+          return { early, all, seekStep, b64: btoa(s), frames: ex.frames, audio: ex.audio };
+        });
+        console.log(`      | styles: ${r.all.length}; seek = step: ${JSON.stringify(r.seekStep)}`);
+        assert(r.all.length === 14, `after the analysis: ${r.all.length} styles`);
+        for (const [k, v] of Object.entries(r.seekStep)) assert(v, `${k}: a seek gives the same frame as stepping`);
+        const f = path.join(OUT_DIR, 'ascii', 'export.mp4');
+        fs.writeFileSync(f, Buffer.from(r.b64, 'base64'));
+        assert(r.frames === 60 && Number(probe(f, 'v:0', 'stream=nb_frames')[0][0]) === 60, `60 frames (${r.frames})`);
+        assert(r.audio && probe(f, 'a:0', 'stream=codec_name')[0][0] === 'aac', 'the sound (AAC, copied)');
+        // The ASCII picture, not the video: compare with the source frames.
+        const gray = (x) => run('ffmpeg', ['-v', 'error', '-i', x, '-frames:v', '60', '-f', 'rawvideo', '-pix_fmt', 'gray', '-']).stdout;
+        const a = gray(f), b = gray(av), F = 320 * 180;
+        let d = 0, lit = 0;
+        for (let i = 30 * F; i < 31 * F; i++) {
+          d += Math.abs(a[i] - b[i]);
+          lit += a[i];
+        }
+        console.log(`      | export frame 30: mean |ΔY| to the source ${(d / F).toFixed(1)}, mean Y ${(lit / F).toFixed(1)}`);
+        assert(d / F > 20 && lit / F > 5, 'the export is the ASCII picture');
+      });
+    },
+  },
+  {
+    name: 'ASCII mode, a video with no sound: the picture styles only',
+    timeout: 120000,
+    async fn() {
+      const { mute } = clips();
+      await withPage(mute, async (page) => {
+        const r = await page.evaluate(async () => {
+          const N = window.neofx;
+          N.change('mode', 'ascii');
+          await new Promise((res) => setTimeout(res, 1500));
+          const ok = N.ascii.styles().filter((s) => s.ok).map((s) => s.id);
+          const h = await window.__frame(20);
+          return { ok, h, hidden: document.getElementById('view').hidden, shown: !document.getElementById('asciiView').hidden };
+        });
+        assert(r.ok.join(',') === 'asciify', `styles: ${r.ok}`);
+        assert(r.hidden && r.shown, 'the ASCII canvas is on the preview');
+      });
+    },
+  },
+];
