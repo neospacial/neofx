@@ -51,6 +51,7 @@
       <canvas id="view" hidden></canvas>
       <canvas id="asciiView" hidden></canvas>
       <div id="progress" hidden></div>
+      <div id="zoomNav" hidden aria-label="The part in view"><div class="grip" title="Move the bubble"></div><div class="pic"><div class="win"></div></div></div>
       <div id="bubble" role="status" aria-live="polite" hidden></div>
       <div id="loading" role="status" aria-live="polite" hidden><div class="spinner"></div><p id="loadingText"></p><div class="loadBar"><span></span></div><button type="button" id="loadingCancel" hidden>Cancel</button></div>
       <div id="message" hidden></div>
@@ -76,6 +77,7 @@
         <button type="button" data-view="map">Map</button>
       </div>
       <button id="muteBtn" type="button" aria-label="Mute" aria-pressed="false" title="Sound on (touch to mute)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M4 9h4l5-4v14l-5-4H4z"/><path class="on" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="off" d="M16.5 9.5l5 5M21.5 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+      <input id="zoomSlider" type="range" min="-100" max="100" step="1" value="0" aria-label="Zoom" title="Zoom 100 % (double click: 100 %)">
     </div>
   </footer>
 
@@ -142,6 +144,6 @@
   <input id="mapFileInput" type="file" hidden>
   <input id="photoInput" type="file" accept="image/*,video/*" hidden>
   <input id="fileInput" type="file" accept="video/*,audio/*,image/*,.mp4,.mov,.m4v,.m4a,.wav,.mp3,.flac,.ogg,.opus,.aiff" multiple hidden>
-<!--@modules:io/demux.js,io/mp4.js,io/encoder-config.js,maps/builtin.js,maps/curve.js,modes/slit.js,gpu/store.js,gpu/gl.js,gpu/blend.js,gpu/mapgen.js,gpu/slit.js,mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-bytes.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/splice.js,gpu/moshfx.js,gpu/engine.js,app/audio.js,mosh/look.js,app/settings.js,app/platform.js,app/player.js,maps/mapsource.js,app/gpu-client.js,app/preview.js,app/ui/timeline.js,app/ui/widgets.js,app/ui/curve.js,app/random.js,app/ui/inspector.js,app/analysis.js,app/ui/handles.js,app/export.js,app/ui/exportdialog.js,app/history.js,app/presets.js,app/ui/layout.js,app/ui/idle.js,app/ui/shell.js,app/camera.js,app/bench.js,app/moshpass.js,ascii/neoascii.js,ascii/ascii.js,ascii/controls.js,ascii/source.js,audio/aac.js,app/sources.js,app/main.js-->
+<!--@modules:io/demux.js,io/mp4.js,io/encoder-config.js,maps/builtin.js,maps/curve.js,modes/slit.js,gpu/store.js,gpu/gl.js,gpu/blend.js,gpu/mapgen.js,gpu/slit.js,mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-bytes.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/splice.js,gpu/moshfx.js,gpu/engine.js,app/audio.js,mosh/look.js,app/settings.js,app/platform.js,app/player.js,maps/mapsource.js,app/gpu-client.js,app/preview.js,app/ui/timeline.js,app/ui/widgets.js,app/ui/curve.js,app/random.js,app/ui/inspector.js,app/analysis.js,app/ui/handles.js,app/export.js,app/ui/exportdialog.js,app/history.js,app/presets.js,app/ui/layout.js,app/ui/idle.js,app/ui/zoom.js,app/ui/shell.js,app/camera.js,app/bench.js,app/moshpass.js,ascii/neoascii.js,ascii/ascii.js,ascii/controls.js,ascii/source.js,audio/aac.js,app/sources.js,app/main.js-->
 </body>
 </html>

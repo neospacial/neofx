@@ -11,6 +11,9 @@ export class GpuClient {
     this.mode = useWorker ? 'worker' : 'main';
     this.lost = false;
     this.onLost = null; // the GPU context was lost (the browser reset the GPU, often: out of memory)
+    // A frame was drawn on the preview canvas. On the main thread this runs in the task that drew it,
+    // so the canvas can still be read (WebGL clears it after the task).
+    this.onDrawn = null;
     this.next = 1;
     this.waiting = new Map();
     this.settingsBusy = 0; // the count of 'settings' messages at the worker
@@ -30,7 +33,10 @@ export class GpuClient {
         this.waiting.delete(id);
         if (!w) return;
         if (error) w.reject(new Error(error));
-        else w.resolve(reply);
+        else {
+          this.drawn(w.msg, reply);
+          w.resolve(reply);
+        }
       };
       const off = canvas.transferControlToOffscreen();
       this.ready = this.call({ cmd: 'init', canvas: off, kernels }, [off]);
@@ -98,6 +104,15 @@ export class GpuClient {
     this.sendSettings(n.settings).then(n.resolve, n.reject);
   }
 
+  drawn(msg, r) {
+    if (!this.onDrawn || !r || !msg) return;
+    if ((r.cmd === 'rendered' && !r.skipped) || (msg.cmd === 'upload' && msg.show)) {
+      try {
+        this.onDrawn();
+      } catch { /* the hook */ }
+    }
+  }
+
   call(msg, transfer = []) {
     this.flushSettings(); // the order of the calls
     return this.rawCall(msg, transfer);
@@ -112,7 +127,10 @@ export class GpuClient {
       // One after the other, as in the worker (a seek of the mosh can wait for a checkpoint).
       const engine = this.engine;
       engine.stamp(msg);
-      const p = (this.chain || Promise.resolve()).then(() => engine.run(msg));
+      const p = (this.chain || Promise.resolve()).then(() => engine.run(msg)).then((r) => {
+        this.drawn(msg, r);
+        return r;
+      });
       this.chain = p.catch(() => {});
       return p.catch((e) => {
         if (msg.frame) try { msg.frame.close(); } catch { /* closed */ }
@@ -121,7 +139,7 @@ export class GpuClient {
     }
     const id = this.next++;
     return new Promise((resolve, reject) => {
-      this.waiting.set(id, { resolve, reject });
+      this.waiting.set(id, { resolve, reject, msg: { cmd: msg.cmd, show: msg.show } });
       this.wk.postMessage({ id, msg }, transfer);
     });
   }

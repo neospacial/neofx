@@ -139,7 +139,7 @@ body.drag #addBtn{outline:2px solid var(--accent);outline-offset:6px}
 #app{display:flex;flex-direction:column;min-height:var(--vh)}
 #stage{position:relative}
 /* the preview: the full width; its height follows the shape of the video (no zoom, no bars) */
-#preview{position:relative;width:100%;height:calc(100vw * var(--ar));min-height:120px;
+#preview{position:relative;width:100%;height:calc(100vw * var(--ar) * var(--pz,1));min-height:60px;
   overflow:hidden;background:#000;touch-action:pan-y}
 #view,#asciiView{position:absolute;transform-origin:0 0}
 #view{image-rendering:auto}
@@ -176,6 +176,17 @@ body.drag #addBtn{outline:2px solid var(--accent);outline-offset:6px}
 body:not([data-mode="timemap"]) #viewBar [data-view="map"]{display:none}
 body.noVideo #viewBar{display:none}
 #muteBtn{min-width:40px;padding:0 8px;display:inline-flex;align-items:center;justify-content:center;flex:none}
+#zoomSlider{flex:0 0 96px;width:96px}
+@media (max-width:719px){#zoomSlider{flex-basis:78px;width:78px}}
+/* the bubble of the zoom: the whole picture, the part in view as a white window */
+#zoomNav{position:absolute;z-index:6;background:rgba(10,11,13,.42);border:1px solid rgba(255,255,255,.55);border-radius:10px;
+  padding:0 6px 6px;box-shadow:0 6px 18px rgba(0,0,0,.45);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);touch-action:none;user-select:none;-webkit-user-select:none}
+#zoomNav[hidden]{display:none}
+#zoomNav .grip{height:16px;cursor:grab;display:flex;align-items:center;justify-content:center}
+#zoomNav .grip::before{content:"";width:28px;height:3px;border-radius:2px;background:rgba(255,255,255,.6)}
+#zoomNav .pic{position:relative;border-radius:4px;background:rgba(255,255,255,.08);outline:1px solid rgba(255,255,255,.25);cursor:move;overflow:hidden}
+#zoomNav .thumb{position:absolute;inset:0;width:100%;height:100%;opacity:.85}
+#zoomNav .win{position:absolute;border:2px solid #fff;border-radius:3px;background:rgba(255,255,255,.18);box-shadow:0 0 0 9999px rgba(0,0,0,.28);pointer-events:none}
 #status.warn{color:var(--warn)}
 /* Tablets: the timeline gets its own row. */
 @media (max-width:1023px){
@@ -248,14 +259,14 @@ body.noVideo #viewBar{display:none}
 .setting{display:grid;grid-template-columns:minmax(84px,34%) 1fr 58px 12px;align-items:center;gap:8px;padding:5px 0}
 .setting label,.exportRow{font-size:9.5px;letter-spacing:.14em;font-weight:700;text-transform:uppercase;color:#e6eaf0;text-shadow:0 1px 1px rgba(0,0,0,.6);user-select:none;overflow:hidden;text-overflow:ellipsis}
 .setting.default label{color:#fff}
-.setting input[type=range],.asciiBody input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:22px;background:transparent;cursor:pointer;margin:0}
-.setting input[type=range]::-webkit-slider-runnable-track,.asciiBody input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;
+.setting input[type=range],#zoomSlider,.asciiBody input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:22px;background:transparent;cursor:pointer;margin:0}
+.setting input[type=range]::-webkit-slider-runnable-track,#zoomSlider::-webkit-slider-runnable-track,.asciiBody input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;
   background:linear-gradient(to right,transparent calc(var(--def,-10%) - 1px),rgba(255,255,255,.55) 0,rgba(255,255,255,.55) calc(var(--def,-10%) + 1px),transparent 0),linear-gradient(180deg,#13161a,#333840);
   box-shadow:inset 0 2px 3px rgba(0,0,0,.85),0 1px 0 rgba(255,255,255,.15)}
-.setting input[type=range]::-moz-range-track,.asciiBody input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:linear-gradient(180deg,#13161a,#333840);box-shadow:inset 0 2px 3px rgba(0,0,0,.85),0 1px 0 rgba(255,255,255,.15)}
-.setting input[type=range]::-webkit-slider-thumb,.asciiBody input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:17px;height:17px;border-radius:50%;margin-top:-5.5px;
+.setting input[type=range]::-moz-range-track,#zoomSlider::-moz-range-track,.asciiBody input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:linear-gradient(180deg,#13161a,#333840);box-shadow:inset 0 2px 3px rgba(0,0,0,.85),0 1px 0 rgba(255,255,255,.15)}
+.setting input[type=range]::-webkit-slider-thumb,#zoomSlider::-webkit-slider-thumb,.asciiBody input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:17px;height:17px;border-radius:50%;margin-top:-5.5px;
   background:linear-gradient(180deg,#f4f6f9 0%,#ccd1d8 46%,#8d939b 100%);border:1px solid #202327;box-shadow:0 2px 3px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.9)}
-.setting input[type=range]::-moz-range-thumb,.asciiBody input[type=range]::-moz-range-thumb{width:17px;height:17px;border-radius:50%;
+.setting input[type=range]::-moz-range-thumb,#zoomSlider::-moz-range-thumb,.asciiBody input[type=range]::-moz-range-thumb{width:17px;height:17px;border-radius:50%;
   background:linear-gradient(180deg,#f4f6f9 0%,#ccd1d8 46%,#8d939b 100%);border:1px solid #202327;box-shadow:0 2px 3px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.9)}
 .setting input[type=number],.setting select,.asciiBody select,.asciiBody input[type=text],.exportRow select,.exportRow input,#panel label.res select{
   width:100%;min-width:0;font:inherit;font-size:11px;font-weight:600;color:#e9edf2;padding:5px 6px;min-height:30px;
@@ -392,6 +403,7 @@ a.button{display:inline-flex;align-items:center;text-decoration:none}
   #muteBtn{order:1}
   #transport .strip{order:2}
   #transport [data-act="loop"],#viewBar{order:3}
+  #zoomSlider{order:4}
 }
 </style>
 </head>
@@ -437,6 +449,7 @@ a.button{display:inline-flex;align-items:center;text-decoration:none}
       <canvas id="view" hidden></canvas>
       <canvas id="asciiView" hidden></canvas>
       <div id="progress" hidden></div>
+      <div id="zoomNav" hidden aria-label="The part in view"><div class="grip" title="Move the bubble"></div><div class="pic"><div class="win"></div></div></div>
       <div id="bubble" role="status" aria-live="polite" hidden></div>
       <div id="loading" role="status" aria-live="polite" hidden><div class="spinner"></div><p id="loadingText"></p><div class="loadBar"><span></span></div><button type="button" id="loadingCancel" hidden>Cancel</button></div>
       <div id="message" hidden></div>
@@ -462,6 +475,7 @@ a.button{display:inline-flex;align-items:center;text-decoration:none}
         <button type="button" data-view="map">Map</button>
       </div>
       <button id="muteBtn" type="button" aria-label="Mute" aria-pressed="false" title="Sound on (touch to mute)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M4 9h4l5-4v14l-5-4H4z"/><path class="on" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="off" d="M16.5 9.5l5 5M21.5 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+      <input id="zoomSlider" type="range" min="-100" max="100" step="1" value="0" aria-label="Zoom" title="Zoom 100 % (double click: 100 %)">
     </div>
   </footer>
 
@@ -7039,6 +7053,9 @@ class GpuClient {
     this.mode = useWorker ? 'worker' : 'main';
     this.lost = false;
     this.onLost = null; // the GPU context was lost (the browser reset the GPU, often: out of memory)
+    // A frame was drawn on the preview canvas. On the main thread this runs in the task that drew it,
+    // so the canvas can still be read (WebGL clears it after the task).
+    this.onDrawn = null;
     this.next = 1;
     this.waiting = new Map();
     this.settingsBusy = 0; // the count of 'settings' messages at the worker
@@ -7058,7 +7075,10 @@ class GpuClient {
         this.waiting.delete(id);
         if (!w) return;
         if (error) w.reject(new Error(error));
-        else w.resolve(reply);
+        else {
+          this.drawn(w.msg, reply);
+          w.resolve(reply);
+        }
       };
       const off = canvas.transferControlToOffscreen();
       this.ready = this.call({ cmd: 'init', canvas: off, kernels }, [off]);
@@ -7126,6 +7146,15 @@ class GpuClient {
     this.sendSettings(n.settings).then(n.resolve, n.reject);
   }
 
+  drawn(msg, r) {
+    if (!this.onDrawn || !r || !msg) return;
+    if ((r.cmd === 'rendered' && !r.skipped) || (msg.cmd === 'upload' && msg.show)) {
+      try {
+        this.onDrawn();
+      } catch { /* the hook */ }
+    }
+  }
+
   call(msg, transfer = []) {
     this.flushSettings(); // the order of the calls
     return this.rawCall(msg, transfer);
@@ -7140,7 +7169,10 @@ class GpuClient {
       // One after the other, as in the worker (a seek of the mosh can wait for a checkpoint).
       const engine = this.engine;
       engine.stamp(msg);
-      const p = (this.chain || Promise.resolve()).then(() => engine.run(msg));
+      const p = (this.chain || Promise.resolve()).then(() => engine.run(msg)).then((r) => {
+        this.drawn(msg, r);
+        return r;
+      });
       this.chain = p.catch(() => {});
       return p.catch((e) => {
         if (msg.frame) try { msg.frame.close(); } catch { /* closed */ }
@@ -7149,7 +7181,7 @@ class GpuClient {
     }
     const id = this.next++;
     return new Promise((resolve, reject) => {
-      this.waiting.set(id, { resolve, reject });
+      this.waiting.set(id, { resolve, reject, msg: { cmd: msg.cmd, show: msg.show } });
       this.wk.postMessage({ id, msg }, transfer);
     });
   }
@@ -7162,7 +7194,9 @@ return { GpuClient };
 const { WORKING_SIZES, Preview } = (() => {
 // The preview canvas (plan §12.1, D19). The GPU engine draws into it (from the GPU worker through an
 // OffscreenCanvas, or on the main thread). Here: its CSS size and place. The picture always fits the
-// area (the full width of the page; the area has the shape of the video): no zoom and no pan.
+// area (the full width of the page; the area has the shape of the video). Zoom (the slider of the
+// transport, ui/zoom.js): under 1 the area is lower (the picture narrower, black at the sides), over 1
+// the picture is larger than the area and `center` (0..1 of the picture) is the point in the middle.
 
 const WORKING_SIZES = [360, 540, 720, 1080, 0]; // short side; 0 = source
 
@@ -7174,6 +7208,8 @@ class Preview {
     this.h = 0;
     this.onChange = null;
     this.extra = []; // other canvases placed as this one (ASCII mode)
+    this.zoom = 1;
+    this.center = [0.5, 0.5];
     new ResizeObserver(() => this.fit()).observe(area);
   }
 
@@ -7189,7 +7225,37 @@ class Preview {
   }
 
   scale() {
-    return this.fitScale();
+    return this.fitScale() * Math.max(1, this.zoom);
+  }
+
+  // The zoom (0.25..8; 1 = the width of the page). Under 1 the area itself is lower (--pz).
+  setZoom(z) {
+    this.zoom = z;
+    this.area.style.setProperty('--pz', String(Math.min(1, z)));
+    this.setCenter(this.center);
+  }
+
+  // The point of the picture in the middle of the area (0..1), kept so the picture covers the area.
+  setCenter(c) {
+    const h = 0.5 / Math.max(1, this.zoom);
+    this.center = [Math.min(1 - h, Math.max(h, c[0])), Math.min(1 - h, Math.max(h, c[1]))];
+    this.fit();
+  }
+
+  // The part of the picture in view: [x, y, w, h] in 0..1 of the picture.
+  visible() {
+    const r = this.area.getBoundingClientRect();
+    const s = this.scale(), cw = this.w * s, ch = this.h * s;
+    if (!(cw > 0)) return [0, 0, 1, 1];
+    const [l, t] = this.place(r, cw, ch);
+    const x0 = Math.max(0, -l / cw), y0 = Math.max(0, -t / ch);
+    return [x0, y0, Math.min(1, (r.width - l) / cw) - x0, Math.min(1, (r.height - t) / ch) - y0];
+  }
+
+  // The top-left of the picture in the area: centred when it fits, else around `center`.
+  place(r, cw, ch) {
+    const at = (size, area, c) => (size <= area ? (area - size) / 2 : Math.min(0, Math.max(area - size, area / 2 - c * size)));
+    return [at(cw, r.width, this.center[0]), at(ch, r.height, this.center[1])];
   }
 
   fit() {
@@ -7198,14 +7264,16 @@ class Preview {
     const s = this.scale();
     if (!(s > 0)) return;
     const cw = this.w * s, ch = this.h * s;
+    const [l, t] = this.place(r, cw, ch);
     for (const cv of [this.canvas, ...this.extra]) {
       const st = cv.style;
       st.position = 'absolute';
       st.width = `${Math.round(cw)}px`;
       st.height = `${Math.round(ch)}px`;
-      st.left = `${Math.round((r.width - cw) / 2)}px`;
-      st.top = `${Math.round((r.height - ch) / 2)}px`;
+      st.left = `${Math.round(l)}px`;
+      st.top = `${Math.round(t)}px`;
     }
+    for (const f of this.listeners || []) f();
     if (this.onChange) this.onChange();
   }
 }
@@ -9435,6 +9503,177 @@ const Idle = (function () {
 
 
 return { Idle };
+})();
+
+// ---- app/ui/zoom.js
+const { ZOOM_MIN, ZOOM_MAX, zoomOf, sliderOf, initZoom } = (() => {
+// The zoom of the preview: one slider at the right end of the transport (the knob in the middle =
+// 100 %, the width of the page). To the left down to 25 %: the preview is lower and the picture
+// narrower (black at the sides), so a tall video fits the window. To the right up to 800 %: the
+// picture is larger, and a see-through bubble over the preview shows the part in view. Drag the
+// window in the bubble (or touch a place in it) to move the part in view; drag the bubble's bar to
+// move the bubble. A double click or a double tap on the slider: back to 100 %. The bubble shows the
+// frame on the preview (copied from its canvas when a frame is drawn, at most 10 times a second).
+
+const ZOOM_MIN = 0.25;
+const ZOOM_MAX = 8;
+
+// The slider (-100..100) to the zoom, and back: linear to 25 % on the left, doubling to the right.
+function zoomOf(v) {
+  v = Math.max(-100, Math.min(100, Number(v) || 0)) / 100;
+  return v < 0 ? 1 + v * (1 - ZOOM_MIN) : Math.pow(ZOOM_MAX, v);
+}
+function sliderOf(z) {
+  return z < 1 ? Math.round(((z - 1) / (1 - ZOOM_MIN)) * 100) : Math.round((Math.log(z) / Math.log(ZOOM_MAX)) * 100);
+}
+
+// app: { source() the canvas to copy, readLater() whether it can be read after the draw, redraw() }
+function initZoom(preview, app = {}) {
+  const $ = (id) => document.getElementById(id);
+  const slider = $('zoomSlider'), nav = $('zoomNav'), pic = nav.querySelector('.pic'), win = nav.querySelector('.win'), grip = nav.querySelector('.grip');
+  const area = preview.area;
+  let pos = null; // the bubble's top-left in the area (px); null = the top right corner
+  const thumbCv = document.createElement('canvas');
+  thumbCv.className = 'thumb';
+  pic.insertBefore(thumbCv, win);
+  const tctx = thumbCv.getContext('2d');
+  let lastThumb = 0, trail = 0;
+  // Copy the frame on the preview into the bubble. force: now (a paused frame); else at most every
+  // 100 ms while playing (with the worker engine, the last frame of a burst a moment later).
+  const thumb = (force) => {
+    if (nav.hidden || !app.source) return;
+    const now = performance.now();
+    // The worker's canvas shows a new frame a moment after the reply: copy again then.
+    const later = app.readLater && app.readLater();
+    if (later && !trail) trail = setTimeout(() => {
+      trail = 0;
+      lastThumb = performance.now();
+      copy();
+    }, 120);
+    if (!force && now - lastThumb < 100) return;
+    lastThumb = now;
+    copy();
+  };
+  const copy = () => {
+    if (nav.hidden) return;
+    const src = app.source();
+    if (!src || !src.width) return;
+    try {
+      tctx.drawImage(src, 0, 0, thumbCv.width, thumbCv.height);
+    } catch { /* not ready */ }
+  };
+
+  const label = () => {
+    const pct = `${Math.round(preview.zoom * 100)} %`;
+    slider.title = `Zoom ${pct} (double click: 100 %)`;
+    slider.setAttribute('aria-valuetext', pct);
+  };
+  const set = (z) => {
+    preview.setZoom(z);
+    if (Number(slider.value) !== sliderOf(z)) slider.value = String(sliderOf(z));
+    label();
+  };
+
+  // The bubble: its size follows the picture's shape; it stays inside the area.
+  const draw = () => {
+    const on = preview.zoom > 1.001 && preview.w > 0;
+    const shown = nav.hidden && on;
+    if (nav.hidden === on) nav.hidden = !on;
+    if (!on) return;
+    const a = area.getBoundingClientRect();
+    const w = Math.round(Math.max(90, Math.min(220, a.width * 0.26)));
+    const ph = Math.round((w * preview.h) / preview.w);
+    pic.style.width = `${w}px`;
+    pic.style.height = `${ph}px`;
+    const dpr = Math.min(2, window.devicePixelRatio || 1), tw = Math.round(w * dpr), th = Math.round(ph * dpr);
+    if (thumbCv.width !== tw || thumbCv.height !== th || shown) {
+      thumbCv.width = tw;
+      thumbCv.height = th;
+      thumb(true);
+      if (app.redraw) app.redraw();
+    }
+    const bw = nav.offsetWidth, bh = nav.offsetHeight;
+    const p = pos || [a.width - bw - 10, 10];
+    pos = [Math.max(0, Math.min(a.width - bw, p[0])), Math.max(0, Math.min(a.height - bh, p[1]))];
+    nav.style.left = `${pos[0]}px`;
+    nav.style.top = `${pos[1]}px`;
+    const [x, y, vw, vh] = preview.visible();
+    win.style.left = `${x * w}px`;
+    win.style.top = `${y * ph}px`;
+    win.style.width = `${Math.max(6, vw * w)}px`;
+    win.style.height = `${Math.max(6, vh * ph)}px`;
+  };
+  (preview.listeners || (preview.listeners = [])).push(draw);
+
+  // Dragging in the bubble moves the part in view (the window follows the pointer; a touch outside
+  // the window first brings it there).
+  const drag = (el, onDown, onMove) => {
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button > 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      el.setPointerCapture(e.pointerId);
+      const st = onDown(e);
+      const move = (ev) => {
+        ev.stopPropagation();
+        onMove(ev, st);
+      };
+      const up = () => {
+        el.removeEventListener('pointermove', move);
+        el.removeEventListener('pointerup', up);
+        el.removeEventListener('pointercancel', up);
+      };
+      el.addEventListener('pointermove', move);
+      el.addEventListener('pointerup', up);
+      el.addEventListener('pointercancel', up);
+    });
+  };
+  const at = (e) => {
+    const b = pic.getBoundingClientRect();
+    return [(e.clientX - b.left) / b.width, (e.clientY - b.top) / b.height];
+  };
+  drag(pic, (e) => {
+    const p = at(e), [x, y, w, h] = preview.visible();
+    const inside = p[0] >= x && p[0] <= x + w && p[1] >= y && p[1] <= y + h;
+    const off = inside ? [preview.center[0] - p[0], preview.center[1] - p[1]] : [0, 0];
+    if (!inside) preview.setCenter(p);
+    return off;
+  }, (e, off) => {
+    const p = at(e);
+    preview.setCenter([p[0] + off[0], p[1] + off[1]]);
+  });
+  // The bar on top of the bubble moves the bubble.
+  drag(grip, (e) => ({ x: e.clientX, y: e.clientY, p: pos.slice() }), (e, st) => {
+    pos = [st.p[0] + e.clientX - st.x, st.p[1] + e.clientY - st.y];
+    draw();
+  });
+  for (const t of ['click', 'dblclick', 'wheel']) nav.addEventListener(t, (e) => e.stopPropagation(), { passive: true });
+
+  slider.addEventListener('input', () => set(zoomOf(slider.value)));
+  // A double click or a double tap: 100 %.
+  slider.addEventListener('dblclick', () => set(1));
+  let lastTap = 0;
+  slider.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch') return;
+    const now = performance.now();
+    if (now - lastTap < 350) {
+      e.preventDefault();
+      set(1);
+      lastTap = 0;
+    } else lastTap = now;
+  });
+  label();
+  return {
+    set,
+    thumb,
+    // A new file: the middle of the picture in view (the zoom stays).
+    reset() {
+      preview.setCenter([0.5, 0.5]);
+    },
+  };
+}
+
+return { ZOOM_MIN, ZOOM_MAX, zoomOf, sliderOf, initZoom };
 })();
 
 // ---- app/ui/shell.js
@@ -16172,6 +16411,7 @@ const {  } = (() => {
 
 
 
+
 const $ = (id) => document.getElementById(id);
 const VERSION = '0.1.0';
 const DECODE_WORKER = "// ---- io/demux.js\nconst { demuxMp4, turnedCrop } = (() => {\n// MP4 / MOV reader (plan §3, §6.1). From neomosh src/mux/demux.js, with the audio track added.\n// It gives the video decoder configuration and each sample (offset, size, display time, sync flag),\n// so a VideoDecoder can decode every frame of the file, and the audio track for the pass-through\n// copy into the export (D16). Not fragmented. It returns null for other files.\n\nconst MAX_MOOV = 64 * 1048576;\n\nconst str4 = (b, o) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);\nconst hex2 = (v) => v.toString(16).padStart(2, '0');\n\n// The boxes in b[from..to): [{ type, head (box start), start (content), end }].\nfunction boxes(b, from, to) {\n  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);\n  const out = [];\n  let o = from;\n  while (o + 8 <= to) {\n    let size = dv.getUint32(o);\n    const type = str4(b, o + 4);\n    let head = 8;\n    if (size === 1) {\n      size = Number(dv.getBigUint64(o + 8));\n      head = 16;\n    } else if (size === 0) size = to - o;\n    if (size < head || o + size > to) break;\n    out.push({ type, head: o, start: o + head, end: o + size });\n    o += size;\n  }\n  return out;\n}\n\nconst child = (b, box, type) => boxes(b, box.start, box.end).find((x) => x.type === type);\nconst path = (b, box, ...types) => types.reduce((x, t) => (x ? child(b, x, t) : null), box);\n\n// The top-level boxes of the file, read from their headers only.\nasync function topBoxes(blob) {\n  const out = [];\n  let o = 0;\n  while (o + 8 <= blob.size) {\n    const h = new Uint8Array(await blob.slice(o, Math.min(blob.size, o + 16)).arrayBuffer());\n    const dv = new DataView(h.buffer);\n    let size = dv.getUint32(0);\n    let head = 8;\n    if (size === 1 && h.length >= 16) {\n      size = Number(dv.getBigUint64(8));\n      head = 16;\n    } else if (size === 0) size = blob.size - o;\n    if (size < head) break;\n    out.push({ type: str4(h, 4), start: o + head, end: Math.min(blob.size, o + size) });\n    o += size;\n  }\n  return out;\n}\n\n// The codec string and the description for the VideoDecoder, from the sample entry.\nfunction videoCodecOf(b, entry) {\n  const t = entry.type;\n  const kids = boxes(b, entry.start + 78, entry.end); // after the VisualSampleEntry fields\n  const k = (type) => kids.find((x) => x.type === type);\n  if (t === 'avc1' || t === 'avc3') {\n    const c = k('avcC');\n    if (!c) return null;\n    const d = b.slice(c.start, c.end);\n    return { codec: `avc1.${hex2(d[1])}${hex2(d[2])}${hex2(d[3])}`, description: d };\n  }\n  if (t === 'hvc1' || t === 'hev1') {\n    const c = k('hvcC');\n    if (!c) return null;\n    const d = b.slice(c.start, c.end);\n    const space = ['', 'A', 'B', 'C'][d[1] >> 6];\n    const tier = (d[1] >> 5) & 1 ? 'H' : 'L';\n    let compat = ((d[2] << 24) | (d[3] << 16) | (d[4] << 8) | d[5]) >>> 0;\n    let rev = 0;\n    for (let i = 0; i < 32; i++, compat >>>= 1) rev = ((rev << 1) | (compat & 1)) >>> 0;\n    const cons = Array.from(d.subarray(6, 12));\n    while (cons.length && cons[cons.length - 1] === 0) cons.pop();\n    const parts = [`${t}.${space}${d[1] & 31}`, rev.toString(16), `${tier}${d[12]}`, ...cons.map((x) => x.toString(16).toUpperCase())];\n    return { codec: parts.join('.'), description: d };\n  }\n  if (t === 'vp09') {\n    const c = k('vpcC');\n    if (!c) return null;\n    const d = b.subarray(c.start + 4, c.end); // after version and flags\n    return { codec: `vp09.${String(d[0]).padStart(2, '0')}.${String(d[1]).padStart(2, '0')}.${String(d[2] >> 4).padStart(2, '0')}`, description: null };\n  }\n  if (t === 'av01') {\n    const c = k('av1C');\n    if (!c) return null;\n    const d = b.slice(c.start, c.end);\n    const profile = d[1] >> 5, level = d[1] & 31, tier = d[2] >> 7 ? 'H' : 'M';\n    const depth = (d[2] >> 6) & 1 ? ((d[2] >> 5) & 1 ? 12 : 10) : 8;\n    return { codec: `av01.${profile}.${String(level).padStart(2, '0')}${tier}.${String(depth).padStart(2, '0')}`, description: d };\n  }\n  return null;\n}\n\n// MPEG-4 descriptor (ISO/IEC 14496-1): tag, size (1-4 bytes of 7 bits), content start.\nfunction descriptor(b, o, end) {\n  if (o + 2 > end) return null;\n  const tag = b[o++];\n  let size = 0;\n  for (let i = 0; i < 4 && o < end; i++) {\n    const v = b[o++];\n    size = (size << 7) | (v & 127);\n    if (!(v & 128)) break;\n  }\n  return { tag, start: o, end: Math.min(end, o + size) };\n}\n\n// esds -> { oti (objectTypeIndication), asc (AudioSpecificConfig bytes or null) }.\nfunction parseEsds(b, esds) {\n  const es = descriptor(b, esds.start + 4, esds.end); // after version and flags\n  if (!es || es.tag !== 3) return null;\n  const flags = b[es.start + 2];\n  let o = es.start + 3;\n  if (flags & 0x80) o += 2; // dependsOn_ES_ID\n  if (flags & 0x40) o += 1 + b[o]; // URL\n  if (flags & 0x20) o += 2; // OCR_ES_Id\n  const dc = descriptor(b, o, es.end);\n  if (!dc || dc.tag !== 4) return null;\n  const oti = b[dc.start];\n  const dsi = descriptor(b, dc.start + 13, dc.end);\n  return { oti, asc: dsi && dsi.tag === 5 ? b.slice(dsi.start, dsi.end) : null };\n}\n\n// The audio sample entry: { type, codec, channels, sampleSize, sampleRate, config, description }.\n// config: the raw codec box (esds or dOps, with its header), for the muxer to copy (plan §3).\nfunction audioCodecOf(b, entry) {\n  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);\n  const t = entry.type;\n  const version = dv.getUint16(entry.start + 8); // QuickTime sound description version (MOV)\n  const channels = dv.getUint16(entry.start + 16);\n  const sampleSize = dv.getUint16(entry.start + 18);\n  let sampleRate = dv.getUint32(entry.start + 24) >>> 16;\n  let kidsFrom = entry.start + 28;\n  if (version === 1) kidsFrom += 16;\n  else if (version === 2) {\n    kidsFrom += 36;\n    sampleRate = Math.round(dv.getFloat64(entry.start + 32));\n  }\n  let kids = boxes(b, kidsFrom, entry.end);\n  const wave = kids.find((x) => x.type === 'wave'); // MOV: the codec box can be in a 'wave' box\n  if (wave) kids = kids.concat(boxes(b, wave.start, wave.end));\n  const k = (type) => kids.find((x) => x.type === type);\n  if (t === 'mp4a') {\n    const esds = k('esds');\n    if (!esds) return null;\n    const e = parseEsds(b, esds);\n    if (!e) return null;\n    let codec = `mp4a.${hex2(e.oti)}`;\n    if (e.oti === 0x40 && e.asc && e.asc.length) {\n      let aot = e.asc[0] >> 3;\n      if (aot === 31 && e.asc.length > 1) aot = 32 + (((e.asc[0] & 7) << 3) | (e.asc[1] >> 5));\n      codec += `.${aot}`;\n    }\n    return { type: t, codec, channels, sampleSize, sampleRate, config: b.slice(esds.head, esds.end), description: e.asc };\n  }\n  if (t === 'Opus') {\n    const dops = k('dOps');\n    if (!dops) return null;\n    return { type: t, codec: 'opus', channels, sampleSize, sampleRate: 48000, config: b.slice(dops.head, dops.end), description: null };\n  }\n  return null;\n}\n\n// tkhd matrix -> 0, 90, 180, or 270 (clockwise, the way a player turns the picture).\nfunction rotationOf(b, tkhd) {\n  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);\n  const m = tkhd.start + (b[tkhd.start] === 1 ? 52 : 40);\n  const a = dv.getInt32(m), bb = dv.getInt32(m + 4);\n  if (a === 0 && bb > 0) return 90;\n  if (a < 0 && bb === 0) return 180;\n  if (a === 0 && bb < 0) return 270;\n  return 0;\n}\n\n// The sample table of a track: { timescale, entry, offsets, sizes, dts, cto, durations, sync, shift }\n// or null. shift: the media time where the presentation starts (edit list).\nfunction sampleTable(b, trak) {\n  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);\n  const mdhd = path(b, trak, 'mdia', 'mdhd');\n  const stbl = path(b, trak, 'mdia', 'minf', 'stbl');\n  if (!mdhd || !stbl) return null;\n  const timescale = dv.getUint32(mdhd.start + (b[mdhd.start] === 1 ? 20 : 12));\n  const stsd = child(b, stbl, 'stsd');\n  const entry = stsd && boxes(b, stsd.start + 8, stsd.end)[0];\n  if (!entry || !timescale) return null;\n\n  // Sample sizes.\n  const stsz = child(b, stbl, 'stsz');\n  if (!stsz) return null;\n  const fixed = dv.getUint32(stsz.start + 4), count = dv.getUint32(stsz.start + 8);\n  const sizes = new Array(count);\n  for (let i = 0; i < count; i++) sizes[i] = fixed || dv.getUint32(stsz.start + 12 + 4 * i);\n  // Chunk offsets and samples per chunk -> sample offsets.\n  const stco = child(b, stbl, 'stco'), co64 = child(b, stbl, 'co64'), stsc = child(b, stbl, 'stsc');\n  if ((!stco && !co64) || !stsc) return null;\n  const co = stco || co64;\n  const nChunks = dv.getUint32(co.start + 4);\n  const chunkOff = (i) => (stco ? dv.getUint32(co.start + 8 + 4 * i) : Number(dv.getBigUint64(co.start + 8 + 8 * i)));\n  const scN = dv.getUint32(stsc.start + 4);\n  const offsets = new Array(count);\n  let s = 0;\n  for (let e = 0; e < scN && s < count; e++) {\n    const first = dv.getUint32(stsc.start + 8 + 12 * e) - 1;\n    const per = dv.getUint32(stsc.start + 12 + 12 * e);\n    const last = e + 1 < scN ? dv.getUint32(stsc.start + 8 + 12 * (e + 1)) - 1 : nChunks;\n    for (let c = first; c < last && s < count; c++) {\n      let o = chunkOff(c);\n      for (let j = 0; j < per && s < count; j++, s++) {\n        offsets[s] = o;\n        o += sizes[s];\n      }\n    }\n  }\n  if (s < count) return null;\n  // Decode times and durations, composition offsets, the edit list start.\n  const stts = child(b, stbl, 'stts'), ctts = child(b, stbl, 'ctts'), stss = child(b, stbl, 'stss');\n  if (!stts) return null;\n  const dts = new Array(count);\n  const durations = new Array(count);\n  let t = 0, k = 0, d = 0;\n  for (let e = 0, n = dv.getUint32(stts.start + 4); e < n; e++) {\n    const c = dv.getUint32(stts.start + 8 + 8 * e);\n    d = dv.getUint32(stts.start + 12 + 8 * e);\n    for (let j = 0; j < c && k < count; j++, k++, t += d) {\n      dts[k] = t;\n      durations[k] = d;\n    }\n  }\n  for (; k < count; k++, t += d) {\n    dts[k] = t;\n    durations[k] = d;\n  }\n  const cto = new Array(count).fill(0);\n  if (ctts) {\n    k = 0;\n    for (let e = 0, n = dv.getUint32(ctts.start + 4); e < n; e++) {\n      const c = dv.getUint32(ctts.start + 8 + 8 * e), o = dv.getInt32(ctts.start + 12 + 8 * e);\n      for (let j = 0; j < c && k < count; j++, k++) cto[k] = o;\n    }\n  }\n  let shift = 0;\n  const elst = path(b, trak, 'edts', 'elst');\n  if (elst) {\n    const v1 = b[elst.start] === 1;\n    const n = dv.getUint32(elst.start + 4);\n    for (let e = 0; e < n; e++) {\n      const o = elst.start + 8 + e * (v1 ? 20 : 12);\n      const mt = v1 ? Number(dv.getBigInt64(o + 8)) : dv.getInt32(o + 4);\n      if (mt >= 0) {\n        shift = mt;\n        break;\n      }\n    }\n  }\n  const sync = stss ? new Set(Array.from({ length: dv.getUint32(stss.start + 4) }, (_, i) => dv.getUint32(stss.start + 8 + 4 * i) - 1)) : null;\n  return { timescale, entry, offsets, sizes, dts, cto, durations, sync, shift, count };\n}\n\nconst handlerOf = (b, trak) => {\n  const hdlr = path(b, trak, 'mdia', 'hdlr');\n  return hdlr ? str4(b, hdlr.start + 8) : '';\n};\n\n// blob: the file. Returns null, or:\n// { codec, description, codedWidth, codedHeight, rotation, timescale, mediaTime, samples, durationUs, audio }\n// samples (decode order): [{ offset, size, us (display time, microseconds), key, dts, duration, cto }].\n// dts, duration, cto: in timescale units. mediaTime: the edit list start.\n// audio: null, or { type, codec, channels, sampleSize, sampleRate, config, description, timescale,\n//   mediaTime (edit list start, in timescale units), samples: [{ offset, size, dts, duration, us }],\n//   durationUs }. us: the presentation time (dts - mediaTime) in microseconds.\nasync function demuxMp4(blob) {\n  let tops;\n  try {\n    tops = await topBoxes(blob);\n  } catch {\n    return null;\n  }\n  const moovTop = tops.find((x) => x.type === 'moov');\n  if (!moovTop || moovTop.end - moovTop.start > MAX_MOOV) return null;\n  if (tops.some((x) => x.type === 'moof')) return null; // fragmented: not supported\n  const b = new Uint8Array(await blob.slice(moovTop.start, moovTop.end).arrayBuffer());\n  const dv = new DataView(b.buffer);\n  const traks = boxes(b, 0, b.length).filter((x) => x.type === 'trak');\n\n  let video = null;\n  for (const trak of traks) {\n    if (handlerOf(b, trak) !== 'vide') continue;\n    const tkhd = child(b, trak, 'tkhd');\n    const st = tkhd && sampleTable(b, trak);\n    if (!st) continue;\n    const { entry, count, timescale } = st;\n    const codec = videoCodecOf(b, entry);\n    if (!codec) return null;\n    const codedWidth = dv.getUint16(entry.start + 24), codedHeight = dv.getUint16(entry.start + 26);\n    const samples = new Array(count);\n    let maxUs = 0;\n    for (let i = 0; i < count; i++) {\n      const us = Math.round(((st.dts[i] + st.cto[i] - st.shift) * 1e6) / timescale);\n      samples[i] = { offset: st.offsets[i], size: st.sizes[i], us, key: st.sync ? st.sync.has(i) : true, dts: st.dts[i], duration: st.durations[i], cto: st.cto[i] };\n      maxUs = Math.max(maxUs, us);\n    }\n    if (!count || !samples[0].key) return null;\n    video = { ...codec, codedWidth, codedHeight, rotation: rotationOf(b, tkhd), timescale, mediaTime: st.shift, samples, durationUs: maxUs };\n    break;\n  }\n  if (!video) return null;\n\n  let audio = null;\n  for (const trak of traks) {\n    if (handlerOf(b, trak) !== 'soun') continue;\n    const st = sampleTable(b, trak);\n    const a = st && st.count && audioCodecOf(b, st.entry);\n    if (!a) continue;\n    const ts = st.timescale;\n    const samples = new Array(st.count);\n    for (let i = 0; i < st.count; i++) {\n      samples[i] = { offset: st.offsets[i], size: st.sizes[i], dts: st.dts[i], duration: st.durations[i], us: Math.round(((st.dts[i] - st.shift) * 1e6) / ts) };\n    }\n    const end = st.dts[st.count - 1] + st.durations[st.count - 1] - st.shift;\n    audio = { ...a, timescale: ts, mediaTime: st.shift, samples, durationUs: Math.round((end * 1e6) / ts) };\n    break;\n  }\n  video.audio = audio;\n  return video;\n}\n\n// The source rectangle (frame coordinates) and the drawing transform for a crop in display\n// coordinates of a frame that is shown turned by 'rotation' degrees (clockwise). fw, fh: the frame\n// size (not turned). c: { sx, sy, sw, sh } in display coordinates. w, h: the output size.\n// Returns { sx, sy, sw, sh, m: [a, b, c, d, e, f], dw, dh } for setTransform(...m) and drawImage(frame,\n// sx, sy, sw, sh, 0, 0, dw, dh).\nfunction turnedCrop(rotation, fw, fh, c, w, h) {\n  switch (rotation) {\n    case 90:\n      return { sx: c.sy, sy: fh - c.sx - c.sw, sw: c.sh, sh: c.sw, m: [0, 1, -1, 0, w, 0], dw: h, dh: w };\n    case 180:\n      return { sx: fw - c.sx - c.sw, sy: fh - c.sy - c.sh, sw: c.sw, sh: c.sh, m: [-1, 0, 0, -1, w, h], dw: w, dh: h };\n    case 270:\n      return { sx: fw - c.sy - c.sh, sy: c.sx, sw: c.sh, sh: c.sw, m: [0, -1, 1, 0, 0, h], dw: h, dh: w };\n    default:\n      return { sx: c.sx, sy: c.sy, sw: c.sw, sh: c.sh, m: [1, 0, 0, 1, 0, 0], dw: w, dh: h };\n  }\n}\n\nreturn { demuxMp4, turnedCrop };\n})();\n\n// ---- io/timeline.js\nconst { decoderConfig, displaySize, buildTimeline, keyBefore, planSegments, frameAtUs, thumbIndices, isCleanStart } = (() => {\n// The frame timeline of a file (plan §5.2, §6.1, §6.2). No browser APIs, so Node tests can use it.\n// Frame t is the t-th presented frame in display order. Samples before the edit list start (us < 0)\n// are decoded as references, but they are not frames of the timeline.\n\n// The decoder configuration for a demuxMp4 result.\nfunction decoderConfig(d) {\n  return { codec: d.codec, codedWidth: d.codedWidth, codedHeight: d.codedHeight, ...(d.description ? { description: d.description } : {}) };\n}\n\n// The display size (after the tkhd rotation).\nfunction displaySize(d) {\n  return d.rotation % 180 ? { width: d.codedHeight, height: d.codedWidth } : { width: d.codedWidth, height: d.codedHeight };\n}\n\nconst median = (a) => {\n  if (!a.length) return 0;\n  const s = a.slice().sort((x, y) => x - y);\n  return s[s.length >> 1];\n};\n\n// Returns { frames: [{ us, dur, sample }], fps, durationUs, keys, indexOfUs: Map }.\n// sample: the decode index of the frame's sample. dur: microseconds to the next frame.\nfunction buildTimeline(d) {\n  const S = d.samples;\n  const order = [];\n  for (let i = 0; i < S.length; i++) if (S[i].us >= 0) order.push(i);\n  order.sort((a, b) => S[a].us - S[b].us);\n  const frames = order.map((i) => ({ us: S[i].us, dur: 0, sample: i }));\n  for (let t = 0; t + 1 < frames.length; t++) frames[t].dur = frames[t + 1].us - frames[t].us;\n  const med = median(frames.slice(0, -1).map((f) => f.dur).filter((x) => x > 0));\n  if (frames.length) {\n    const last = frames[frames.length - 1];\n    const s = S[last.sample];\n    last.dur = s.duration && d.timescale ? Math.round((s.duration * 1e6) / d.timescale) : med || 33333;\n  }\n  const fps = med ? 1e6 / med : frames.length ? 1e6 / frames[0].dur : 30;\n  const keys = [];\n  for (let i = 0; i < S.length; i++) if (S[i].key) keys.push(i);\n  const indexOfUs = new Map(frames.map((f, t) => [f.us, t]));\n  const end = frames.length ? frames[frames.length - 1].us + frames[frames.length - 1].dur : 0;\n  return { frames, fps, durationUs: end, keys, indexOfUs, samples: S };\n}\n\n// The decode index of the sync sample to start from, to show frame t: the last sync sample at or\n// before the frame's sample (decode order), with a display time at or before the frame.\nfunction keyBefore(tl, t) {\n  const f = tl.frames[t];\n  const K = tl.keys;\n  let lo = 0, hi = K.length - 1, k = 0;\n  while (lo <= hi) {\n    const m = (lo + hi) >> 1;\n    if (K[m] <= f.sample) {\n      k = m;\n      lo = m + 1;\n    } else hi = m - 1;\n  }\n  while (k > 0 && tl.samples[K[k]].us > f.us) k--;\n  return K[k];\n}\n\n// The decode work for a sorted list of frame indices: [{ start, end, frames }]. Each segment decodes\n// the samples start..end (decode order, inclusive) from a sync sample, then flushes. A frame joins the\n// current segment when the decode of that segment gets to its sync sample without a jump.\nfunction planSegments(tl, indices) {\n  const out = [];\n  let cur = null;\n  for (const t of indices) {\n    const k = keyBefore(tl, t);\n    const e = tl.frames[t].sample;\n    if (cur && k >= cur.start && k <= cur.end + 1) {\n      cur.end = Math.max(cur.end, e);\n      cur.frames.push(t);\n    } else {\n      cur = { start: k, end: e, frames: [t] };\n      out.push(cur);\n    }\n  }\n  return out;\n}\n\n// The frame index at a time (microseconds): the last frame that starts at or before it.\nfunction frameAtUs(tl, us) {\n  const F = tl.frames;\n  let lo = 0, hi = F.length - 1, r = 0;\n  while (lo <= hi) {\n    const m = (lo + hi) >> 1;\n    if (F[m].us <= us) {\n      r = m;\n      lo = m + 1;\n    } else hi = m - 1;\n  }\n  return r;\n}\n\n// Evenly spaced frame indices for the timeline thumbnails (one for each 2 %: count 50).\nfunction thumbIndices(n, count = 50) {\n  const out = [];\n  for (let i = 0; i < count && n; i++) {\n    const t = Math.min(n - 1, Math.floor(((i + 0.5) * n) / count));\n    if (!out.length || out[out.length - 1] !== t) out.push(t);\n  }\n  return out;\n}\n\n// Is this sync sample a clean start for a decoder (H.264 IDR; HEVC IDR or BLA)? An open-GOP I-frame\n// (H.264 recovery point, HEVC CRA) is a sync sample in the file, but Chrome's decoder does not start\n// there. data: the first bytes of the sample (length-prefixed NAL units). Other codecs: true.\nfunction isCleanStart(d, data) {\n  const avc = /^avc[13]\\./.test(d.codec), hevc = /^(hvc1|hev1)\\./.test(d.codec);\n  if (!(avc || hevc) || !d.description) return true;\n  const len = avc ? (d.description[4] & 3) + 1 : (d.description[21] & 3) + 1;\n  for (let o = 0; o + len < data.length;) {\n    let n = 0;\n    for (let i = 0; i < len; i++) n = n * 256 + data[o + i];\n    const h = data[o + len];\n    if (avc) {\n      const t = h & 31;\n      if (t === 5) return true;\n      if (t === 1) return false;\n    } else {\n      const t = (h >> 1) & 63;\n      if (t >= 16 && t <= 20) return true;\n      if (t < 16 || t === 21) return false;\n    }\n    o += len + n;\n  }\n  return false;\n}\n\nreturn { decoderConfig, displaySize, buildTimeline, keyBefore, planSegments, frameAtUs, thumbIndices, isCleanStart };\n})();\n\n// ---- io/decode-worker.js\nconst {  } = (() => {\n// Decode worker (plan §5.1, §6.2). Frame-exact decode of an MP4/MOV file with a VideoDecoder, not in\n// real time. Patterns from neomosh src/app/worker.js (file source): read runs of samples, feed the\n// decoder a few samples ahead, back-pressure on the frames that the page has not given back.\n//\n// Messages in:\n//   { cmd: 'open', file, keys }                 -> 'info' or 'error'. keys (optional): the clean sync\n//                                                  samples from the 'info' of another worker for the\n//                                                  same file (then the file is not scanned again)\n//   { cmd: 'seek', job, t, from }               -> 'frame' for each frame from .. t, then 'done'\n//   { cmd: 'play', job, from, to }              -> 'frame' for each frame from .. to, then 'done'\n//   { cmd: 'thumbs', job, count, width }        -> 'thumb' { i, index, bitmap } for each, then 'done'\n//   { cmd: 'stop' }                             cancel the job in progress\n//   { cmd: 'ack' }                              the page closed one frame\n// 'frame': { job, index, frame (VideoFrame, transferred), warm (true: before t) }.\n\n\n\n\nconst MAX_IN_FLIGHT = 4; // frames at the page, not given back yet\nconst MAX_QUEUE = 6; // samples in the decoder queue\n\nconst W = {\n  file: null,\n  d: null,\n  tl: null,\n  job: 0, // the job that runs; a new job or 'stop' changes it\n  inFlight: 0,\n  wake: null,\n};\n\nconst poke = () => {\n  if (W.wake) {\n    const f = W.wake;\n    W.wake = null;\n    f();\n  }\n};\nconst wait = () => new Promise((r) => (W.wake = r));\nconst post = (m, tr) => self.postMessage(m, tr || []);\n\n// Read the samples in runs of up to 4 MB that are next to each other in the file.\nclass SampleReader {\n  constructor(file, samples) {\n    this.file = file;\n    this.S = samples;\n    this.buf = null;\n    this.from = 0;\n    this.to = 0;\n  }\n\n  async read(i) {\n    const s = this.S[i];\n    if (!this.buf || s.offset < this.from || s.offset + s.size > this.to) {\n      let to = s.offset + s.size;\n      for (let j = i + 1; j < this.S.length && this.S[j].offset === to && to - s.offset < 4194304; j++) to += this.S[j].size;\n      this.buf = new Uint8Array(await this.file.slice(s.offset, to).arrayBuffer());\n      this.from = s.offset;\n      this.to = to;\n    }\n    return this.buf.subarray(s.offset - this.from, s.offset - this.from + s.size);\n  }\n}\n\n// Decode the segments of a job. want(index) -> true for a frame to give to deliver(index, frame).\n// deliver can wait (back-pressure). Returns false when the job was cancelled.\nasync function decodeSegments(job, segments, want, deliver) {\n  const S = W.tl.samples;\n  const reader = new SampleReader(W.file, S);\n  const out = [];\n  let failure = null;\n  const dec = new VideoDecoder({\n    output: (f) => {\n      out.push(f);\n      poke();\n    },\n    error: (e) => {\n      failure = e;\n      poke();\n    },\n  });\n  dec.addEventListener('dequeue', poke);\n  const live = () => job === W.job;\n  // Give or close the decoded frames.\n  const drain = async () => {\n    while (out.length) {\n      const f = out.shift();\n      const t = W.tl.indexOfUs.get(f.timestamp);\n      if (t === undefined || !want(t) || !live()) {\n        f.close();\n        continue;\n      }\n      await deliver(t, f);\n    }\n  };\n  try {\n    for (const seg of segments) {\n      if (!live()) return false;\n      if (dec.state !== 'configured') dec.configure(decoderConfig(W.d));\n      for (let i = seg.start; i <= seg.end; i++) {\n        while (live() && !failure && (dec.decodeQueueSize >= MAX_QUEUE || out.length)) {\n          if (out.length) await drain();\n          else await wait();\n        }\n        if (failure) throw failure;\n        if (!live()) return false;\n        const s = S[i];\n        dec.decode(new EncodedVideoChunk({ type: i === seg.start ? 'key' : 'delta', timestamp: s.us, data: await reader.read(i) }));\n      }\n      // The flush gives the last frames (in display order); then the next segment starts at a sync sample.\n      const flushed = dec.flush().then(() => 'ok', (e) => e);\n      let done = false;\n      flushed.then(() => {\n        done = true;\n        poke();\n      });\n      while (!done && live() && !failure) {\n        if (out.length) await drain();\n        else await wait();\n      }\n      if (!live()) return false;\n      const r = await flushed;\n      if (r !== 'ok') throw r;\n      await drain();\n      if (failure) throw failure;\n    }\n    return live();\n  } finally {\n    for (const f of out) f.close();\n    try {\n      dec.close();\n    } catch { /* closed */ }\n  }\n}\n\n// Wait until the page has fewer than MAX_IN_FLIGHT frames, then send the frame.\nasync function sendFrame(job, t, frame, warm) {\n  while (W.inFlight >= MAX_IN_FLIGHT && job === W.job) await wait();\n  if (job !== W.job) {\n    frame.close();\n    return;\n  }\n  W.inFlight++;\n  post({ cmd: 'frame', job, index: t, warm, frame }, [frame]);\n}\n\n// The clean sync samples (IDR): seeks start only there. The first sample is always one. The head of\n// each sync sample is read (H.264 / HEVC only), some reads at a time: one read after the other is\n// slow for a long file, most of all through the content provider of a picked file on Android.\nasync function cleanKeys(file, d, keys) {\n  if (!/^(avc[13]|hvc1|hev1)\\./.test(d.codec) || !d.description) return keys.slice();\n  const clean = [];\n  const BATCH = 16;\n  for (let i = 0; i < keys.length; i += BATCH) {\n    const part = keys.slice(i, i + BATCH);\n    const heads = await Promise.all(part.map((k) => {\n      const s = d.samples[k];\n      return file.slice(s.offset, s.offset + Math.min(s.size, 4096)).arrayBuffer();\n    }));\n    heads.forEach((h, j) => {\n      if (!clean.length || isCleanStart(d, new Uint8Array(h))) clean.push(part[j]);\n    });\n  }\n  return clean;\n}\n\nasync function open(file, hint) {\n  const d = await demuxMp4(file);\n  if (!d) return post({ cmd: 'error', message: 'Only MP4 and MOV files are supported.' });\n  let ok = false;\n  try {\n    ok = typeof VideoDecoder === 'function' && (await VideoDecoder.isConfigSupported(decoderConfig(d))).supported;\n  } catch {\n    ok = false;\n  }\n  if (!ok) return post({ cmd: 'error', message: `This browser cannot decode this file (codec: ${d.codec}).` });\n  const tl = buildTimeline(d);\n  if (!tl.frames.length) return post({ cmd: 'error', message: 'This file has no video frames.' });\n  // A hint from another worker of the same file is used when it fits this file (sync samples only).\n  const isKey = new Set(tl.keys);\n  const hinted = Array.isArray(hint) && hint.length && hint[0] === tl.keys[0] && hint.every((k) => isKey.has(k));\n  const clean = hinted ? hint.slice() : await cleanKeys(file, d, tl.keys);\n  tl.keys = clean;\n  const cleanSet = new Set(clean);\n  Object.assign(W, { file, d, tl });\n  const a = d.audio;\n  post({\n    cmd: 'info',\n    name: file.name,\n    codec: d.codec,\n    rotation: d.rotation,\n    codedWidth: d.codedWidth,\n    codedHeight: d.codedHeight,\n    ...displaySize(d),\n    fps: tl.fps,\n    durationUs: tl.durationUs,\n    times: tl.frames.map((f) => f.us),\n    frameSamples: tl.frames.map((f) => f.sample),\n    keyFrames: tl.frames.map((f, t) => (cleanSet.has(f.sample) ? t : -1)).filter((t) => t >= 0),\n    cleanKeys: clean,\n    audio: a ? { codec: a.codec, channels: a.channels, sampleRate: a.sampleRate, durationUs: a.durationUs } : null,\n  });\n}\n\nasync function seek(m) {\n  const n = W.tl.frames.length;\n  const t = Math.max(0, Math.min(n - 1, m.t));\n  // ranges (perfect loop): [[a, b], ...] of frames to decode (else from .. t). allWarm: no frame\n  // is the one to show (the page renders it after 'done').\n  const ranges = m.ranges || [[Math.max(0, Math.min(t, m.from ?? t - (m.depth || 0))), t]];\n  const set = new Set();\n  for (const [a, b] of ranges) for (let i = Math.max(0, a); i <= Math.min(n - 1, b); i++) set.add(i);\n  const list = [...set].sort((x, y) => x - y);\n  const ok = await decodeSegments(m.job, planSegments(W.tl, list), (i) => set.has(i), (i, f) => sendFrame(m.job, i, f, m.allWarm || i !== t));\n  if (ok) post({ cmd: 'done', job: m.job });\n}\n\nasync function play(m) {\n  const n = W.tl.frames.length;\n  const from = Math.max(0, Math.min(n - 1, m.from));\n  const to = Math.max(from, Math.min(n - 1, m.to ?? n - 1));\n  // One segment: from the sync sample of 'from' to the last sample that 'to' needs.\n  const seg = planSegments(W.tl, [from])[0];\n  let end = seg.end;\n  for (let i = from; i <= to; i++) end = Math.max(end, W.tl.frames[i].sample);\n  seg.end = end;\n  const ok = await decodeSegments(m.job, [seg], (i) => i >= from && i <= to, (i, f) => sendFrame(m.job, i, f, false));\n  if (ok) post({ cmd: 'done', job: m.job });\n}\n\nasync function thumbs(m) {\n  if (typeof OffscreenCanvas === 'undefined') return post({ cmd: 'done', job: m.job });\n  const list = thumbIndices(W.tl.frames.length, m.count || 50);\n  const { width: dw, height: dh } = displaySize(W.d);\n  const w = m.width || 160;\n  const h = Math.max(1, Math.round((w * dh) / dw));\n  const canvas = new OffscreenCanvas(w, h);\n  const ctx = canvas.getContext('2d');\n  const pos = new Map(list.map((t, i) => [t, i]));\n  const ok = await decodeSegments(m.job, planSegments(W.tl, list), (t) => pos.has(t), async (t, f) => {\n    const c = turnedCrop(W.d.rotation, f.displayWidth, f.displayHeight, { sx: 0, sy: 0, sw: W.d.rotation % 180 ? f.displayHeight : f.displayWidth, sh: W.d.rotation % 180 ? f.displayWidth : f.displayHeight }, w, h);\n    ctx.setTransform(...c.m);\n    ctx.drawImage(f, c.sx, c.sy, c.sw, c.sh, 0, 0, c.dw, c.dh);\n    f.close();\n    const bitmap = canvas.transferToImageBitmap();\n    post({ cmd: 'thumb', job: m.job, i: pos.get(t), index: t, bitmap }, [bitmap]);\n  });\n  if (ok) post({ cmd: 'done', job: m.job });\n}\n\n// The jobs run one at a time. A new job cancels the one in progress (plan §6.2).\nlet chain = Promise.resolve();\nconst runJob = (fn, m) => {\n  W.job = m.job;\n  poke();\n  chain = chain.then(() => (m.job === W.job ? fn(m) : null)).catch((e) => {\n    if (m.job === W.job) post({ cmd: 'error', job: m.job, message: String(e && e.message ? e.message : e) });\n  });\n};\n\nself.onmessage = (e) => {\n  const m = e.data;\n  if (m.cmd === 'ack') {\n    W.inFlight = Math.max(0, W.inFlight - 1);\n    poke();\n  } else if (m.cmd === 'stop') {\n    W.job = -1;\n    poke();\n  } else if (m.cmd === 'open') {\n    W.job = -1;\n    poke();\n    chain = chain.then(() => open(m.file, m.keys)).catch((err) => post({ cmd: 'error', message: String(err && err.message ? err.message : err) }));\n  } else if (m.cmd === 'seek') runJob(seek, m);\n  else if (m.cmd === 'play') runJob(play, m);\n  else if (m.cmd === 'thumbs') runJob(thumbs, m);\n};\n\nreturn {  };\n})();\n";
@@ -16258,6 +16498,7 @@ function setMuted(m) {
 // The state of the page ('start', 'open', 'unsupported'). The example animations of the start
 // screen run only there.
 let shell = null; // the page around the preview (ui/shell.js)
+let zoom = null; // the zoom slider and its bubble (ui/zoom.js)
 let camera = null;
 let firstOpen = true; // the first file opens in ASCII mode (plan neofx-plan-ui-rework.md §3)
 function setState(state) {
@@ -16746,6 +16987,7 @@ async function openStill(file) {
 // (plan neofx-plan-ui-rework.md §3; window.neofx.keepMode: the tests keep the saved mode).
 function opened(info) {
   shell.setAspect(info.width, info.height);
+  if (zoom) zoom.reset();
   if (firstOpen && !window.neofx.keepMode && settings.mode !== 'ascii') {
     settings.mode = 'ascii';
     saveLocal();
@@ -16856,7 +17098,9 @@ function paintAscii(index = asciiIndex, pic = null) {
   asciiIndex = index;
   const T = player.info.times;
   const t = (T[Math.min(index, T.length - 1)] - T[0]) / 1e6;
-  return ascii.paint(sizeAscii(), t);
+  const r = ascii.paint(sizeAscii(), t);
+  if (zoom) zoom.thumb(true);
+  return r;
 }
 
 // A setting of ASCII mode changed (an undo step and the save are done in change()).
@@ -17502,6 +17746,7 @@ function makeGpu(canvas) {
   const forceMain = /[?&]gpu=main\b/.test(location.search) || isIOS(navigator.userAgent, navigator.maxTouchPoints);
   const g = new GpuClient(canvas, GPU_WORKER, platform.offscreen && !forceMain, kernels);
   g.onLost = () => restartGpu();
+  g.onDrawn = () => zoom && settings.mode !== 'ascii' && zoom.thumb(!(player && player.playing));
   return g;
 }
 
@@ -17629,7 +17874,8 @@ function openBench() {
 async function start() {
   document.title = `neofx ${VERSION}`;
   const p = (platform = await checkPlatform());
-  window.neofx = { version: VERSION, platform: p };
+  window.neofx = {
+    get zoom() { return zoom; }, version: VERSION, platform: p };
   if (!p.ok) {
     setState('unsupported');
     showMessage(p.fatal);
@@ -17638,6 +17884,15 @@ async function start() {
   if (p.notes.length) showMessage(p.notes.join(' '));
   preview = new Preview($('view'), $('preview'));
   preview.extra = [$('asciiView')];
+  zoom = initZoom(preview, {
+    // The canvas the bubble copies; draw the frame again (the main-thread engine cannot be read later).
+    source: () => $(settings.mode === 'ascii' ? 'asciiView' : 'view'),
+    readLater: () => !!(gpu && gpu.mode === 'worker'),
+    redraw: () => {
+      if (settings.mode === 'ascii') paintAscii();
+      else if (gpu && player && player.info && !player.playing && !player.busy && player.vcur >= 0) quiet(gpu.call({ cmd: 'render', index: player.vcur }));
+    },
+  });
   // The WebAssembly codec of the mosh, compiled once (the workers get it); null: JavaScript.
   kernels = await compileKernels();
   gpu = makeGpu($('view'));

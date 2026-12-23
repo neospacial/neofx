@@ -143,6 +143,58 @@ export const tests = [
     },
   },
   {
+    name: 'zoom: the slider at the right end of the transport; out (the preview lower, black at the sides), in (the bubble with the frame; drag its window to move the view; drag its bar to move it); a double click: 100 %',
+    timeout: 120000,
+    async fn() {
+      if (!chromium || !hasFfmpeg()) return console.log('      (skipped: no Playwright or FFmpeg)');
+      const f = clips();
+      await withPage(async (page) => {
+        await openWait(page, f['video.mp4']);
+        const R = (sel) => page.evaluate((sel) => { const r = document.querySelector(sel).getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, r: r.right, b: r.bottom }; }, sel);
+        const tr = await R('#transport'), sl = await R('#zoomSlider');
+        assert(Math.abs(tr.r - sl.r) < 16, `the slider at the right end ${JSON.stringify([tr, sl])}`);
+        const set = (v) => page.evaluate((v) => { const s = document.getElementById('zoomSlider'); s.value = v; s.dispatchEvent(new Event('input')); }, v);
+        const full = await R('#preview');
+        await set(-100);
+        const out = { pv: await R('#preview'), v: await R('#view'), nav: await page.evaluate(() => document.getElementById('zoomNav').hidden) };
+        assert(Math.abs(out.pv.h - full.h * 0.25) < 2 && Math.abs(out.v.w - full.w * 0.25) < 2 && Math.abs(out.v.x - full.w * 0.375) < 2 && out.nav, `zoomed out ${JSON.stringify(out)}`);
+        await set(50);
+        const zin = { pv: await R('#preview'), v: await R('#view'), nav: await page.evaluate(() => document.getElementById('zoomNav').hidden) };
+        assert(Math.abs(zin.pv.h - full.h) < 2 && zin.v.w > full.w * 2.5 && !zin.nav, `zoomed in ${JSON.stringify(zin)}`);
+        // The bubble shows the frame: after a seek, its thumbnail follows (testsrc2: bright colours).
+        const lum = () => page.evaluate(() => { const c = document.querySelector('#zoomNav .thumb'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let t = 0; for (let i = 0; i < d.length; i += 4) t += d[i] + d[i + 1] + d[i + 2]; return t / (d.length / 4); });
+        await page.evaluate(() => window.neofx.player.seek(40));
+        await page.waitForTimeout(500);
+        const t40 = await lum();
+        await page.evaluate(() => window.neofx.player.seek(2));
+        await page.waitForTimeout(500);
+        const t2 = await lum();
+        assert(t40 > 100 && Math.abs(t40 - t2) > 20, `the thumbnail shows the frame and follows a seek: ${t40} -> ${t2}`);
+        // Drag the window of the bubble to its bottom-left corner: the view moves there.
+        const w = await R('#zoomNav .win'), pic = await R('#zoomNav .pic');
+        await page.mouse.move(w.x + w.w / 2, w.y + w.h / 2);
+        await page.mouse.down();
+        await page.mouse.move(pic.x, pic.b, { steps: 4 });
+        await page.mouse.up();
+        const v = await page.evaluate(() => window.neofx.preview.visible());
+        assert(v[0] < 0.01 && v[1] + v[3] > 0.99, `the view at the bottom left ${v}`);
+        // Drag the bar: the bubble moves; the view does not.
+        const g = await R('#zoomNav .grip'), n0 = await R('#zoomNav');
+        await page.mouse.move(g.x + g.w / 2, g.y + g.h / 2);
+        await page.mouse.down();
+        await page.mouse.move(g.x + g.w / 2 - 200, g.y + g.h / 2 + 50, { steps: 4 });
+        await page.mouse.up();
+        const n1 = await R('#zoomNav'), v2 = await page.evaluate(() => window.neofx.preview.visible());
+        assert(Math.abs(n1.x - (n0.x - 200)) < 2 && Math.abs(n1.y - (n0.y + 50)) < 2 && v2.join() === v.join(), `the bubble moved ${JSON.stringify([n0, n1])}`);
+        // A double click on the slider: 100 %, the bubble hides.
+        await page.dblclick('#zoomSlider');
+        const r = await page.evaluate(() => [window.neofx.preview.zoom, document.getElementById('zoomSlider').value, document.getElementById('zoomNav').hidden]);
+        const back = await R('#view');
+        assert(r[0] === 1 && r[1] === '0' && r[2] && Math.abs(back.w - full.w) < 1 && Math.abs(back.x) < 1, `reset ${JSON.stringify([r, back])}`);
+      });
+    },
+  },
+  {
     name: 'leaks: repeated opens (video, audio, picture, both), mode switches, presets and exports: DOM nodes, listeners, workers, object URLs and image bitmaps do not grow',
     timeout: 300000,
     async fn() {

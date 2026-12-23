@@ -129,7 +129,7 @@ body.drag #addBtn{outline:2px solid var(--accent);outline-offset:6px}
 #app{display:flex;flex-direction:column;min-height:var(--vh)}
 #stage{position:relative}
 /* the preview: the full width; its height follows the shape of the video (no zoom, no bars) */
-#preview{position:relative;width:100%;height:calc(100vw * var(--ar));min-height:120px;
+#preview{position:relative;width:100%;height:calc(100vw * var(--ar) * var(--pz,1));min-height:60px;
   overflow:hidden;background:#000;touch-action:pan-y}
 #view,#asciiView{position:absolute;transform-origin:0 0}
 #view{image-rendering:auto}
@@ -166,6 +166,17 @@ body.drag #addBtn{outline:2px solid var(--accent);outline-offset:6px}
 body:not([data-mode="timemap"]) #viewBar [data-view="map"]{display:none}
 body.noVideo #viewBar{display:none}
 #muteBtn{min-width:40px;padding:0 8px;display:inline-flex;align-items:center;justify-content:center;flex:none}
+#zoomSlider{flex:0 0 96px;width:96px}
+@media (max-width:719px){#zoomSlider{flex-basis:78px;width:78px}}
+/* the bubble of the zoom: the whole picture, the part in view as a white window */
+#zoomNav{position:absolute;z-index:6;background:rgba(10,11,13,.42);border:1px solid rgba(255,255,255,.55);border-radius:10px;
+  padding:0 6px 6px;box-shadow:0 6px 18px rgba(0,0,0,.45);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);touch-action:none;user-select:none;-webkit-user-select:none}
+#zoomNav[hidden]{display:none}
+#zoomNav .grip{height:16px;cursor:grab;display:flex;align-items:center;justify-content:center}
+#zoomNav .grip::before{content:"";width:28px;height:3px;border-radius:2px;background:rgba(255,255,255,.6)}
+#zoomNav .pic{position:relative;border-radius:4px;background:rgba(255,255,255,.08);outline:1px solid rgba(255,255,255,.25);cursor:move;overflow:hidden}
+#zoomNav .thumb{position:absolute;inset:0;width:100%;height:100%;opacity:.85}
+#zoomNav .win{position:absolute;border:2px solid #fff;border-radius:3px;background:rgba(255,255,255,.18);box-shadow:0 0 0 9999px rgba(0,0,0,.28);pointer-events:none}
 #status.warn{color:var(--warn)}
 /* Tablets: the timeline gets its own row. */
 @media (max-width:1023px){
@@ -238,14 +249,14 @@ body.noVideo #viewBar{display:none}
 .setting{display:grid;grid-template-columns:minmax(84px,34%) 1fr 58px 12px;align-items:center;gap:8px;padding:5px 0}
 .setting label,.exportRow{font-size:9.5px;letter-spacing:.14em;font-weight:700;text-transform:uppercase;color:#e6eaf0;text-shadow:0 1px 1px rgba(0,0,0,.6);user-select:none;overflow:hidden;text-overflow:ellipsis}
 .setting.default label{color:#fff}
-.setting input[type=range],.asciiBody input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:22px;background:transparent;cursor:pointer;margin:0}
-.setting input[type=range]::-webkit-slider-runnable-track,.asciiBody input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;
+.setting input[type=range],#zoomSlider,.asciiBody input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:22px;background:transparent;cursor:pointer;margin:0}
+.setting input[type=range]::-webkit-slider-runnable-track,#zoomSlider::-webkit-slider-runnable-track,.asciiBody input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;
   background:linear-gradient(to right,transparent calc(var(--def,-10%) - 1px),rgba(255,255,255,.55) 0,rgba(255,255,255,.55) calc(var(--def,-10%) + 1px),transparent 0),linear-gradient(180deg,#13161a,#333840);
   box-shadow:inset 0 2px 3px rgba(0,0,0,.85),0 1px 0 rgba(255,255,255,.15)}
-.setting input[type=range]::-moz-range-track,.asciiBody input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:linear-gradient(180deg,#13161a,#333840);box-shadow:inset 0 2px 3px rgba(0,0,0,.85),0 1px 0 rgba(255,255,255,.15)}
-.setting input[type=range]::-webkit-slider-thumb,.asciiBody input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:17px;height:17px;border-radius:50%;margin-top:-5.5px;
+.setting input[type=range]::-moz-range-track,#zoomSlider::-moz-range-track,.asciiBody input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:linear-gradient(180deg,#13161a,#333840);box-shadow:inset 0 2px 3px rgba(0,0,0,.85),0 1px 0 rgba(255,255,255,.15)}
+.setting input[type=range]::-webkit-slider-thumb,#zoomSlider::-webkit-slider-thumb,.asciiBody input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:17px;height:17px;border-radius:50%;margin-top:-5.5px;
   background:linear-gradient(180deg,#f4f6f9 0%,#ccd1d8 46%,#8d939b 100%);border:1px solid #202327;box-shadow:0 2px 3px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.9)}
-.setting input[type=range]::-moz-range-thumb,.asciiBody input[type=range]::-moz-range-thumb{width:17px;height:17px;border-radius:50%;
+.setting input[type=range]::-moz-range-thumb,#zoomSlider::-moz-range-thumb,.asciiBody input[type=range]::-moz-range-thumb{width:17px;height:17px;border-radius:50%;
   background:linear-gradient(180deg,#f4f6f9 0%,#ccd1d8 46%,#8d939b 100%);border:1px solid #202327;box-shadow:0 2px 3px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.9)}
 .setting input[type=number],.setting select,.asciiBody select,.asciiBody input[type=text],.exportRow select,.exportRow input,#panel label.res select{
   width:100%;min-width:0;font:inherit;font-size:11px;font-weight:600;color:#e9edf2;padding:5px 6px;min-height:30px;
@@ -382,4 +393,5 @@ a.button{display:inline-flex;align-items:center;text-decoration:none}
   #muteBtn{order:1}
   #transport .strip{order:2}
   #transport [data-act="loop"],#viewBar{order:3}
+  #zoomSlider{order:4}
 }

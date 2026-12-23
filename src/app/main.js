@@ -23,6 +23,7 @@ import { rng, randomizeSection } from './random.js';
 import { PRESETS, PRESET_GROUPS, presetGroup, applyPreset, presetFile, parsePresetFile, dataUrlBlob, merge } from './presets.js';
 import { initLayout } from './ui/layout.js';
 import { initShell } from './ui/shell.js';
+import { initZoom } from './ui/zoom.js';
 import { Idle } from './ui/idle.js';
 import { Camera } from './camera.js';
 import { runBench } from './bench.js';
@@ -124,6 +125,7 @@ function setMuted(m) {
 // The state of the page ('start', 'open', 'unsupported'). The example animations of the start
 // screen run only there.
 let shell = null; // the page around the preview (ui/shell.js)
+let zoom = null; // the zoom slider and its bubble (ui/zoom.js)
 let camera = null;
 let firstOpen = true; // the first file opens in ASCII mode (plan neofx-plan-ui-rework.md §3)
 function setState(state) {
@@ -612,6 +614,7 @@ async function openStill(file) {
 // (plan neofx-plan-ui-rework.md §3; window.neofx.keepMode: the tests keep the saved mode).
 function opened(info) {
   shell.setAspect(info.width, info.height);
+  if (zoom) zoom.reset();
   if (firstOpen && !window.neofx.keepMode && settings.mode !== 'ascii') {
     settings.mode = 'ascii';
     saveLocal();
@@ -722,7 +725,9 @@ function paintAscii(index = asciiIndex, pic = null) {
   asciiIndex = index;
   const T = player.info.times;
   const t = (T[Math.min(index, T.length - 1)] - T[0]) / 1e6;
-  return ascii.paint(sizeAscii(), t);
+  const r = ascii.paint(sizeAscii(), t);
+  if (zoom) zoom.thumb(true);
+  return r;
 }
 
 // A setting of ASCII mode changed (an undo step and the save are done in change()).
@@ -1368,6 +1373,7 @@ function makeGpu(canvas) {
   const forceMain = /[?&]gpu=main\b/.test(location.search) || isIOS(navigator.userAgent, navigator.maxTouchPoints);
   const g = new GpuClient(canvas, GPU_WORKER, platform.offscreen && !forceMain, kernels);
   g.onLost = () => restartGpu();
+  g.onDrawn = () => zoom && settings.mode !== 'ascii' && zoom.thumb(!(player && player.playing));
   return g;
 }
 
@@ -1495,7 +1501,8 @@ function openBench() {
 async function start() {
   document.title = `neofx ${VERSION}`;
   const p = (platform = await checkPlatform());
-  window.neofx = { version: VERSION, platform: p };
+  window.neofx = {
+    get zoom() { return zoom; }, version: VERSION, platform: p };
   if (!p.ok) {
     setState('unsupported');
     showMessage(p.fatal);
@@ -1504,6 +1511,15 @@ async function start() {
   if (p.notes.length) showMessage(p.notes.join(' '));
   preview = new Preview($('view'), $('preview'));
   preview.extra = [$('asciiView')];
+  zoom = initZoom(preview, {
+    // The canvas the bubble copies; draw the frame again (the main-thread engine cannot be read later).
+    source: () => $(settings.mode === 'ascii' ? 'asciiView' : 'view'),
+    readLater: () => !!(gpu && gpu.mode === 'worker'),
+    redraw: () => {
+      if (settings.mode === 'ascii') paintAscii();
+      else if (gpu && player && player.info && !player.playing && !player.busy && player.vcur >= 0) quiet(gpu.call({ cmd: 'render', index: player.vcur }));
+    },
+  });
   // The WebAssembly codec of the mosh, compiled once (the workers get it); null: JavaScript.
   kernels = await compileKernels();
   gpu = makeGpu($('view'));
