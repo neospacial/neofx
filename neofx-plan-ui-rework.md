@@ -192,6 +192,9 @@ picture** (PNG).
    On phones, buttons are 44 px; the transport drops frame step (keys still do it).
 4. **Cleanup**: remove the old top bar, inspector, view bar; README and plan; full suite + screenshots
    at phone, tablet, desktop.
+   *Done (phase 4):* the old start screen module and unused styles removed (the top bar, side
+   inspector and view strip went with phase 3); README rewritten for the three modes, the sources,
+   the camera and the export sheet; on tablets (720–1023 px) the timeline takes its own row.
 
 Each phase is committed and tested on its own.
 
