@@ -11,7 +11,7 @@ import path from 'node:path';
 import { assert, hasFfmpeg, OUT_DIR, run, probe } from './lib/util.mjs';
 import { launch, open } from './playback.test.mjs';
 import { AsciiMode, analyse } from '../src/ascii/ascii.js';
-import { Grid } from '../src/ascii/neoascii.js';
+import { Grid, Shared } from '../src/ascii/neoascii.js';
 
 let chromium = null;
 try {
@@ -86,6 +86,42 @@ export const tests = [
       }
       console.log(`      | ${same.length} of ${ran.length} audio styles the same after different histories`);
       assert(ran.length === 9 && same.length === 9, `audio styles: ${same.join(',')} of ${ran.join(',')}`);
+    },
+  },
+  {
+    name: 'ASCII engine (Node): the grid is the same at 640x360 and 1920x1080; every slider at both ends gives finite levels',
+    async fn() {
+      const sr = 22050, n = sr * 3, mono = new Float32Array(n);
+      for (let i = 0; i < n; i++) mono[i] = Math.sin(i * 0.05) * (i % 7000 < 1500 ? 1 : 0.3);
+      const A = new AsciiMode();
+      A.setSources({ table: await analyse(mono, sr) });
+      const flat = (r) => JSON.stringify([Array.from(r.lv.lev), Array.from(r.lv.shade)]);
+      let diff = 0, bad = [], checked = 0;
+      const ranges = [...Shared.GRID_ITEMS, ...Shared.WARP_ITEMS, ...Shared.TABS.flatMap((t) => t.items)].filter((d) => d.t === 'range');
+      for (const st of A.styles().filter((s) => s.ok)) {
+        A.setStyle(st.id);
+        const g1 = flat(A.build(1.5, 640, 360)), c1 = Grid.get().cols;
+        const g2 = flat(A.build(1.5, 1920, 1080)), c2 = Grid.get().cols;
+        if (g1 !== g2 || c1 !== c2) diff++;
+        const own = A.cur().params.map((p) => ({ k: p.key, min: p.min, max: p.max, own: true }));
+        for (const d of [...own, ...ranges]) {
+          const store = d.own ? A.curValues() : A.V;
+          const keep = store[d.k];
+          for (const v of [d.min, d.max]) {
+            store[d.k] = v;
+            A.merge();
+            const r = A.build(1.2, 960, 540);
+            checked++;
+            const okv = (a) => a.every((x) => Number.isFinite(x));
+            if (!r || !okv(Array.from(r.lv.lev)) || !okv(Array.from(r.lv.shade)) || !Number.isFinite(r.pulse)) bad.push(`${st.id}.${d.k}=${v}`);
+          }
+          store[d.k] = keep;
+          A.merge();
+        }
+      }
+      console.log(`      | ${A.styles().filter((s) => s.ok).length} styles: ${diff} differ between 640x360 and 1920x1080; ${checked} slider ends, ${bad.length} not finite`);
+      assert(diff === 0, `${diff} styles differ with the size`);
+      assert(!bad.length, `not finite: ${bad.slice(0, 8).join(', ')}`);
     },
   },
   {
