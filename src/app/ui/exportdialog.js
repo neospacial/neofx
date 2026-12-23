@@ -69,8 +69,6 @@ export class ExportDialog {
     mbps.parentElement.hidden = true;
     quality.addEventListener('change', () => (mbps.parentElement.hidden = quality.value !== 'custom'));
     const keyint = row('Keyframe interval (s)', el('input', { type: 'number', name: 'keyint', min: 1, max: 10, step: 1, value: 2 }));
-    const range = this.app.range();
-    const rangeSel = row('Range', sel('range', [['full', 'Full'], ...(range ? [['inout', `In – Out (frames ${range[0]} – ${range[1]})`]] : [])], 'full'));
     // ASCII with no video: the frame rate of the clock (24 / 30 / 60).
     const clock = !!info.clock;
     const fpsSel = clock ? row('Frame rate', sel('fps', [['24', '24 fps'], ['30', '30 fps'], ['60', '60 fps']], String(Math.round(info.fps)))) : null;
@@ -90,11 +88,11 @@ export class ExportDialog {
       warn.textContent = this.app.check(s.width, s.height);
       go.disabled = !!warn.textContent;
       const fps = fpsSel ? Number(fpsSel.value) : info.fps;
-      const [a, b] = rangeSel.value === 'inout' && range ? range : [0, info.times.length - 1];
+      const [a, b] = [0, info.times.length - 1];
       const n = fpsSel ? Math.round(((b - a + 1) / info.fps) * fps) : b - a + 1;
       what.textContent = `MP4 · H.264 ${s.width}×${s.height} · ${fps.toFixed(fps % 1 ? 2 : 0)} fps · ${n} frames · ${audio.value === 'copy' && snd ? `AAC sound (${snd.how || 'copied'})` : 'no sound'}`;
     };
-    for (const x of [rangeSel, audio, fpsSel]) if (x) x.addEventListener('change', check);
+    for (const x of [audio, fpsSel]) if (x) x.addEventListener('change', check);
     const prog = el('div', { className: 'exportProgress', hidden: true });
     const bar = el('div', { className: 'bar' });
     const text = el('p', { className: 'exportText' });
@@ -123,7 +121,7 @@ export class ExportDialog {
       prog.classList.add('busy');
       text.textContent = 'Preparing…';
       const s = size();
-      let r0 = rangeSel.value === 'inout' && range ? range : [0, info.times.length - 1];
+      let r0 = [0, info.times.length - 1];
       // A new frame rate for the clock: the clock again at that rate (the range in seconds stays).
       if (fpsSel && Number(fpsSel.value) !== info.fps && this.app.setFps) {
         const k = Number(fpsSel.value) / info.fps;

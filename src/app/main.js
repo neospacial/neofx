@@ -896,8 +896,6 @@ function keys(e) {
   else if (k === 'ArrowRight') P.step(e.shiftKey ? 10 : 1);
   else if (k === 'Home') P.seek(0);
   else if (k === 'End') P.seek(P.frameCount - 1);
-  else if (k === 'i' || k === 'I') timeline.setIn();
-  else if (k === 'o' || k === 'O') timeline.setOut();
   else if ((k === 'e' || k === 'E') && (e.ctrlKey || e.metaKey)) openExport();
   else if ((k === 'z' || k === 'Z') && (e.ctrlKey || e.metaKey)) (e.shiftKey ? redo() : undo());
   else if ((k === 'y' || k === 'Y') && (e.ctrlKey || e.metaKey)) redo();
@@ -1617,7 +1615,6 @@ async function start() {
   }).observe($('preview'));
   window.addEventListener('resize', () => Idle.resize());
   document.addEventListener('visibilitychange', () => Idle.visibility());
-  timeline.onRange = () => syncWrap();
   preview.onChange = () => {
     handles.update();
     viewChanged();
@@ -1633,7 +1630,6 @@ async function start() {
     exportDialog = new ExportDialog($('exportDialog'), {
     info: () => player.info,
     file: () => currentFile || { name: (stillSrc || audioSrc || { name: 'neofx' }).name },
-    range: () => (player.inPoint !== null || player.outPoint !== null ? player.range() : null),
     hasAudio: () => !!exportSound(),
     sound: exportSound,
     stillOnly: () => !currentFile && !!stillSrc && !audioSrc,

@@ -21,17 +21,15 @@ export class Timeline {
     this.ctx = this.strip.getContext('2d');
     const P = player;
     const on = (sel, fn) => this.$(sel).addEventListener('click', fn);
-    on('[data-act=first]', () => P.seek(P.range()[0] === P.current ? 0 : P.range()[0]));
+    on('[data-act=first]', () => P.seek(0));
     on('[data-act=prev]', () => P.step(-1));
     on('[data-act=play]', () => P.toggle());
     on('[data-act=next]', () => P.step(1));
-    on('[data-act=last]', () => P.seek(P.range()[1] === P.current ? P.frameCount - 1 : P.range()[1]));
+    on('[data-act=last]', () => P.seek(P.frameCount - 1));
     on('[data-act=loop]', () => {
       P.loop = !P.loop;
       this.update();
     });
-    if (this.$('[data-act=in]')) on('[data-act=in]', () => this.setIn());
-    if (this.$('[data-act=out]')) on('[data-act=out]', () => this.setOut());
     // Scrub: pointer down and move on the strip.
     let drag = false;
     const scrub = (e) => {
@@ -57,20 +55,6 @@ export class Timeline {
       this.size = [r.width, r.height];
       this.draw();
     }).observe(this.strip);
-  }
-
-  setIn() {
-    const P = this.player;
-    P.inPoint = P.inPoint === P.current ? null : P.current;
-    this.update();
-    if (this.onRange) this.onRange();
-  }
-
-  setOut() {
-    const P = this.player;
-    P.outPoint = P.outPoint === P.current ? null : P.current;
-    this.update();
-    if (this.onRange) this.onRange();
   }
 
   // A new file: the thumbnails of the old one are closed (an ImageBitmap holds memory, on the GPU
@@ -111,10 +95,6 @@ export class Timeline {
     const E = this.els || (this.els = { loop: this.$('[data-act=loop]'), time: this.$('.time'), frame: this.$('.frame') });
     E.loop.classList.toggle('on', P.loop);
     E.loop.setAttribute('aria-pressed', String(!!P.loop));
-    if (!E.inB) E.inB = this.$('[data-act=in]') || { classList: { toggle() {} } };
-    if (!E.outB) E.outB = this.$('[data-act=out]') || { classList: { toggle() {} } };
-    E.inB.classList.toggle('on', P.inPoint !== null);
-    E.outB.classList.toggle('on', P.outPoint !== null);
     E.time.textContent = info ? `${formatTime(info.times[t])} / ${formatTime(info.durationUs)}` : '00:00.00 / 00:00.00';
     E.frame.textContent = info ? `f ${t}` : 'f –';
     this.draw();
@@ -180,15 +160,6 @@ export class Timeline {
     }
     ctx.drawImage(this.cache, 0, 0);
     const x = (t) => (n > 1 ? (t / (n - 1)) * (w - 2 * dpr) + dpr : w / 2);
-    const [a, b] = P.range();
-    if (P.inPoint !== null || P.outPoint !== null) {
-      ctx.fillStyle = 'rgba(0,0,0,.6)';
-      ctx.fillRect(0, 0, x(a), h);
-      ctx.fillRect(x(b), 0, w - x(b), h);
-      ctx.fillStyle = '#fff';
-      ctx.fillRect(x(a) - dpr, 0, 2 * dpr, h);
-      ctx.fillRect(x(b) - dpr, 0, 2 * dpr, h);
-    }
     // The playhead: white with a black edge (it shows on the white waveform too).
     const px = x(Math.max(0, P.current));
     ctx.fillStyle = '#000';

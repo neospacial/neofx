@@ -411,8 +411,9 @@ export const tests = [
         assert((await S(page)).view === 'original', 'hold \\: the original');
         await page.keyboard.up('\\');
         assert((await S(page)).view === 'result', 'release: back');
+        // No In / Out: I does nothing.
         await page.keyboard.press('i');
-        assert((await page.evaluate(() => window.neofx.player.inPoint)) !== null, 'I: In');
+        assert((await page.evaluate(() => window.neofx.player.range().join())) === `0,${await page.evaluate(() => window.neofx.player.frameCount - 1)}`, 'no In / Out range');
         await page.keyboard.press('Control+e');
         await page.waitForSelector('#exportDialog[open]');
         await page.keyboard.press('Escape');

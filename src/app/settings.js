@@ -12,7 +12,7 @@ export const DEFAULTS = {
   view: 'result', // 'result' | 'original' | 'split' | 'map'
   splitPos: 0.5, // the Split view divider (0..1 of the picture)
   // Loop pixels (Time Map and Slit Scan): a pixel that needs a frame before the start of the loop (the
-  // video, or In – Out) shows the frame from the end of the loop, not black: the result loops without
+  // video) shows the frame from the end of the loop, not black: the result loops without
   // a cut. (Was timemap.perfectLoop.)
   loopPixels: false,
   timemap: {

@@ -17,7 +17,7 @@ The app uses only browser APIs (WebCodecs, WebGL2, Web Audio, Workers, WebAssemb
 2. Touch **+** (later: **OPEN**, at the bottom). A sheet offers **Files** (a video, an audio file or a picture; several at once), **Photos** (on a phone or tablet) and **Camera** (where the browser has one). You can also drop files anywhere on the page. A large file can take some seconds: the preview shows "Opening …" until it is ready.
 3. The first file of a page opens in **ASCII**. Change the mode with the **‹ ›** arrows beside the mode name, a swipe on the preview or on the name, **[** and **]**, or Shift + the scroll wheel. Time Map and Slit Scan need a video (a short message says so).
 4. The page is one sheet: the preview and the transport fill the window, and the settings of the mode are below them (scroll down). The panel is as tall as its controls (it does not scroll by itself: the page does), and its tabs are at its end (two rows on a narrow window): **ASCII**: Presets · Style · Grid · Image (with a video) · Glyph · Colour · FX; **Time Map**: Presets · Map · Time · Mosh · Mix · Look; **Slit Scan**: Presets · Line · Time · Shape · Mosh · Mix. The **Preview** resolution is in the last tab. Settings that do not apply are hidden. Double-click (double-tap) a label to reset a setting. On a touch screen, a long press on a slider and then a drag moves the value in fine steps (×0.1).
-5. The transport, under the preview: play, step, the timeline (thumbnails; the waveform of the sound below them, or alone for an audio file), **Loop** (on / off), the views, and the speaker button (mute; the choice stays in the browser). The keys **I** and **O** set an In – Out range (for the loop and the export). A thin bar at the top of the preview shows the analysis progress.
+5. The transport, under the preview: play, step, the timeline (thumbnails; the waveform of the sound below them, or alone for an audio file), **Loop** (on / off), the views, and the speaker button (mute; the choice stays in the browser). Loop and the export always cover the whole video (there are no In / Out ranges). A thin bar at the top of the preview shows the analysis progress.
 6. Touch **EXPORT** for the MP4 file (or, for a picture alone, a PNG).
 
 **Sources**: a video (MP4, MOV), an audio file (anything the browser decodes: M4A, WAV, MP3, FLAC, OGG …) and a picture (PNG, JPEG …). Open a video and an audio file together (or the audio file later) and the audio file replaces the sound of the video in the preview and the export, from frame 0: a longer file is cut at the end of the video, a shorter one ends early. A new video replaces the video or picture; a new audio file replaces the audio file. Without a video only ASCII runs: an audio file runs for its length, a picture for 10 s (or for the length of an audio file opened with it).
@@ -30,11 +30,11 @@ The app uses only browser APIs (WebCodecs, WebGL2, Web Audio, Workers, WebAssemb
 
 **Randomize all** sets safe random values in the sections of the mode; the lock of a section keeps it, the dice of a section changes only that section. Each look has a number (its seed). **Reset to defaults** sets every setting back to its default (the view and the loaded map files stay); it is one undo step. **Undo** / **Redo** (↶ ↷ at the bottom, Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z) go back and forward through the setting changes; a slider drag is one change.
 
-**Loop pixels** (Time Map and Slit Scan, in the Time tab; it was called Perfect loop): a pixel that needs a frame from before the start of the video (or of the In – Out range) shows the frame from the end of it instead of black, so the result loops without a cut. Time Map: the delayed pixels of the first frames; the Max delay is at most the loop length − 1. Slit Scan: the old part of the trail of the first frames (Sharp and Blend sampling; the history of the analysis pass holds every frame, up to 4096). It works in the preview with **Loop** on and in the export. It is off while Mosh is on. Old saved settings and preset files with Perfect loop on get Loop pixels on.
+**Loop pixels** (Time Map and Slit Scan, in the Time tab; it was called Perfect loop): a pixel that needs a frame from before the start of the video shows the frame from the end of it instead of black, so the result loops without a cut. Time Map: the delayed pixels of the first frames; the Max delay is at most the loop length − 1. Slit Scan: the old part of the trail of the first frames (Sharp and Blend sampling; the history of the analysis pass holds every frame, up to 4096). It works in the preview with **Loop** on and in the export. It is off while Mosh is on. Old saved settings and preset files with Perfect loop on get Loop pixels on.
 
 **Curves** (Map adjust curve, Slit Scan rate curve, decay curve): drag a point; click on the line to add one; double-click (or long press) a point to remove it; or use a preset (Linear, Ease in, Ease out, S-curve, Step).
 
-Keyboard (desktop): Space play/pause; ← / → one frame; Shift+← / → 10 frames; Home / End; I / O set In / Out; J play backward, K stop, L play; **[** / **]** the mode before / after; hold \ to show the original; Ctrl/Cmd+Z undo, Shift+Ctrl/Cmd+Z redo; Ctrl/Cmd+E export.
+Keyboard (desktop): Space play/pause; ← / → one frame; Shift+← / → 10 frames; Home / End; J play backward, K stop, L play; **[** / **]** the mode before / after; hold \ to show the original; Ctrl/Cmd+Z undo, Shift+Ctrl/Cmd+Z redo; Ctrl/Cmd+E export.
 
 While a slider moves, the preview shows the newest value: settings changes that come faster than the GPU renders are joined (the ones between are not rendered).
 
@@ -155,7 +155,6 @@ Touch **EXPORT** (or Ctrl/Cmd+E). One sheet for every mode; a line at the bottom
 | Resolution | Source, 2160, 1440, 1080, 720, 540 (short side; never above the source) | Source |
 | Quality | Low, Medium, High (≈ 0.12 bit for each pixel for each frame), Very high, or a bitrate (Mbit/s) | High |
 | Keyframe interval | 1 … 10 s | 2 s |
-| Range | Full, or In – Out (the markers of the timeline) | Full |
 | Frame rate | 24, 30, 60 fps (ASCII without a video only; with a video: the frame times of the video) | 30 |
 | Sound | the sound in use / None | the sound in use |
 | Encoder | Prefer hardware / Prefer software | Prefer hardware |
@@ -194,7 +193,6 @@ The container row is a floor, not a target: it has no GPU, so every shader and t
 
 - Fragmented MP4 files are not supported.
 - Mosh: the blocks are 16 × 16 px of the Mosh size (the delay of a block is the map at its centre). The moshed picture is made in order from frame to frame: a seek is exact from a checkpoint (every 30 frames, saved while the frames are made in order); with no checkpoint before the frame yet, or no store history for it, it starts 30 frames before (nearly, not exactly, the picture of the playback). Loop pixels is off while Mosh is on. The Mosh trail needs Time On.
-- An In – Out export starts the audio at the first whole audio packet at or after In (up to one packet, about 20 ms, later than the video).
 - HDR input (for example HLG from a phone) is shown and exported as SDR with the colour conversion of the browser.
 - The sound of the preview plays AAC (`mp4a`) and Opus tracks; the export copies AAC and encodes Opus to AAC.
 - The export does not play on the preview while it renders (planned in `neofx-plan-ui-rework.md` §6).

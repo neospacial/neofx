@@ -221,15 +221,11 @@ export const tests = [
         }
         // The timeline thumbnails (one for each 2 %) came from the second decode worker.
         await page.waitForFunction(() => window.__tl().filter(Boolean).length >= 50, null, { timeout: 10000 });
-        // In / Out (the I and O keys) and Loop: play 30..40 in a loop for a while.
+        // Loop: from near the end, playback wraps to frame 0 and goes on (the whole video loops).
         const r = await page.evaluate(async () => {
           const P = window.neofx.player;
-          await P.seek(30);
-          window.neofx.timeline.setIn();
-          await P.seek(40);
-          window.neofx.timeline.setOut();
           document.querySelector('[data-act=loop]').click();
-          await P.seek(30);
+          await P.seek(P.frameCount - 10);
           P.play();
           await new Promise((res) => setTimeout(res, 1200));
           const log = P.log.slice();
@@ -237,8 +233,11 @@ export const tests = [
           P.pause();
           return { log, playing, range: P.range() };
         });
-        assert(r.playing && r.range.join() === '30,40', `loop: playing ${r.playing}, range ${r.range}`);
-        assert(r.log.every((t) => t >= 30 && t <= 40), `loop range: ${r.log}`);
+        const n = await page.evaluate(() => window.neofx.player.frameCount);
+        assert(r.playing && r.range.join() === `0,${n - 1}`, `loop: playing ${r.playing}, range ${r.range}`);
+        // (It started 9 frames before the end: frame 0 is only shown when the loop wraps. The log is of the
+        // pass after the wrap.)
+        assert(r.log.includes(0) && r.log.length > 10, `the loop wrapped to the start: ${r.log}`);
         assert(errors.length === 0, errors.join('; '));
       } finally {
         await browser.close();

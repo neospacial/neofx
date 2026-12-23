@@ -190,7 +190,7 @@ export class Inspector {
       add(time, slider({ key: 'timemap.steps', label: 'Delay steps', min: 1, max: 64, step: 1, value: fixSteps(T.steps), def: 1, onChange: (v) => this.app.change('timemap.steps', fixSteps(v)) }));
       add(time, toggle({ key: 'timemap.blend', label: 'Frame blend', value: T.blend, onChange: on('timemap.blend') }));
       add(time, toggle({ key: 'loopPixels', label: 'Loop pixels', value: !!S.loopPixels, onChange: on('loopPixels') }));
-      time.append(el('p', 'note', S.timemap.mosh ? 'Loop pixels is off while Mosh is on.' : 'Loop pixels: the delayed pixels at the start take their frames from the end of the video (or of In – Out), not black, so the result loops without a cut. The Max delay is at most the loop length − 1.'));
+      time.append(el('p', 'note', S.timemap.mosh ? 'Loop pixels is off while Mosh is on.' : 'Loop pixels: the delayed pixels at the start take their frames from the end of the video, not black, so the result loops without a cut. The Max delay is at most the loop length − 1.'));
       this.moshSection(S, sec, add, num, bool, 'timemap');
     } else {
       // Mode 2, Slit Scan (§8.5).
@@ -212,7 +212,7 @@ export class Inspector {
         num(time, 'slitscan.maxAge', 'Max age', 1, limits.maxAge, 1, Math.min(600, limits.maxAge), 'f');
         add(time, segmented({ key: 'slitscan.sampling', label: 'Sampling', options: [['sharp', 'Sharp'], ['blend', 'Blend']], value: SL.sampling, onChange: on('slitscan.sampling') }));
         add(time, toggle({ key: 'loopPixels', label: 'Loop pixels', value: !!S.loopPixels, onChange: on('loopPixels') }));
-        time.append(el('p', 'note', 'Loop pixels: the trail pixels at the start take their frames from the end of the video (or of In – Out), not black, so the result loops without a cut.'));
+        time.append(el('p', 'note', 'Loop pixels: the trail pixels at the start take their frames from the end of the video, not black, so the result loops without a cut.'));
       }
       // The trail shape: move, distort and twist the trail (render only: no new analysis).
       const wp = sec('warp', 'Trail shape', false);

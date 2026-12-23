@@ -522,18 +522,8 @@ export const tests = [
         let black = 0;
         for (let x = 164; x < 164 + 90 && x < W; x++) if (bl[124 * W + x] === 0 && bl[116 * W + x] === 0 && bl[132 * W + x] === 0) black++;
         assert(black < 20, `blend: ${black} black columns`);
-        // An In – Out range [30, 69]: before 30 the frames of the end of the range.
-        await page.evaluate(async () => {
-          const P = window.neofx.player;
-          P.inPoint = 30;
-          P.outPoint = 69;
-          await window.neofx.applySettings();
-        });
-        check('In – Out, t 35', await view(page, base, 35), 35, 30, 40, base);
         // Off: black before frame 0 again.
         await page.evaluate(async () => {
-          const P = window.neofx.player;
-          P.inPoint = P.outPoint = null;
           window.neofx.change('loopPixels', false);
           await window.neofx.applySettings();
         });

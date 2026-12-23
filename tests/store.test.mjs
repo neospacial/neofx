@@ -109,24 +109,6 @@ async function storeChecks(query) {
     }
     const over = await readAt(page, 89, 16);
     assert(over.mean < 1, `${mode}: frame 73 was overwritten in the ring (mean ${over.mean})`);
-    // Loop with In/Out: the history before In is decoded first (warm-up), then the range plays.
-    const loop = await page.evaluate(async () => {
-      const P = window.neofx.player;
-      P.inPoint = 40;
-      P.outPoint = 50;
-      P.current = -1;
-      P.play();
-      await new Promise((res) => setTimeout(res, 300));
-      P.pause();
-      return P.log.slice();
-    });
-    assert(loop.length && loop[0] === 40, `${mode}: the loop starts at In: ${loop}`);
-    await waitIdle(page);
-    for (let d = 0; d <= 15; d++) {
-      const cur = await page.evaluate(() => window.neofx.player.current);
-      const r = await readAt(page, cur, d);
-      assert(r.code === gt.codes[cur - d], `${mode}: In/Out play, frame ${cur} delay ${d}: code ${r.code}`);
-    }
     assert(!errors.length, errors.join('; '));
   } finally {
     await browser.close();

@@ -96,7 +96,7 @@ only the start screen does not scroll.
   scroll down to them. In a portrait window its height follows the video's shape (up to 70% of the
   window). The picture is fitted inside (black bars where the shapes differ).
 - **Transport row** right under the preview: play, loop, the timeline (thumbnails; the waveform for
-  audio, under the thumbnails when both are loaded), In / Out, the Result / Original / Split switch,
+  audio, under the thumbnails when both are loaded), the Result / Original / Split switch,
   mute, and the status readout (buffer, analysis %).
 
 ```
@@ -161,7 +161,7 @@ the composite and the look. ASCII with video has 7 tabs: two rows of 4 on narrow
 ## 6. Export
 
 One **EXPORT** button for all modes, at the bottom of the panel, opening one export sheet (neofx's
-dialog and neoascii's OUT tab combined, in the metal look): range (Full / In–Out), size, quality,
+dialog and neoascii's OUT tab combined, in the metal look): size, quality,
 sound on/off, and a line saying exactly what file you will get. ASCII adds the frame rate (24 / 30 /
 60) when there is no video (with a video: the video's frame times), and a still gives **Save
 picture** (PNG).
@@ -192,6 +192,7 @@ picture** (PNG).
    On phones, buttons are 44 px; the transport drops frame step (keys still do it).
 4. **Cleanup**: remove the old top bar, inspector, view bar; README and plan; full suite + screenshots
    at phone, tablet, desktop.
+   *After phase 4:* In / Out ranges were removed (loop and export cover the whole video).
    *Done (phase 4):* the old start screen module and unused styles removed (the top bar, side
    inspector and view strip went with phase 3); README rewritten for the three modes, the sources,
    the camera and the export sheet; on tablets (720–1023 px) the timeline takes its own row.

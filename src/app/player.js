@@ -28,8 +28,6 @@ export class Player {
     this.current = -1; // the frame index on the preview
     this.playing = false;
     this.loop = false;
-    this.inPoint = null;
-    this.outPoint = null;
     this.depth = 0; // frames of history that the effect needs (Mode 1: Max delay)
     this.n = 0; // store layers
     this.have = new Int32Array(0); // the frame index in each store layer (mirror of the engine)
@@ -109,7 +107,6 @@ export class Player {
     this.pass = 0;
     this.busy = false;
     this.pendingSeek = null;
-    this.inPoint = this.outPoint = null;
   }
 
   // A new (empty) store of n layers: after the engine configure.
@@ -140,10 +137,9 @@ export class Player {
     wk.postMessage({ cmd: 'open', file, keys: this.info.cleanKeys });
   }
 
+  // The frames that play and loop: the whole video (there are no In / Out ranges).
   range() {
-    const n = this.frameCount;
-    const a = this.inPoint ?? 0, b = this.outPoint ?? n - 1;
-    return [Math.min(a, b), Math.max(a, b)];
+    return [0, Math.max(0, this.frameCount - 1)];
   }
 
   state() {
