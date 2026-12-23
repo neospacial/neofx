@@ -38,7 +38,7 @@ Keyboard (desktop): Space play/pause; ← / → one frame; Shift+← / → 10 fr
 
 While a slider moves, the preview shows the newest value: settings changes that come faster than the GPU renders are joined (the ones between are not rendered).
 
-The frame store is a ring of past frames on the GPU (YUV 4:2:0, 1.5 bytes for each pixel). Its size is the smallest of: the GPU limit of texture layers, the memory budget divided by the size of one frame, and 1000 frames; the **Max delay** slider goes up to what the store of the device holds (with Mosh: the length of the video). The budget starts at 1 GB on desktop and 384 MB on Android, and halves when the GPU cannot allocate it. **Preview** (the last tab) sets the working resolution of the preview (short side: 360, 540, 720, 1080, or Source). The preview drops frames when the device is too slow; the export never does. Each video is analysed once, when it opens.
+The frame store is a ring of past frames on the GPU (YUV 4:2:0, 1.5 bytes for each pixel). Its size is the smallest of: the GPU limit of texture layers, the memory budget divided by the size of one frame, and 1000 frames; the **Max delay** slider goes up to what the store of the device holds (with Mosh: any frame), and never past the length of the video. The budget starts at 1 GB on desktop and 384 MB on Android, and halves when the GPU cannot allocate it. **Preview** (the last tab) sets the working resolution of the preview (short side: 360, 540, 720, 1080, or Source). The preview drops frames when the device is too slow; the export never does. Each video is analysed once, when it opens.
 
 ## ASCII
 

@@ -93,10 +93,16 @@ export class Timeline {
       play.setAttribute('aria-label', P.playing ? 'Pause' : 'Play');
     }
     const E = this.els || (this.els = { loop: this.$('[data-act=loop]'), time: this.$('.time'), frame: this.$('.frame') });
-    E.loop.classList.toggle('on', P.loop);
-    E.loop.setAttribute('aria-pressed', String(!!P.loop));
-    E.time.textContent = info ? `${formatTime(info.times[t])} / ${formatTime(info.durationUs)}` : '00:00.00 / 00:00.00';
-    E.frame.textContent = info ? `f ${t}` : 'f –';
+    // (Each shown frame in playback: write only what changed, so the row does no needless work.)
+    if (E.loopOn !== !!P.loop) {
+      E.loopOn = !!P.loop;
+      E.loop.classList.toggle('on', E.loopOn);
+      E.loop.setAttribute('aria-pressed', String(E.loopOn));
+    }
+    const time = info ? `${formatTime(info.times[t])} / ${formatTime(info.durationUs)}` : '00:00.00 / 00:00.00';
+    if (E.time.textContent !== time) E.time.textContent = time;
+    const frame = info ? `f ${t}` : 'f –';
+    if (E.frame.textContent !== frame) E.frame.textContent = frame;
     this.draw();
   }
 

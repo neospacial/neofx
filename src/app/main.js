@@ -223,7 +223,13 @@ async function configureStore(saved = null) {
 
 // Max delay: what the store holds (N − 1); with Mosh on in the Time Map, the length of the video (the
 // moshed blocks take the P-frames of the mosh analysis, not the store).
-const delayLimit = () => Math.max(0, settings.timemap.mosh && player && player.frameCount ? player.frameCount - 1 : store.n - 1);
+// The longest delay that can show something: the frames the store holds (with Mosh: any frame of the
+// video), and never more than the video (a longer delay reaches only before the start).
+const delayLimit = () => {
+  const n = player && player.frameCount ? player.frameCount : 0;
+  const lim = settings.timemap.mosh && n ? n - 1 : store.n - 1;
+  return Math.max(0, n ? Math.min(lim, n - 1) : lim);
+};
 const limits = () => ({ maxDelay: delayLimit(), maxAge: Math.max(1, store.rows || 1) });
 function clampDelay() {
   if (store.n && settings.timemap.maxDelay > delayLimit()) settings.timemap.maxDelay = delayLimit();
@@ -401,6 +407,7 @@ function change(path, value, final) {
     if (shell) shell.bubble('Add a video to use Time Map and Slit Scan');
     return;
   }
+  if (path === 'timemap.maxDelay' && store.n) value = Math.max(0, Math.min(Math.round(Number(value) || 0), delayLimit()));
   if (path !== 'view' && path !== 'splitPos' && JSON.stringify(getPathSafe(path)) !== JSON.stringify(value)) {
     history.record(JSON.stringify(settings), path);
     if (final) history.cut();

@@ -156,6 +156,9 @@ body.drag #addBtn{outline:2px solid var(--accent);outline-offset:6px}
 #transport [data-act="play"] svg{filter:drop-shadow(0 1px 1px rgba(0,0,0,.6))}
 #transport .time,#transport .frame{font-variant-numeric:tabular-nums;color:var(--dim);font-size:11px;white-space:nowrap;flex:none}
 #transport .frame{min-width:46px}
+/* the time changes each frame: its box stays the same size (no layout of the row) */
+#transport .time{min-width:126px;contain:layout paint}
+#transport .frame{contain:layout paint}
 #transport .strip{flex:1 1 120px;min-width:80px;height:40px;border:1px solid #fff;border-radius:6px;touch-action:none;cursor:pointer}
 #viewBar{display:flex;gap:2px;flex:none;background:#000;border-radius:7px;padding:2px;border:1px solid var(--line)}
 #viewBar button{min-height:30px;padding:0 9px;font-size:10px;letter-spacing:.1em;font-weight:700;background:transparent;border:0;box-shadow:none;color:#9aa2ab;text-transform:uppercase}
