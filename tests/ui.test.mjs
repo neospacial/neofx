@@ -136,16 +136,18 @@ export const tests = [
     },
   },
   {
-    name: 'desktop: the bottom bar, the preview fills the window, the settings below it (the page scrolls), Split view, zoom (Ctrl + wheel, setZoom), no horizontal scroll',
+    name: 'desktop: the bottom bar, the preview the full width (its height from the video), the settings below it (the page scrolls), Split view, no zoom, no horizontal scroll',
     timeout: 180000,
     async fn() {
       await withApp(DESKTOP, async (page) => {
         for (const id of ['openBtn', 'undoBtn', 'redoBtn', 'exportBtn', 'muteBtn']) assert(await page.isVisible(`#${id}`), `${id} visible`);
         for (const id of ['presetsBtn', 'menuBtn', 'sizer', 'inspectorBox', 'topBar']) assert(!(await page.$(`#${id}`)), `no #${id}`);
-        // One sheet: the preview and the transport fill the window; the panel is below them.
-        const r = await page.evaluate(() => ({ pv: document.getElementById('preview').getBoundingClientRect().toJSON(), tr: document.getElementById('transport').getBoundingClientRect().toJSON(), pa: document.getElementById('panel').getBoundingClientRect().toJSON(), h: innerHeight, sh: document.documentElement.scrollHeight }));
-        assert(r.pv.top >= 0 && r.pv.height > r.h * 0.6 && Math.abs(r.tr.bottom - r.h) < 60, `the preview fills the window ${JSON.stringify(r)}`);
-        assert(r.pa.top >= r.tr.bottom - 1 && r.sh > r.h + 200, `the settings below, the page scrolls ${JSON.stringify(r)}`);
+        // One sheet: the preview is the full width, as tall as the video's shape (color.mp4: 4:3), the
+        // picture fills it; the transport and the panel follow.
+        const r = await page.evaluate(() => ({ pv: document.getElementById('preview').getBoundingClientRect().toJSON(), v: document.getElementById('view').getBoundingClientRect().toJSON(), tr: document.getElementById('transport').getBoundingClientRect().toJSON(), pa: document.getElementById('panel').getBoundingClientRect().toJSON(), w: innerWidth, sh: document.documentElement.scrollHeight, h: innerHeight }));
+        assert(Math.abs(r.pv.width - r.w) < 1 && Math.abs(r.pv.height - r.w * 0.75) < 2, `the preview is the full width, 4:3 ${JSON.stringify(r.pv)}`);
+        assert(Math.abs(r.v.width - r.pv.width) < 2 && Math.abs(r.v.height - r.pv.height) < 2, `the picture fills it ${JSON.stringify(r.v)}`);
+        assert(r.tr.top >= r.pv.bottom - 1 && r.pa.top >= r.tr.bottom - 1 && r.sh > r.h + 200, `the transport and settings below, the page scrolls ${JSON.stringify(r)}`);
         // The drawer is as tall as its controls (no scroll inside it); the tabs are at its end.
         const dr = await page.evaluate(() => {
           const p = document.getElementById('panel'), t = document.querySelector('.tabBar').getBoundingClientRect(), b = p.getBoundingClientRect();
@@ -175,9 +177,10 @@ export const tests = [
         assert(await page.isVisible('#splitLine'), 'the divider shows');
         const line = await page.locator('#splitLine').boundingBox();
         const view = await page.locator('#view').boundingBox();
-        await page.mouse.move(line.x + line.width / 2, line.y + line.height / 2);
+        const ly = Math.max(line.y, 0) + 80; // (the preview can be taller than the window)
+        await page.mouse.move(line.x + line.width / 2, ly);
         await page.mouse.down();
-        await page.mouse.move(view.x + view.width * 0.25, line.y + line.height / 2, { steps: 3 });
+        await page.mouse.move(view.x + view.width * 0.25, ly, { steps: 3 });
         await page.mouse.up();
         const pos = await page.evaluate(() => window.neofx.settings.splitPos);
         assert(Math.abs(pos - 0.25) < 0.02, `split at ${pos}`);
@@ -198,22 +201,14 @@ export const tests = [
           }
         }
         assert(leftDiff > 100 && rightDiff > 100 && leftBad === 0 && rightBad === 0, `split: left ${leftBad} of ${leftDiff}, right ${rightBad} of ${rightDiff} wrong`);
-        // Zoom: a plain wheel scrolls the page (no zoom); Ctrl + wheel zooms; 1:1 and Fit.
+        // No zoom: neither Ctrl + wheel nor a plain wheel changes the picture.
         const vb = await page.locator('#view').boundingBox();
-        await page.mouse.move(vb.x + vb.width / 2, vb.y + vb.height / 2);
-        await page.mouse.wheel(0, -400);
-        assert(Math.abs((await page.locator('#view').boundingBox()).width - vb.width) < 1, 'a plain wheel does not zoom');
+        await page.mouse.move(vb.x + vb.width / 2, Math.max(vb.y, 0) + 100);
         await page.keyboard.down('Control');
         await page.mouse.wheel(0, -400);
         await page.keyboard.up('Control');
         const zb = await page.locator('#view').boundingBox();
-        assert(zb.width > vb.width * 1.3, `Ctrl + wheel zoom ${vb.width} -> ${zb.width}`);
-        await page.evaluate(() => window.neofx.preview.setZoom(1));
-        const hb = await page.locator('#view').boundingBox();
-        assert(Math.abs(hb.width - 320) < 2, `1:1: ${hb.width}`);
-        await page.evaluate(() => window.neofx.preview.setZoom('fit'));
-        const fb = await page.locator('#view').boundingBox();
-        assert(Math.abs(fb.width - vb.width) < 2, 'Fit');
+        assert(Math.abs(zb.width - vb.width) < 1, `no zoom: ${vb.width} -> ${zb.width}`);
         assert(await noOverflow(page), 'no horizontal scroll');
       });
     },
@@ -469,7 +464,7 @@ export const tests = [
     },
   },
   {
-    name: 'phone: the preview, the transport, the panel (one sheet); the mode carousel (arrows, dots, swipe, [ ]); tabs (one group at a time, two rows); 44 px touch targets; pinch zoom; fine slider steps',
+    name: 'phone: the preview, the transport, the panel (one sheet); the mode carousel (arrows, dashes, a swipe on the selector, [ ]); tabs (one group at a time, two rows); 44 px touch targets; no pinch zoom; fine slider steps',
     timeout: 180000,
     async fn() {
       await withApp(PHONE, async (page) => {
@@ -483,16 +478,19 @@ export const tests = [
         assert(await page.isDisabled('#modeNext'), 'no next after the last');
         await page.keyboard.press('[');
         assert((await S(page)).mode === 'timemap', '[');
-        // A swipe on the preview (a quick drag to the left: the next mode).
-        const pb = await page.locator('#preview').boundingBox();
-        await page.evaluate((b) => {
-          const el = document.getElementById('preview');
+        // A swipe on the preview does nothing; on the mode selector (a quick drag to the left): the next mode.
+        const swipe = (id) => page.evaluate((id) => {
+          const el = document.getElementById(id);
+          const b = el.getBoundingClientRect();
           const ev = (type, x) => el.dispatchEvent(new PointerEvent(type, { pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: x, clientY: b.y + b.height / 2, bubbles: true }));
           ev('pointerdown', b.x + b.width * 0.8);
           ev('pointermove', b.x + b.width * 0.5);
           ev('pointerup', b.x + b.width * 0.2);
-        }, pb);
-        assert((await S(page)).mode === 'slitscan', 'a swipe to the left: the next mode');
+        }, id);
+        await swipe('preview');
+        assert((await S(page)).mode === 'timemap', 'a swipe on the preview: no change');
+        await swipe('modeBar');
+        assert((await S(page)).mode === 'slitscan', 'a swipe on the selector to the left: the next mode');
         await page.click('#modePrev');
         const dots = await page.evaluate(() => [...document.querySelectorAll('#modeDots i')].map((d) => d.classList.contains('on')));
         assert(dots.join() === 'false,true,false', `the dots ${dots}`);
@@ -511,7 +509,7 @@ export const tests = [
         // Touch targets.
         const small = await page.evaluate(() => [...document.querySelectorAll('#bottomBar button, #transport button, .tabBar button, #modePrev, #modeNext')].filter((b) => b.offsetParent !== null && b.getBoundingClientRect().height < 44).map((b) => b.id || b.textContent));
         assert(!small.length, `buttons under 44 px: ${small}`);
-        // Pinch zoom with two touch pointers.
+        // No pinch zoom: two touch pointers do not change the picture.
         await page.evaluate(() => window.scrollTo(0, 0));
         const z = await page.evaluate(() => {
           const area = document.getElementById('preview');
@@ -526,7 +524,7 @@ export const tests = [
           ev('pointerup', 12, cx + 60, cy);
           return [v.width, document.getElementById('view').getBoundingClientRect().width];
         });
-        assert(z[1] > z[0] * 2.5, `pinch ${z[0]} -> ${z[1]}`);
+        assert(Math.abs(z[1] - z[0]) < 1, `no pinch zoom ${z[0]} -> ${z[1]}`);
         assert((await S(page)).mode === 'timemap', 'a pinch is not a swipe');
         // Fine steps: a long press, then a drag moves the value at a tenth of the speed.
         await page.click('.tabBar button[data-tab="time"]');
@@ -687,13 +685,13 @@ export const tests = [
     },
   },
   {
-    name: 'phone landscape (844 × 390): the preview and the transport fill the window, the settings below (the page scrolls)',
+    name: 'phone landscape (844 × 390): the preview the full width (its height from the video), the transport and the settings below (the page scrolls)',
     timeout: 120000,
     async fn() {
       await withApp({ width: 844, height: 390 }, async (page) => {
         const r = await page.evaluate(() => ['preview', 'transport', 'panel'].map((id) => document.getElementById(id).getBoundingClientRect()).map((b) => [b.top, b.bottom]));
-        assert(r[0][0] >= -1 && Math.abs(r[1][1] - 390) < 3 && r[2][0] >= r[1][1] - 1, `one sheet ${JSON.stringify(r)}`);
-        assert(r[0][1] - r[0][0] > 200, `the preview is tall: ${r[0][1] - r[0][0]}`);
+        assert(r[0][0] >= -1 && r[1][0] >= r[0][1] - 1 && r[2][0] >= r[1][1] - 1, `one sheet ${JSON.stringify(r)}`);
+        assert(Math.abs(r[0][1] - r[0][0] - 844 * 0.75) < 2, `the preview is 4:3 of the width: ${r[0][1] - r[0][0]}`);
         assert(await noOverflow(page), 'no horizontal scroll');
       });
     },

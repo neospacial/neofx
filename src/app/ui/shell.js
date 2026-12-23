@@ -1,6 +1,6 @@
 // The page around the preview (plan neofx-plan-ui-rework.md §4): the sheet of the ways in (the plus
-// and OPEN), the mode carousel (the ‹ › arrows, the names, the dots; swipes on the preview and the
-// title strip; Shift + scroll), the bubble at the top, and the shape of the preview.
+// and OPEN), the mode carousel (the ‹ › arrows, the names, the dashes; swipes on the mode selector;
+// Shift + scroll), the bubble at the top, and the shape of the preview.
 
 export const SHELL_MODES = ['ascii', 'timemap', 'slitscan'];
 
@@ -61,8 +61,7 @@ export function initShell(app) {
   $('modeNext').addEventListener('click', () => step(1));
   for (const b of document.querySelectorAll('#modeTrack button')) b.addEventListener('click', () => app.setMode(b.dataset.mode));
 
-  // Swipes: a quick horizontal drag on the preview or the title strip. Not from a handle, the split
-  // line, a slider or a field (they keep their drags).
+  // Swipes: a quick horizontal drag on the mode selector. Not from a slider or a field (they keep their drags).
   const swipeOn = (el) => {
     let s = null;
     el.addEventListener('pointerdown', (e) => {
@@ -83,8 +82,7 @@ export function initShell(app) {
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', () => (s = null));
   };
-  swipeOn($('preview'));
-  swipeOn($('modeBar'));
+  swipeOn($('modeBar')); // (only the mode selector: the preview has its own touches)
 
   // Shift + scroll: one mode for each turn of the wheel (a pause between them).
   let wheelAt = 0;

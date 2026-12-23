@@ -172,7 +172,9 @@ export const tests = [
         assert(r.cur === 61 && r.code === gt.codes[61], `last seek: frame ${r.cur}, code ${r.code}`);
         assert(r.seen.length < 20, `${r.seen.length} frames drawn for 41 seeks (the seeks must be joined)`);
         for (const [i, c] of r.seen) assert(c === gt.codes[i], `drawn frame ${i} has code ${c}`);
-        // Scrub with the pointer on the timeline strip.
+        // Scrub with the pointer on the timeline strip (scrolled into view: the preview is as tall as the
+        // video's shape, so the transport can be below the window).
+        await page.locator('#transport .strip').scrollIntoViewIfNeeded();
         const box = await page.locator('#transport .strip').boundingBox();
         await page.mouse.move(box.x + 2, box.y + box.height / 2);
         await page.mouse.down();

@@ -138,9 +138,9 @@ body.drag #addBtn{outline:2px solid var(--accent);outline-offset:6px}
 /* ---------- the main view: one sheet that scrolls ---------- */
 #app{display:flex;flex-direction:column;min-height:var(--vh)}
 #stage{position:relative}
-#preview{position:relative;width:100%;height:min(calc(var(--vh) * .7),calc(100vw * var(--ar)));min-height:180px;
+/* the preview: the full width; its height follows the shape of the video (no zoom, no bars) */
+#preview{position:relative;width:100%;height:calc(100vw * var(--ar));min-height:120px;
   overflow:hidden;background:#000;touch-action:pan-y}
-@media (orientation:landscape){#preview{height:calc(var(--vh) - var(--tr-h))}}
 #view,#asciiView{position:absolute;transform-origin:0 0}
 #view{image-rendering:auto}
 #splitLine{position:absolute;top:0;bottom:0;width:24px;margin-left:-12px;z-index:2;cursor:ew-resize;touch-action:none}
@@ -193,8 +193,12 @@ body.noVideo #viewBar{display:none}
 }
 
 /* ---------- the panel: neoascii's metal ---------- */
-#panel{position:relative;margin:0 auto;width:100%;background:var(--metal);
-  border:2px solid #fff;border-top-width:0;border-radius:0 0 11px 11px;
+/* the border fades from black at the top to white at the bottom (a gradient under the metal) */
+#panel{position:relative;margin:0 auto;width:100%;
+  background:repeating-linear-gradient(90deg,rgba(255,255,255,.05) 0 1px,rgba(255,255,255,0) 1px 3px) padding-box,
+    linear-gradient(180deg,#5c6168 0%,#44484e 7%,#4e535b 28%,#3c4046 68%,#2c2f34 100%) padding-box,
+    linear-gradient(180deg,#000 0%,#fff 100%) border-box;
+  border:2px solid transparent;border-top-width:0;border-radius:0 0 11px 11px;
   box-shadow:inset 0 9px 13px -9px rgba(0,0,0,.95),inset 0 1px 0 rgba(255,255,255,.10),0 12px 26px rgba(0,0,0,.5)}
 #modeBar{display:flex;align-items:center;justify-content:center;gap:var(--side);padding:8px 6px 4px;touch-action:pan-y;user-select:none;-webkit-user-select:none}
 .arrow{flex:0 0 auto;width:var(--arrowW);height:48px;border:0;padding:0;background:transparent;box-shadow:none;display:flex;align-items:center;justify-content:center;color:#fff}
@@ -7156,11 +7160,9 @@ return { GpuClient };
 
 // ---- app/preview.js
 const { WORKING_SIZES, Preview } = (() => {
-// The preview canvas (plan §12.1, §12.2, D19). The GPU engine draws into it (from the GPU worker
-// through an OffscreenCanvas, or on the main thread). Here: its CSS size and place. Zoom: Fit (the
-// default: as large as the area), 100 % (one working pixel = one CSS pixel), the mouse wheel (about
-// the pointer), pan with the middle button or Space + drag, and two fingers (pinch and pan) on touch.
-// One finger stays for the tools (line, brush, eyedropper).
+// The preview canvas (plan §12.1, D19). The GPU engine draws into it (from the GPU worker through an
+// OffscreenCanvas, or on the main thread). Here: its CSS size and place. The picture always fits the
+// area (the full width of the page; the area has the shape of the video): no zoom and no pan.
 
 const WORKING_SIZES = [360, 540, 720, 1080, 0]; // short side; 0 = source
 
@@ -7170,76 +7172,9 @@ class Preview {
     this.area = area;
     this.w = 0;
     this.h = 0;
-    this.zoom = null; // null = Fit; else the scale (CSS px for each working px)
-    this.pan = [0, 0]; // the offset of the canvas centre from the area centre (CSS px)
     this.onChange = null;
     this.extra = []; // other canvases placed as this one (ASCII mode)
-    this.space = false;
     new ResizeObserver(() => this.fit()).observe(area);
-    // Space held: drag to pan. spacePanned: a pan happened while Space was down (then Space does
-    // not toggle playback when it comes up).
-    this.spacePanned = false;
-    window.addEventListener('keydown', (e) => {
-      if (e.key === ' ' && !e.repeat && !e.target.closest('input, select, textarea')) {
-        this.space = true;
-        this.spacePanned = false;
-      }
-    });
-    window.addEventListener('keyup', (e) => {
-      if (e.key === ' ') this.space = false;
-    });
-    // Zoom: Ctrl + wheel (and a trackpad pinch); the plain wheel scrolls the page (one sheet).
-    area.addEventListener('wheel', (e) => {
-      if (!this.w || !e.ctrlKey) return;
-      e.preventDefault();
-      this.zoomAt(this.scale() * Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY);
-    }, { passive: false });
-    // Pan (middle button, or Space + left button) and pinch (two touch pointers).
-    const touches = new Map();
-    let pan = null, pinch = null;
-    area.addEventListener('pointerdown', (e) => {
-      if (!this.w) return;
-      if (e.pointerType === 'touch') {
-        touches.set(e.pointerId, [e.clientX, e.clientY]);
-        if (touches.size === 2) {
-          const [a, b] = [...touches.values()];
-          pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), s: this.scale(), mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], pan: this.pan.slice() };
-          e.stopPropagation();
-        }
-        return;
-      }
-      if (e.button === 1 || (e.button === 0 && this.space)) {
-        e.preventDefault();
-        e.stopPropagation();
-        area.setPointerCapture(e.pointerId);
-        pan = { x: e.clientX, y: e.clientY, pan: this.pan.slice() };
-      }
-    }, true);
-    area.addEventListener('pointermove', (e) => {
-      if (pan) {
-        this.setPan([pan.pan[0] + e.clientX - pan.x, pan.pan[1] + e.clientY - pan.y]);
-        if (this.space) this.spacePanned = true;
-        return;
-      }
-      if (e.pointerType === 'touch' && touches.has(e.pointerId)) {
-        touches.set(e.pointerId, [e.clientX, e.clientY]);
-        if (pinch && touches.size === 2) {
-          const [a, b] = [...touches.values()];
-          const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
-          const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-          this.pan = [pinch.pan[0] + mid[0] - pinch.mid[0], pinch.pan[1] + mid[1] - pinch.mid[1]];
-          this.zoomAt(pinch.s * (d / Math.max(1, pinch.d)), mid[0], mid[1], true);
-          e.stopPropagation();
-        }
-      }
-    }, true);
-    const up = (e) => {
-      pan = null;
-      touches.delete(e.pointerId);
-      if (touches.size < 2) pinch = null;
-    };
-    area.addEventListener('pointerup', up, true);
-    area.addEventListener('pointercancel', up, true);
   }
 
   setSize(w, h) {
@@ -7254,33 +7189,7 @@ class Preview {
   }
 
   scale() {
-    return this.zoom ?? this.fitScale();
-  }
-
-  // 'fit' or a scale (1 = 100 %).
-  setZoom(z) {
-    this.zoom = z === 'fit' ? null : z;
-    if (z === 'fit') this.pan = [0, 0];
-    this.fit();
-  }
-
-  setPan(p) {
-    this.pan = p;
-    this.fit();
-  }
-
-  // Zoom to scale s; the picture point under (cx, cy) stays there.
-  zoomAt(s, cx, cy, keepPan = false) {
-    const fit = this.fitScale();
-    s = Math.min(16, Math.max(fit * 0.25, s));
-    const r = this.area.getBoundingClientRect();
-    if (!keepPan) {
-      const old = this.scale();
-      const ox = cx - (r.left + r.width / 2 + this.pan[0]), oy = cy - (r.top + r.height / 2 + this.pan[1]);
-      this.pan = [this.pan[0] + ox - (ox * s) / old, this.pan[1] + oy - (oy * s) / old];
-    }
-    this.zoom = Math.abs(s - fit) < 1e-3 ? null : s;
-    this.fit();
+    return this.fitScale();
   }
 
   fit() {
@@ -7294,8 +7203,8 @@ class Preview {
       st.position = 'absolute';
       st.width = `${Math.round(cw)}px`;
       st.height = `${Math.round(ch)}px`;
-      st.left = `${Math.round((r.width - cw) / 2 + this.pan[0])}px`;
-      st.top = `${Math.round((r.height - ch) / 2 + this.pan[1])}px`;
+      st.left = `${Math.round((r.width - cw) / 2)}px`;
+      st.top = `${Math.round((r.height - ch) / 2)}px`;
     }
     if (this.onChange) this.onChange();
   }
@@ -9531,8 +9440,8 @@ return { Idle };
 // ---- app/ui/shell.js
 const { SHELL_MODES, isTouchDevice, initShell } = (() => {
 // The page around the preview (plan neofx-plan-ui-rework.md §4): the sheet of the ways in (the plus
-// and OPEN), the mode carousel (the ‹ › arrows, the names, the dots; swipes on the preview and the
-// title strip; Shift + scroll), the bubble at the top, and the shape of the preview.
+// and OPEN), the mode carousel (the ‹ › arrows, the names, the dashes; swipes on the mode selector;
+// Shift + scroll), the bubble at the top, and the shape of the preview.
 
 const SHELL_MODES = ['ascii', 'timemap', 'slitscan'];
 
@@ -9593,8 +9502,7 @@ function initShell(app) {
   $('modeNext').addEventListener('click', () => step(1));
   for (const b of document.querySelectorAll('#modeTrack button')) b.addEventListener('click', () => app.setMode(b.dataset.mode));
 
-  // Swipes: a quick horizontal drag on the preview or the title strip. Not from a handle, the split
-  // line, a slider or a field (they keep their drags).
+  // Swipes: a quick horizontal drag on the mode selector. Not from a slider or a field (they keep their drags).
   const swipeOn = (el) => {
     let s = null;
     el.addEventListener('pointerdown', (e) => {
@@ -9615,8 +9523,7 @@ function initShell(app) {
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', () => (s = null));
   };
-  swipeOn($('preview'));
-  swipeOn($('modeBar'));
+  swipeOn($('modeBar')); // (only the mode selector: the preview has its own touches)
 
   // Shift + scroll: one mode for each turn of the wheel (a pause between them).
   let wheelAt = 0;
@@ -14821,10 +14728,11 @@ function asciiTabs(A) {
   const out = byId.out ? byId.out.items.filter((d) => d.t === 'presets' || d.t === 'btns') : [];
   const tabs = [
     { id: 'presets', name: 'PRESETS', items: [{ t: 'sub', l: 'LOOKS' }, ...out] },
-    { id: 'style', name: 'STYLE', items: [{ t: 'style' }, ...(own.length ? [{ t: 'sub', l: st && st.media === 'video' ? 'SOURCE' : 'WORLD' }] : []), ...own] },
+    // STYLE: the style, its own settings, and the colours (a section of it, not a tab).
+    { id: 'style', name: 'STYLE', items: [{ t: 'style' }, ...(own.length ? [{ t: 'sub', l: st && st.media === 'video' ? 'SOURCE' : 'WORLD' }] : []), ...own, ...(byId.col ? [{ t: 'sub', l: byId.col.name || 'COLOUR' }, ...byId.col.items] : [])] },
     { id: 'grid', name: 'GRID', items: [...Shared.GRID_ITEMS, ...Shared.WARP_ITEMS] },
   ];
-  for (const id of ['img', 'glyph', 'col', 'fx']) {
+  for (const id of ['img', 'glyph', 'fx']) {
     const tb = byId[id];
     if (!tb) continue;
     if (tb.need === 'pic' && !(st && st.media === 'video')) continue;
@@ -17181,8 +17089,7 @@ function openExport() {
 function keysUp(e) {
   if (e.key === ' ' && player.info && !keysOff() && !e.target.closest('input, select, textarea')) {
     e.preventDefault();
-    if (!preview.spacePanned) player.toggle();
-    preview.spacePanned = false;
+    player.toggle();
     return;
   }
   if (e.key === '\\' && holdView !== null) {

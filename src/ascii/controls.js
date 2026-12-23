@@ -19,10 +19,11 @@ export function asciiTabs(A) {
   const out = byId.out ? byId.out.items.filter((d) => d.t === 'presets' || d.t === 'btns') : [];
   const tabs = [
     { id: 'presets', name: 'PRESETS', items: [{ t: 'sub', l: 'LOOKS' }, ...out] },
-    { id: 'style', name: 'STYLE', items: [{ t: 'style' }, ...(own.length ? [{ t: 'sub', l: st && st.media === 'video' ? 'SOURCE' : 'WORLD' }] : []), ...own] },
+    // STYLE: the style, its own settings, and the colours (a section of it, not a tab).
+    { id: 'style', name: 'STYLE', items: [{ t: 'style' }, ...(own.length ? [{ t: 'sub', l: st && st.media === 'video' ? 'SOURCE' : 'WORLD' }] : []), ...own, ...(byId.col ? [{ t: 'sub', l: byId.col.name || 'COLOUR' }, ...byId.col.items] : [])] },
     { id: 'grid', name: 'GRID', items: [...Shared.GRID_ITEMS, ...Shared.WARP_ITEMS] },
   ];
-  for (const id of ['img', 'glyph', 'col', 'fx']) {
+  for (const id of ['img', 'glyph', 'fx']) {
     const tb = byId[id];
     if (!tb) continue;
     if (tb.need === 'pic' && !(st && st.media === 'video')) continue;

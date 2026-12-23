@@ -955,8 +955,7 @@ function openExport() {
 function keysUp(e) {
   if (e.key === ' ' && player.info && !keysOff() && !e.target.closest('input, select, textarea')) {
     e.preventDefault();
-    if (!preview.spacePanned) player.toggle();
-    preview.spacePanned = false;
+    player.toggle();
     return;
   }
   if (e.key === '\\' && holdView !== null) {
