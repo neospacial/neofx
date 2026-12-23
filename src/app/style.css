@@ -3,7 +3,7 @@
   --w:#ffffff; --b:#000000; --mid:#808080;
   --unit:64px; --side:14px; --arrowW:48px;
   --bg:#000; --text:#e6eaf0; --dim:#aab2bc; --line:#191c21;
-  --accent:#eee100; --warn:#f5a524;
+  --accent:#ffffff; --warn:#f5a524;
   --ease:cubic-bezier(.22,.61,.36,1);
   --vh:100vh;
   --tr-h:58px; /* the transport row */
@@ -148,7 +148,12 @@ body.drag #addBtn{outline:2px solid var(--accent);outline-offset:6px}
 #transport .controls button.on{background:var(--w);color:var(--b)}
 #transport button svg{width:18px;height:18px;fill:currentColor;display:block;margin:auto;pointer-events:none}
 #transport [data-act="first"],#transport [data-act="last"]{display:none}
-#transport [data-act="play"]{width:42px;height:42px;border-radius:50%;background:var(--w);color:var(--b);border:0}
+/* play: a round metal button, as the arrows of the panel */
+#transport [data-act="play"]{width:44px;height:44px;border-radius:50%;color:#f4f8fc;border:1px solid #0d0f12;
+  background:radial-gradient(circle at 50% 30%,#6a7079 0%,#4a4f57 45%,#2c2f34 100%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 -2px 3px rgba(0,0,0,.45),0 2px 4px rgba(0,0,0,.7)}
+#transport [data-act="play"]:active{background:radial-gradient(circle at 50% 70%,#5a6068 0%,#3c4047 55%,#24272b 100%);box-shadow:inset 0 2px 4px rgba(0,0,0,.6)}
+#transport [data-act="play"] svg{filter:drop-shadow(0 1px 1px rgba(0,0,0,.6))}
 #transport .time,#transport .frame{font-variant-numeric:tabular-nums;color:var(--dim);font-size:11px;white-space:nowrap;flex:none}
 #transport .frame{min-width:46px}
 #transport .strip{flex:1 1 120px;min-width:80px;height:40px;border:1px solid #fff;border-radius:6px;touch-action:none;cursor:pointer}
@@ -158,7 +163,6 @@ body.drag #addBtn{outline:2px solid var(--accent);outline-offset:6px}
 body:not([data-mode="timemap"]) #viewBar [data-view="map"]{display:none}
 body.noVideo #viewBar{display:none}
 #muteBtn{min-width:40px;padding:0 8px;display:inline-flex;align-items:center;justify-content:center;flex:none}
-#status{padding:0 12px 6px;color:var(--dim);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:18px}
 #status.warn{color:var(--warn)}
 /* Tablets: the timeline gets its own row. */
 @media (max-width:1023px){
@@ -191,7 +195,7 @@ body.noVideo #viewBar{display:none}
 #modeTrack button{flex:0 0 100%;min-height:40px;background:transparent;border:0;box-shadow:none;color:#f4f8fc;
   font-size:13px;letter-spacing:.34em;text-indent:.34em;font-weight:800;text-shadow:0 1px 1px rgba(0,0,0,.6)}
 #modeDots{display:flex;gap:7px;justify-content:center;padding:2px 0 6px}
-#modeDots i{width:6px;height:6px;border-radius:50%;background:rgba(0,0,0,.45);box-shadow:inset 0 1px 1px rgba(0,0,0,.6)}
+#modeDots i{width:16px;height:3px;border-radius:2px;background:rgba(0,0,0,.45);box-shadow:inset 0 1px 1px rgba(0,0,0,.6)}
 #modeDots i.on{background:#f4f8fc;box-shadow:0 0 6px rgba(255,255,255,.6)}
 #modeDots i.off{opacity:.3}
 
@@ -205,7 +209,7 @@ body.noVideo #viewBar{display:none}
   border-top:1px solid rgba(0,0,0,.45);box-shadow:inset 0 1px 0 rgba(255,255,255,.10);pointer-events:none}
 #inspector details > summary::-webkit-details-marker{display:none}
 #inspector details > summary .secTools{pointer-events:auto;margin-left:auto}
-.tabBar{grid-column:1 / -1;position:sticky;bottom:0;z-index:3;display:grid;gap:2px;grid-template-columns:repeat(var(--n,6),1fr);
+.tabBar{grid-column:1 / -1;display:grid;gap:2px;grid-template-columns:repeat(var(--n,6),1fr);
   margin:14px -16px 0;padding:0 10px 8px;background:linear-gradient(180deg,#34383e,#2c2f34);
   border-top:1px solid rgba(0,0,0,.5);box-shadow:0 -1px 0 rgba(255,255,255,.10),0 -8px 14px rgba(0,0,0,.35);border-radius:0 0 9px 9px}
 .tabBar button{min-width:0;border:0;cursor:pointer;font-size:9.5px;letter-spacing:.13em;font-weight:700;padding:8px 4px 9px;
@@ -265,7 +269,9 @@ body.noVideo #viewBar{display:none}
 .toolRow button,.presetActions button,.presetFiles button,.asciiBody .chip{min-height:30px;font-size:9.5px;letter-spacing:.11em;font-weight:700;padding:0 10px;border-radius:15px;text-transform:uppercase}
 .toolRow button.on,.presetActions .primary{background:var(--w);color:var(--b);border-color:#fff}
 .secTools{display:inline-flex;gap:2px}
-.secTools button{min-height:24px;min-width:28px;padding:0 4px;background:transparent;border:0;box-shadow:none;font-size:13px;line-height:1}
+.secTools button{min-height:24px;min-width:28px;padding:0 4px;background:transparent;border:0;box-shadow:none;line-height:1;color:#aeb5be}
+.secTools button svg{width:16px;height:16px;display:block;margin:auto;pointer-events:none}
+.secTools button:hover,.secTools button.lock.on{color:#f4f8fc}
 .secTools button.lock.on{background:rgba(0,0,0,.3)}
 .randomBar .seed{font-size:11px;color:var(--dim);align-self:center}
 .setting.curve{grid-template-columns:1fr;gap:4px}

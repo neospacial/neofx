@@ -146,11 +146,15 @@ export const tests = [
         const r = await page.evaluate(() => ({ pv: document.getElementById('preview').getBoundingClientRect().toJSON(), tr: document.getElementById('transport').getBoundingClientRect().toJSON(), pa: document.getElementById('panel').getBoundingClientRect().toJSON(), h: innerHeight, sh: document.documentElement.scrollHeight }));
         assert(r.pv.top >= 0 && r.pv.height > r.h * 0.6 && Math.abs(r.tr.bottom - r.h) < 60, `the preview fills the window ${JSON.stringify(r)}`);
         assert(r.pa.top >= r.tr.bottom - 1 && r.sh > r.h + 200, `the settings below, the page scrolls ${JSON.stringify(r)}`);
-        // The tabs: at the bottom of the window while the panel is in view.
-        await page.evaluate(() => window.scrollTo(0, document.getElementById('panel').offsetTop));
-        const tb = await page.locator('.tabBar').boundingBox();
-        assert(Math.abs(tb.y + tb.height - 800) < 4, `the tabs stick to the bottom: ${JSON.stringify(tb)}`);
-        await page.evaluate(() => window.scrollTo(0, 0));
+        // The drawer is as tall as its controls (no scroll inside it); the tabs are at its end.
+        const dr = await page.evaluate(() => {
+          const p = document.getElementById('panel'), t = document.querySelector('.tabBar').getBoundingClientRect(), b = p.getBoundingClientRect();
+          const inner = [p, document.getElementById('inspector')].some((e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY));
+          return { inner, gap: b.bottom - t.bottom, sticky: getComputedStyle(document.querySelector('.tabBar')).position };
+        });
+        assert(!dr.inner && dr.gap >= 0 && dr.gap < 12 && dr.sticky === 'static', `the drawer: ${JSON.stringify(dr)}`);
+        // No status line; no In / Out buttons (the keys I and O still set the range).
+        assert(!(await page.$('#status')) && !(await page.$('[data-act=in]')) && !(await page.$('[data-act=out]')), 'no status line, no I / O buttons');
         // Split view: the left of the divider is the original, the right the result.
         await page.evaluate(async () => {
           const N = window.neofx;

@@ -86,10 +86,10 @@ async function storeChecks(query) {
       const r = await N.configureStore();
       N.store.failAlloc = 0;
       await N.player.seek(0);
-      return { n: r.n, budget: r.budget, status: document.getElementById('status').textContent };
+      return { n: r.n, budget: r.budget, height: N.store.height };
     }, 64 * bpf);
     assert(probe.n === 16 && probe.budget === 16 * bpf, `${mode}: after 2 failed allocations: ${probe.n} layers, budget ${probe.budget}`);
-    assert(probe.status.startsWith('Buffer: 16 frames at 240p (≈ 2 MB)'), `${mode}: status "${probe.status}"`);
+    assert(probe.height === 240, `${mode}: the store at 240p: ${probe.height}`);
 
     // The ring: 16 layers. Play the full video with depth 15: at the end, the store holds 74..89.
     const ring = await page.evaluate(async () => {

@@ -5,7 +5,7 @@ import { checkPlatform } from './platform.js';
 import { Player } from './player.js';
 import { GpuClient } from './gpu-client.js';
 import { Preview } from './preview.js';
-import { workingSize, defaultBudget, bufferText, isIOS } from '../gpu/store.js';
+import { workingSize, defaultBudget, isIOS } from '../gpu/store.js';
 import { Timeline } from './ui/timeline.js';
 import { Inspector } from './ui/inspector.js';
 import { DEFAULTS, clone, setPath, migrateSettings } from './settings.js';
@@ -177,12 +177,10 @@ function scheduleMosh() {
     // An encode of this look that was made before: no new pass.
     if (moshPass.restore(key)) {
       moshPass.resend(key);
-      status();
       redrawPaused();
       return;
     }
     moshPass.start(currentFile, player.frameCount, key, fileKeys(currentFile), { w: d.w, h: d.h, settings: lookOf(settings.mosh), rotation: player.info.rotation });
-    status();
   }, 300);
 }
 
@@ -190,25 +188,6 @@ function redrawPaused() {
   if (player && !player.playing && !player.busy && player.vcur >= 0) quiet(gpu.call({ cmd: 'render', index: player.vcur }));
 }
 
-function status() {
-  const info = player.info;
-  const s = $('status');
-  if (!info) return;
-  const fps = player.stats.fps;
-  const slow = player.playing && fps > 0 && fps < info.fps * 0.9 && player.stats.shown > 10;
-  s.classList.toggle('warn', slow);
-  // (No video: what is open, its length; the ASCII mode needs no frame buffer.)
-  const parts = info.clock
-    ? [[stillSrc && `Picture ${stillSrc.width}×${stillSrc.height}`, audioSrc && `Audio ${audioSrc.name}`].filter(Boolean).join(' + '), `${(info.durationUs / 1e6).toFixed(1)} s`, `${info.fps} fps`]
-    : [bufferText(store.n, store.width, store.height), `${info.fps.toFixed(info.fps % 1 ? 2 : 0)} fps`];
-  if (audioSrc && !info.clock) parts.push(`Sound: ${audioSrc.name}`);
-  if (analysis && analysis.running) parts.unshift(`Analysis ${Math.round(analysis.progress * 100)} %`);
-  if (moshPass && moshPass.running) parts.unshift(`Mosh analysis ${Math.round(moshPass.progress * 100)} %`);
-  if (slow) parts.push(`Preview ${Math.round(fps)} fps`);
-  else if (!info.clock) parts.push(`${info.width}×${info.height}`);
-  const text = parts.join(' · ');
-  if (s.textContent !== text) s.textContent = text; // (each shown frame: no layout when the same)
-}
 
 // Make the store for the working size (plan §6.4). The store is empty after this.
 // saved: a slit history from before an export (slitSave), put back when it is for this size and line.
@@ -301,7 +280,6 @@ async function historyWithoutDecode(key) {
     if (analysis.running) analysis.stop();
     analysis.doneKey = key;
     if (!player.playing && !player.busy && player.vcur >= 0) quiet(gpu.call({ cmd: 'render', index: player.vcur }));
-    status();
     return true;
   } catch {
     setProgress(null);
@@ -572,7 +550,6 @@ async function openFile(file) {
       return;
     }
     await player.seek(0);
-    status();
   } finally {
     setLoading(null);
   }
@@ -596,7 +573,6 @@ async function openAudio(file) {
       sound.setBuffer(src.buffer, player.info.times[0]);
       muteButton();
       asciiSources();
-      status();
       return;
     }
     await openClock();
@@ -656,7 +632,6 @@ async function openClock(fps = 30) {
   modeChanged();
   asciiSources();
   await player.seek(0);
-  status();
 }
 
 // ASCII mode: the sources of a new file. The picture styles run at once (on a table of silence of
@@ -883,7 +858,6 @@ async function exportVideo(opts, onProgress = () => {}) {
         await syncWrap(true);
       }
       await player.seek(Math.max(0, player.current));
-      status();
     }
   }
 }
@@ -1126,7 +1100,7 @@ function presetPanel(sec) {
   };
   const acts = document.createElement('div');
   acts.className = 'presetActions randomBar';
-  const rand = btn('🎲 Randomize all', 'primary', () => randomize());
+  const rand = btn('Randomize all', 'primary', () => randomize());
   rand.id = 'randomizeBtn';
   rand.title = 'A new look for the sections that are not locked';
   const reset = btn('Reset to defaults', '', () => resetSettings());
@@ -1452,7 +1426,6 @@ function restartGpu() {
         await applySettings();
         scheduleAnalysis();
         await player.seek(t);
-        status();
       } else await gpu.call({ cmd: 'settings', settings: clone(settings) });
       showMessage(gpuLosses.length >= 3
         ? 'The browser has reset the GPU several times (most often: not enough memory). Choose a lower Preview resolution or a shorter Max delay.'
@@ -1501,7 +1474,6 @@ async function benchmark(opts) {
       $('resSelect').value = String(short);
       await configureStore();
       await player.seek(0);
-      status();
     },
     bufferAt: (w, h) => layerCount(store.usedBudget || defaultBudget(navigator.userAgent, navigator.maxTouchPoints), gpuCaps.maxLayers, w, h),
     exportVideo,
@@ -1550,7 +1522,6 @@ async function start() {
     needsFrame: (v) => settings.mode === 'ascii' && !!currentFile && !samples.has(v),
     onState: () => {
       timeline.update();
-      status();
     },
     onThumb: (i, index, bitmap) => timeline.addThumb(i, index, bitmap),
     onError: (msg) => showMessage(msg),
@@ -1563,7 +1534,6 @@ async function start() {
   moshPass = new MoshPass(DECODE_WORKER, MOSH_WORKER, kernels, {
     onProgress: (f) => {
       setProgress(f);
-      status();
     },
     onPackets: (key, w, h, from, pkts, complete, recs) => {
       const moved = [];
@@ -1572,7 +1542,6 @@ async function start() {
       redrawPaused();
     },
     onDone: () => {
-      status();
       redrawPaused();
     },
     onError: (msg) => {
@@ -1583,7 +1552,6 @@ async function start() {
   analysis = new Analysis(DECODE_WORKER, gpu, {
     onProgress: (f) => {
       setProgress(f);
-      status();
     },
     // New rows: show them on a paused preview.
     onRows: () => {
@@ -1595,7 +1563,6 @@ async function start() {
     onStored: analysisStored,
     onDone: () => {
       if (keepAll()) stored = storeKey();
-      status();
     },
   });
   inspector = new Inspector($('inspector'), {
@@ -1726,7 +1693,6 @@ async function start() {
     const t = Math.max(0, player.current);
     await configureStore();
     await player.seek(t);
-    status();
   });
   $('fileInput').addEventListener('change', (e) => openFiles(e.target.files));
   document.addEventListener('keydown', keys);

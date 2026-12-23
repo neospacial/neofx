@@ -13,7 +13,7 @@
   --w:#ffffff; --b:#000000; --mid:#808080;
   --unit:64px; --side:14px; --arrowW:48px;
   --bg:#000; --text:#e6eaf0; --dim:#aab2bc; --line:#191c21;
-  --accent:#eee100; --warn:#f5a524;
+  --accent:#ffffff; --warn:#f5a524;
   --ease:cubic-bezier(.22,.61,.36,1);
   --vh:100vh;
   --tr-h:58px; /* the transport row */
@@ -158,7 +158,12 @@ body.drag #addBtn{outline:2px solid var(--accent);outline-offset:6px}
 #transport .controls button.on{background:var(--w);color:var(--b)}
 #transport button svg{width:18px;height:18px;fill:currentColor;display:block;margin:auto;pointer-events:none}
 #transport [data-act="first"],#transport [data-act="last"]{display:none}
-#transport [data-act="play"]{width:42px;height:42px;border-radius:50%;background:var(--w);color:var(--b);border:0}
+/* play: a round metal button, as the arrows of the panel */
+#transport [data-act="play"]{width:44px;height:44px;border-radius:50%;color:#f4f8fc;border:1px solid #0d0f12;
+  background:radial-gradient(circle at 50% 30%,#6a7079 0%,#4a4f57 45%,#2c2f34 100%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 -2px 3px rgba(0,0,0,.45),0 2px 4px rgba(0,0,0,.7)}
+#transport [data-act="play"]:active{background:radial-gradient(circle at 50% 70%,#5a6068 0%,#3c4047 55%,#24272b 100%);box-shadow:inset 0 2px 4px rgba(0,0,0,.6)}
+#transport [data-act="play"] svg{filter:drop-shadow(0 1px 1px rgba(0,0,0,.6))}
 #transport .time,#transport .frame{font-variant-numeric:tabular-nums;color:var(--dim);font-size:11px;white-space:nowrap;flex:none}
 #transport .frame{min-width:46px}
 #transport .strip{flex:1 1 120px;min-width:80px;height:40px;border:1px solid #fff;border-radius:6px;touch-action:none;cursor:pointer}
@@ -168,7 +173,6 @@ body.drag #addBtn{outline:2px solid var(--accent);outline-offset:6px}
 body:not([data-mode="timemap"]) #viewBar [data-view="map"]{display:none}
 body.noVideo #viewBar{display:none}
 #muteBtn{min-width:40px;padding:0 8px;display:inline-flex;align-items:center;justify-content:center;flex:none}
-#status{padding:0 12px 6px;color:var(--dim);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:18px}
 #status.warn{color:var(--warn)}
 /* Tablets: the timeline gets its own row. */
 @media (max-width:1023px){
@@ -201,7 +205,7 @@ body.noVideo #viewBar{display:none}
 #modeTrack button{flex:0 0 100%;min-height:40px;background:transparent;border:0;box-shadow:none;color:#f4f8fc;
   font-size:13px;letter-spacing:.34em;text-indent:.34em;font-weight:800;text-shadow:0 1px 1px rgba(0,0,0,.6)}
 #modeDots{display:flex;gap:7px;justify-content:center;padding:2px 0 6px}
-#modeDots i{width:6px;height:6px;border-radius:50%;background:rgba(0,0,0,.45);box-shadow:inset 0 1px 1px rgba(0,0,0,.6)}
+#modeDots i{width:16px;height:3px;border-radius:2px;background:rgba(0,0,0,.45);box-shadow:inset 0 1px 1px rgba(0,0,0,.6)}
 #modeDots i.on{background:#f4f8fc;box-shadow:0 0 6px rgba(255,255,255,.6)}
 #modeDots i.off{opacity:.3}
 
@@ -215,7 +219,7 @@ body.noVideo #viewBar{display:none}
   border-top:1px solid rgba(0,0,0,.45);box-shadow:inset 0 1px 0 rgba(255,255,255,.10);pointer-events:none}
 #inspector details > summary::-webkit-details-marker{display:none}
 #inspector details > summary .secTools{pointer-events:auto;margin-left:auto}
-.tabBar{grid-column:1 / -1;position:sticky;bottom:0;z-index:3;display:grid;gap:2px;grid-template-columns:repeat(var(--n,6),1fr);
+.tabBar{grid-column:1 / -1;display:grid;gap:2px;grid-template-columns:repeat(var(--n,6),1fr);
   margin:14px -16px 0;padding:0 10px 8px;background:linear-gradient(180deg,#34383e,#2c2f34);
   border-top:1px solid rgba(0,0,0,.5);box-shadow:0 -1px 0 rgba(255,255,255,.10),0 -8px 14px rgba(0,0,0,.35);border-radius:0 0 9px 9px}
 .tabBar button{min-width:0;border:0;cursor:pointer;font-size:9.5px;letter-spacing:.13em;font-weight:700;padding:8px 4px 9px;
@@ -275,7 +279,9 @@ body.noVideo #viewBar{display:none}
 .toolRow button,.presetActions button,.presetFiles button,.asciiBody .chip{min-height:30px;font-size:9.5px;letter-spacing:.11em;font-weight:700;padding:0 10px;border-radius:15px;text-transform:uppercase}
 .toolRow button.on,.presetActions .primary{background:var(--w);color:var(--b);border-color:#fff}
 .secTools{display:inline-flex;gap:2px}
-.secTools button{min-height:24px;min-width:28px;padding:0 4px;background:transparent;border:0;box-shadow:none;font-size:13px;line-height:1}
+.secTools button{min-height:24px;min-width:28px;padding:0 4px;background:transparent;border:0;box-shadow:none;line-height:1;color:#aeb5be}
+.secTools button svg{width:16px;height:16px;display:block;margin:auto;pointer-events:none}
+.secTools button:hover,.secTools button.lock.on{color:#f4f8fc}
 .secTools button.lock.on{background:rgba(0,0,0,.3)}
 .randomBar .seed{font-size:11px;color:var(--dim);align-self:center}
 .setting.curve{grid-template-columns:1fr;gap:4px}
@@ -424,7 +430,7 @@ a.button{display:inline-flex;align-items:center;text-decoration:none}
     </section>
   </main>
 
-  <!-- The transport row (plan §4.2): play, loop, the timeline, In / Out, the view, mute, the status. -->
+  <!-- The transport row (plan §4.2): play, the timeline, loop, the view, mute. -->
   <footer id="transport">
     <div class="controls">
       <button type="button" data-act="first" aria-label="Go to start"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h2.5v14H4zM13 5v14L6.5 12zM20.5 5v14L14 12z"/></svg></button>
@@ -435,9 +441,7 @@ a.button{display:inline-flex;align-items:center;text-decoration:none}
       <span class="time">00:00.00 / 00:00.00</span>
       <span class="frame">f –</span>
       <canvas class="strip" aria-label="Timeline"></canvas>
-      <button type="button" data-act="loop" aria-label="Loop">Loop</button>
-      <button type="button" data-act="in" aria-label="In point" title="In (I)">I</button>
-      <button type="button" data-act="out" aria-label="Out point" title="Out (O)">O</button>
+      <button type="button" data-act="loop" aria-label="Loop" aria-pressed="false" title="Loop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10a4 4 0 0 1 4 4v1h-2.2v-1A1.8 1.8 0 0 0 17 9.2H7V12L3 8l4-4zM17 17H7a4 4 0 0 1-4-4v-1h2.2v1A1.8 1.8 0 0 0 7 14.8h10V12l4 4-4 4z"/></svg></button>
       <div id="viewBar" role="tablist" aria-label="View">
         <button type="button" data-view="result" class="on">Result</button>
         <button type="button" data-view="original">Original</button>
@@ -446,7 +450,6 @@ a.button{display:inline-flex;align-items:center;text-decoration:none}
       </div>
       <button id="muteBtn" type="button" aria-label="Mute" aria-pressed="false" title="Sound on (touch to mute)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M4 9h4l5-4v14l-5-4H4z"/><path class="on" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="off" d="M16.5 9.5l5 5M21.5 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
     </div>
-    <div id="status" aria-live="polite"></div>
   </footer>
 
   <!-- The settings (plan §4.3, §4.4): neoascii's metal; the modes side by side, the tabs at the bottom. -->
@@ -7410,6 +7413,7 @@ class Timeline {
     }
     const E = this.els || (this.els = { loop: this.$('[data-act=loop]'), time: this.$('.time'), frame: this.$('.frame') });
     E.loop.classList.toggle('on', P.loop);
+    E.loop.setAttribute('aria-pressed', String(!!P.loop));
     if (!E.inB) E.inB = this.$('[data-act=in]') || { classList: { toggle() {} } };
     if (!E.outB) E.outB = this.$('[data-act=out]') || { classList: { toggle() {} } };
     E.inB.classList.toggle('on', P.inPoint !== null);
@@ -7484,13 +7488,16 @@ class Timeline {
       ctx.fillStyle = 'rgba(0,0,0,.6)';
       ctx.fillRect(0, 0, x(a), h);
       ctx.fillRect(x(b), 0, w - x(b), h);
-      ctx.fillStyle = '#f5a524';
+      ctx.fillStyle = '#fff';
       ctx.fillRect(x(a) - dpr, 0, 2 * dpr, h);
       ctx.fillRect(x(b) - dpr, 0, 2 * dpr, h);
     }
-    if (!this.accent) this.accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#eee100';
-    ctx.fillStyle = this.accent;
-    ctx.fillRect(x(Math.max(0, P.current)) - dpr, 0, 2 * dpr, h);
+    // The playhead: white with a black edge (it shows on the white waveform too).
+    const px = x(Math.max(0, P.current));
+    ctx.fillStyle = '#000';
+    ctx.fillRect(px - 2 * dpr, 0, 4 * dpr, h);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(px - dpr, 0, 2 * dpr, h);
   }
 }
 
@@ -7743,7 +7750,7 @@ function curveEditor(opts) {
       ctx.beginPath(); ctx.moveTo(PAD, b); ctx.lineTo(W - PAD, b); ctx.stroke();
     }
     const f = monotoneCurve(pts);
-    ctx.strokeStyle = getComputedStyle(row).getPropertyValue('--accent').trim() || '#eee100';
+    ctx.strokeStyle = getComputedStyle(row).getPropertyValue('--accent').trim() || '#fff';
     ctx.lineWidth = 2;
     ctx.beginPath();
     for (let i = 0; i <= 100; i++) {
@@ -7962,6 +7969,12 @@ const { THUMB_W, THUMB_H, Inspector } = (() => {
 
 
 
+// The section tools: grey line icons (not emoji, which are in colour and differ between systems).
+const ICON = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const DICE = ICON('<rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><circle cx="8.5" cy="8.5" r="1.7" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/>');
+const LOCK_ON = ICON('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>');
+const LOCK_OFF = ICON('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>');
+
 const THUMB_W = 72;
 const THUMB_H = 40;
 
@@ -8012,7 +8025,7 @@ class Inspector {
         const tools = document.createElement('span');
         tools.className = 'secTools';
         const locked = this.app.locks && this.app.locks.has(name);
-        const lock = Object.assign(document.createElement('button'), { type: 'button', className: `lock${locked ? ' on' : ''}`, textContent: locked ? '🔒' : '🔓' });
+        const lock = Object.assign(document.createElement('button'), { type: 'button', className: `lock${locked ? ' on' : ''}`, innerHTML: locked ? LOCK_ON : LOCK_OFF });
         lock.title = 'Lock: Randomize keeps this section';
         lock.dataset.lock = name;
         lock.setAttribute('aria-pressed', String(!!locked));
@@ -8020,7 +8033,7 @@ class Inspector {
           e.preventDefault();
           this.app.toggleLock(name);
         });
-        const dice = Object.assign(document.createElement('button'), { type: 'button', className: 'dice', textContent: '🎲' });
+        const dice = Object.assign(document.createElement('button'), { type: 'button', className: 'dice', innerHTML: DICE });
         dice.title = 'Randomize this section';
         dice.dataset.dice = name;
         dice.addEventListener('click', (e) => {
@@ -16410,12 +16423,10 @@ function scheduleMosh() {
     // An encode of this look that was made before: no new pass.
     if (moshPass.restore(key)) {
       moshPass.resend(key);
-      status();
       redrawPaused();
       return;
     }
     moshPass.start(currentFile, player.frameCount, key, fileKeys(currentFile), { w: d.w, h: d.h, settings: lookOf(settings.mosh), rotation: player.info.rotation });
-    status();
   }, 300);
 }
 
@@ -16423,25 +16434,6 @@ function redrawPaused() {
   if (player && !player.playing && !player.busy && player.vcur >= 0) quiet(gpu.call({ cmd: 'render', index: player.vcur }));
 }
 
-function status() {
-  const info = player.info;
-  const s = $('status');
-  if (!info) return;
-  const fps = player.stats.fps;
-  const slow = player.playing && fps > 0 && fps < info.fps * 0.9 && player.stats.shown > 10;
-  s.classList.toggle('warn', slow);
-  // (No video: what is open, its length; the ASCII mode needs no frame buffer.)
-  const parts = info.clock
-    ? [[stillSrc && `Picture ${stillSrc.width}×${stillSrc.height}`, audioSrc && `Audio ${audioSrc.name}`].filter(Boolean).join(' + '), `${(info.durationUs / 1e6).toFixed(1)} s`, `${info.fps} fps`]
-    : [bufferText(store.n, store.width, store.height), `${info.fps.toFixed(info.fps % 1 ? 2 : 0)} fps`];
-  if (audioSrc && !info.clock) parts.push(`Sound: ${audioSrc.name}`);
-  if (analysis && analysis.running) parts.unshift(`Analysis ${Math.round(analysis.progress * 100)} %`);
-  if (moshPass && moshPass.running) parts.unshift(`Mosh analysis ${Math.round(moshPass.progress * 100)} %`);
-  if (slow) parts.push(`Preview ${Math.round(fps)} fps`);
-  else if (!info.clock) parts.push(`${info.width}×${info.height}`);
-  const text = parts.join(' · ');
-  if (s.textContent !== text) s.textContent = text; // (each shown frame: no layout when the same)
-}
 
 // Make the store for the working size (plan §6.4). The store is empty after this.
 // saved: a slit history from before an export (slitSave), put back when it is for this size and line.
@@ -16534,7 +16526,6 @@ async function historyWithoutDecode(key) {
     if (analysis.running) analysis.stop();
     analysis.doneKey = key;
     if (!player.playing && !player.busy && player.vcur >= 0) quiet(gpu.call({ cmd: 'render', index: player.vcur }));
-    status();
     return true;
   } catch {
     setProgress(null);
@@ -16805,7 +16796,6 @@ async function openFile(file) {
       return;
     }
     await player.seek(0);
-    status();
   } finally {
     setLoading(null);
   }
@@ -16829,7 +16819,6 @@ async function openAudio(file) {
       sound.setBuffer(src.buffer, player.info.times[0]);
       muteButton();
       asciiSources();
-      status();
       return;
     }
     await openClock();
@@ -16889,7 +16878,6 @@ async function openClock(fps = 30) {
   modeChanged();
   asciiSources();
   await player.seek(0);
-  status();
 }
 
 // ASCII mode: the sources of a new file. The picture styles run at once (on a table of silence of
@@ -17116,7 +17104,6 @@ async function exportVideo(opts, onProgress = () => {}) {
         await syncWrap(true);
       }
       await player.seek(Math.max(0, player.current));
-      status();
     }
   }
 }
@@ -17359,7 +17346,7 @@ function presetPanel(sec) {
   };
   const acts = document.createElement('div');
   acts.className = 'presetActions randomBar';
-  const rand = btn('🎲 Randomize all', 'primary', () => randomize());
+  const rand = btn('Randomize all', 'primary', () => randomize());
   rand.id = 'randomizeBtn';
   rand.title = 'A new look for the sections that are not locked';
   const reset = btn('Reset to defaults', '', () => resetSettings());
@@ -17685,7 +17672,6 @@ function restartGpu() {
         await applySettings();
         scheduleAnalysis();
         await player.seek(t);
-        status();
       } else await gpu.call({ cmd: 'settings', settings: clone(settings) });
       showMessage(gpuLosses.length >= 3
         ? 'The browser has reset the GPU several times (most often: not enough memory). Choose a lower Preview resolution or a shorter Max delay.'
@@ -17734,7 +17720,6 @@ async function benchmark(opts) {
       $('resSelect').value = String(short);
       await configureStore();
       await player.seek(0);
-      status();
     },
     bufferAt: (w, h) => layerCount(store.usedBudget || defaultBudget(navigator.userAgent, navigator.maxTouchPoints), gpuCaps.maxLayers, w, h),
     exportVideo,
@@ -17783,7 +17768,6 @@ async function start() {
     needsFrame: (v) => settings.mode === 'ascii' && !!currentFile && !samples.has(v),
     onState: () => {
       timeline.update();
-      status();
     },
     onThumb: (i, index, bitmap) => timeline.addThumb(i, index, bitmap),
     onError: (msg) => showMessage(msg),
@@ -17796,7 +17780,6 @@ async function start() {
   moshPass = new MoshPass(DECODE_WORKER, MOSH_WORKER, kernels, {
     onProgress: (f) => {
       setProgress(f);
-      status();
     },
     onPackets: (key, w, h, from, pkts, complete, recs) => {
       const moved = [];
@@ -17805,7 +17788,6 @@ async function start() {
       redrawPaused();
     },
     onDone: () => {
-      status();
       redrawPaused();
     },
     onError: (msg) => {
@@ -17816,7 +17798,6 @@ async function start() {
   analysis = new Analysis(DECODE_WORKER, gpu, {
     onProgress: (f) => {
       setProgress(f);
-      status();
     },
     // New rows: show them on a paused preview.
     onRows: () => {
@@ -17828,7 +17809,6 @@ async function start() {
     onStored: analysisStored,
     onDone: () => {
       if (keepAll()) stored = storeKey();
-      status();
     },
   });
   inspector = new Inspector($('inspector'), {
@@ -17959,7 +17939,6 @@ async function start() {
     const t = Math.max(0, player.current);
     await configureStore();
     await player.seek(t);
-    status();
   });
   $('fileInput').addEventListener('change', (e) => openFiles(e.target.files));
   document.addEventListener('keydown', keys);

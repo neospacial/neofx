@@ -110,6 +110,7 @@ export class Timeline {
     }
     const E = this.els || (this.els = { loop: this.$('[data-act=loop]'), time: this.$('.time'), frame: this.$('.frame') });
     E.loop.classList.toggle('on', P.loop);
+    E.loop.setAttribute('aria-pressed', String(!!P.loop));
     if (!E.inB) E.inB = this.$('[data-act=in]') || { classList: { toggle() {} } };
     if (!E.outB) E.outB = this.$('[data-act=out]') || { classList: { toggle() {} } };
     E.inB.classList.toggle('on', P.inPoint !== null);
@@ -184,12 +185,15 @@ export class Timeline {
       ctx.fillStyle = 'rgba(0,0,0,.6)';
       ctx.fillRect(0, 0, x(a), h);
       ctx.fillRect(x(b), 0, w - x(b), h);
-      ctx.fillStyle = '#f5a524';
+      ctx.fillStyle = '#fff';
       ctx.fillRect(x(a) - dpr, 0, 2 * dpr, h);
       ctx.fillRect(x(b) - dpr, 0, 2 * dpr, h);
     }
-    if (!this.accent) this.accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#eee100';
-    ctx.fillStyle = this.accent;
-    ctx.fillRect(x(Math.max(0, P.current)) - dpr, 0, 2 * dpr, h);
+    // The playhead: white with a black edge (it shows on the white waveform too).
+    const px = x(Math.max(0, P.current));
+    ctx.fillStyle = '#000';
+    ctx.fillRect(px - 2 * dpr, 0, 4 * dpr, h);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(px - dpr, 0, 2 * dpr, h);
   }
 }
