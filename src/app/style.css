@@ -224,3 +224,13 @@ a.button{display:inline-flex;align-items:center;min-height:32px;padding:0 12px;b
 #muteBtn[aria-pressed="true"] .off{display:inline}
 #muteBtn[aria-pressed="true"]{color:var(--warn)}
 #muteBtn:disabled{opacity:.35}
+
+/* ASCII mode controls (temporary, until the drawer: plan neofx-plan-ui-rework.md §4) */
+.asciiBody { padding: 4px 12px 10px; }
+.asciiBody .arow { display: grid; grid-template-columns: 9.5em 1fr 4.5em; align-items: center; gap: 6px; margin: 4px 0; font-size: 12px; }
+.asciiBody .arow.tog { grid-template-columns: auto 1fr; }
+.asciiBody .arow select, .asciiBody .arow input[type="text"], .asciiBody .arow input[type="color"] { grid-column: 2 / 4; min-width: 0; }
+.asciiBody .arow output { text-align: right; opacity: 0.8; font-variant-numeric: tabular-nums; }
+.asciiBody .asub { margin: 10px 0 2px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.7; }
+.asciiBody .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+.asciiBody .chip { font-size: 11px; padding: 4px 8px; }

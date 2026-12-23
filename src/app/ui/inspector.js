@@ -46,7 +46,7 @@ export class Inspector {
     };
     const on = (key) => (v) => this.app.change(key, v);
     // The tab of each section in the narrow layout (plan §12.3).
-    const TABS = { presets: 'presets', mode: 'mode', map: 'map', adjust: 'map', anim: 'map', source: 'map', time: 'time', time2: 'time', warp: 'time', mosh: 'time', composite: 'mix', look: 'look' };
+    const TABS = { a_presets: 'presets', a_style: 'map', a_grid: 'time', a_img: 'mix', a_glyph: 'mix', a_col: 'look', a_fx: 'look', presets: 'presets', mode: 'mode', map: 'map', adjust: 'map', anim: 'map', source: 'map', time: 'time', time2: 'time', warp: 'time', mosh: 'time', composite: 'mix', look: 'look' };
     const sec = (name, title, def = true) => {
       const d = section(title, open[name] ?? def);
       d.dataset.name = name;
@@ -81,10 +81,24 @@ export class Inspector {
     const bool = (parent, key, label) => add(parent, toggle({ key, label, value: getPath(S, key), onChange: on(key) }));
 
     // Presets (plan §12.5): Randomize all, Reset to defaults, the looks, Save and Load.
-    if (this.app.presetPanel) this.app.presetPanel(sec('presets', 'Presets', false));
+    if (this.app.presetPanel && S.mode !== 'ascii') this.app.presetPanel(sec('presets', 'Presets', false));
 
     const mode = sec('mode', 'Mode');
-    add(mode, segmented({ key: 'mode', options: [['timemap', 'Time Map'], ['slitscan', 'Slit Scan']], value: S.mode, onChange: on('mode') }));
+    add(mode, segmented({ key: 'mode', options: [['ascii', 'ASCII'], ['timemap', 'Time Map'], ['slitscan', 'Slit Scan']], value: S.mode, onChange: on('mode') }));
+
+    // ASCII (plan neofx-plan-ui-rework.md §4.4): the tabs of neoascii's controls, as sections here.
+    if (S.mode === 'ascii' && this.app.asciiTabs) {
+      const tabs = this.app.asciiTabs();
+      for (const tb of tabs) {
+        const d = sec(`a_${tb.id}`, tb.name.charAt(0) + tb.name.slice(1).toLowerCase(), tb.id === 'style');
+        const body = el('div', 'asciiBody');
+        body.dataset.tabid = tb.id;
+        d.append(body);
+        this.app.asciiRender(body, tb.items);
+      }
+      this.tabBar([['presets', 'Presets'], ['mode', 'Mode'], ['map', 'Style'], ['time', 'Grid'], ['mix', 'Glyph'], ['look', 'Colour']]);
+      return;
+    }
 
     if (S.mode === 'timemap') {
       // Map.

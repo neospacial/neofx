@@ -15,6 +15,7 @@ export class Preview {
     this.zoom = null; // null = Fit; else the scale (CSS px for each working px)
     this.pan = [0, 0]; // the offset of the canvas centre from the area centre (CSS px)
     this.onChange = null;
+    this.extra = []; // other canvases placed as this one (ASCII mode)
     this.space = false;
     new ResizeObserver(() => this.fit()).observe(area);
     // Space held: drag to pan. spacePanned: a pan happened while Space was down (then Space does
@@ -129,12 +130,14 @@ export class Preview {
     const s = this.scale();
     if (!(s > 0)) return;
     const cw = this.w * s, ch = this.h * s;
-    const st = this.canvas.style;
-    st.position = 'absolute';
-    st.width = `${Math.round(cw)}px`;
-    st.height = `${Math.round(ch)}px`;
-    st.left = `${Math.round((r.width - cw) / 2 + this.pan[0])}px`;
-    st.top = `${Math.round((r.height - ch) / 2 + this.pan[1])}px`;
+    for (const cv of [this.canvas, ...this.extra]) {
+      const st = cv.style;
+      st.position = 'absolute';
+      st.width = `${Math.round(cw)}px`;
+      st.height = `${Math.round(ch)}px`;
+      st.left = `${Math.round((r.width - cw) / 2 + this.pan[0])}px`;
+      st.top = `${Math.round((r.height - ch) / 2 + this.pan[1])}px`;
+    }
     if (this.onChange) this.onChange();
   }
 }

@@ -44,6 +44,11 @@ export function bundle(files, src = SRC) {
       names.push(name);
       return decl;
     });
+    // export { a, b }; (a module copied from another app: src/ascii/neoascii.js)
+    code = code.replace(/^export\s*\{([^}]*)\};?[ \t]*$/gm, (m, list) => {
+      for (const n of list.split(',').map((x) => x.trim()).filter(Boolean)) names.push(n);
+      return '';
+    });
     if (/^export\s/m.test(code)) throw new Error(`${f}: unsupported export form`);
     parts.push(`// ---- ${f}\nconst { ${names.join(', ')} } = (() => {\n${code}\nreturn { ${names.join(', ')} };\n})();\n`);
   }

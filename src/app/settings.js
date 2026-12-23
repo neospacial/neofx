@@ -4,7 +4,8 @@ import { defaultParams } from '../maps/builtin.js';
 import { MOSH_DEFAULTS } from '../mosh/look.js';
 
 export const DEFAULTS = {
-  mode: 'timemap', // 'timemap' | 'slitscan'
+  mode: 'timemap', // 'timemap' | 'slitscan' | 'ascii'
+  ascii: null, // ASCII mode (src/ascii/ascii.js state(): style, shared, values); null: the defaults
   // Mosh (timemap.mosh, slitscan.mosh): the size of the mosh picture (short side), the neomosh encoder
   // look, and Refresh (src/mosh/look.js).
   mosh: { ...MOSH_DEFAULTS },
@@ -103,7 +104,7 @@ export function getPath(o, path) {
 export function setPath(o, path, v) {
   const keys = path.split('.');
   const last = keys.pop();
-  keys.reduce((x, k) => x[k], o)[last] = v;
+  keys.reduce((x, k) => (x[k] ??= {}), o)[last] = v;
 }
 
 // The delay steps setting: one range 1..64 (1 = smooth; the old 0 is 1).

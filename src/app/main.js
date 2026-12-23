@@ -30,6 +30,10 @@ import { compileKernels } from '../mosh/codec/wasm.js';
 import { PREROLL } from '../gpu/moshfx.js';
 import { recordBuffers } from '../mosh/splice.js';
 import { PreviewAudio } from './audio.js';
+import { AsciiMode, analyse, buildPeaks } from '../ascii/ascii.js';
+import { asciiTabs, renderItems } from '../ascii/controls.js';
+import { decodeTrackMono, FrameSamples } from '../ascii/source.js';
+import { Shared } from '../ascii/neoascii.js';
 
 const $ = (id) => document.getElementById(id);
 const VERSION = '@VERSION@';
@@ -45,6 +49,14 @@ let exporter = null; // the export that runs
 let moshPass = null; // the mosh analysis pass (Time Map and Slit Scan with Mosh on)
 let kernels = null; // the compiled WebAssembly codec (or null: JavaScript)
 const sound = new PreviewAudio(); // the sound of the preview playback
+// ASCII mode (plan neofx-plan-ui-rework.md §2): neoascii's engine, the small pictures of the frames,
+// and its own canvas on the preview (the GPU engine does not draw in this mode).
+const ascii = new AsciiMode();
+const samples = new FrameSamples();
+let asciiJob = 0; // a new file stops the analysis of the old one
+let asciiIndex = -1; // the frame on the ASCII canvas
+Shared.setPicTest(() => ascii.hasVideo && !!ascii.cur() && ascii.cur().media === 'video');
+Shared.setStartWidth(window.innerWidth || 1024);
 const MUTE_KEY = 'neofx.muted';
 let layout = null;
 const history = new History();
@@ -109,6 +121,10 @@ function setState(state) {
 // The mode on the page; the Export button needs the encoder of the browser.
 function modeChanged() {
   document.body.dataset.mode = settings.mode;
+  const open = !!player && !!player.info;
+  $('view').hidden = !open || settings.mode === 'ascii';
+  $('asciiView').hidden = !open || settings.mode !== 'ascii';
+  if (open && settings.mode === 'ascii' && !player.playing && player.current >= 0) quiet(player.seek(player.current));
   const ok = !!player && !!player.info && platform.encoder;
   $('exportBtn').disabled = !ok;
   $('exportBtn').title = ok || !player || !player.info ? '' : 'This browser has no video encoder.';
@@ -377,6 +393,7 @@ function change(path, value, final) {
     if (final) history.cut();
   }
   setPath(settings, path, value);
+  if (path.startsWith('ascii.')) return asciiChanged(final);
   if (path === 'timemap.mosh') clampDelay();
   if (path === 'mode') modeChanged();
   if (path === 'mode' || path === 'loopPixels' || path.startsWith('mosh.') || path.endsWith('.mosh') || path === 'slitscan.time') scheduleMosh();
@@ -473,7 +490,9 @@ async function openFile(file) {
     }
     setLoading(`Preparing ${file.name}…`);
     // The sound: its track is read in the background (the picture does not wait for it).
-    sound.open(file).then(() => file === currentFile && muteButton());
+    const soundReady = sound.open(file);
+    soundReady.then(() => file === currentFile && muteButton());
+    asciiSources(file, info, soundReady);
     setState('open');
     $('view').hidden = false;
     modeChanged();
@@ -489,6 +508,94 @@ async function openFile(file) {
   } finally {
     setLoading(null);
   }
+}
+
+// ASCII mode: the sources of a new file. The picture styles run at once (on a table of silence of
+// the video's length); the audio styles when the analysis of the sound is done.
+function videoSeconds(info) {
+  const T = info.times, n = T.length;
+  if (!n) return 1;
+  const step = n > 1 ? (T[n - 1] - T[0]) / (n - 1) : 33333;
+  return (T[n - 1] - T[0] + step) / 1e6;
+}
+async function asciiSources(file, info, soundReady) {
+  const job = ++asciiJob;
+  samples.clear();
+  asciiIndex = -1;
+  const duration = videoSeconds(info);
+  ascii.setSources({ table: null, duration, video: true });
+  if (settings.mode === 'ascii') inspector.build(settings, limits());
+  await soundReady;
+  if (job !== asciiJob || !sound.track) return;
+  try {
+    const pcm = await decodeTrackMono(file, sound.track, () => job !== asciiJob);
+    if (!pcm || job !== asciiJob) return;
+    const table = await analyse(pcm.mono, pcm.sampleRate, null, () => job !== asciiJob);
+    if (!table || job !== asciiJob) return;
+    // (The video's length leads: the table of the track keeps its own time.)
+    ascii.setSources({ table, duration, video: true, peaks: buildPeaks(pcm.mono, 1400) });
+    settings.ascii = ascii.state();
+    if (settings.mode === 'ascii') {
+      inspector.build(settings, limits());
+      paintAscii();
+    }
+  } catch (e) {
+    console.warn('ASCII: no sound analysis', e);
+  }
+}
+
+// The ASCII canvas: CSS size from the preview, pixels = CSS size x the device ratio (long side up
+// to 1920: the grid is in columns, so the size changes the sharpness, never the picture).
+function sizeAscii() {
+  const cv = $('asciiView');
+  const r = cv.getBoundingClientRect();
+  if (r.width < 2 || r.height < 2) return cv;
+  let w = r.width * Math.min(2, window.devicePixelRatio || 1), h = r.height * Math.min(2, window.devicePixelRatio || 1);
+  const k = Math.min(1, 1920 / Math.max(w, h));
+  w = Math.max(16, Math.round(w * k));
+  h = Math.max(16, Math.round(h * k));
+  if (cv.width !== w || cv.height !== h) {
+    cv.width = w;
+    cv.height = h;
+  }
+  return cv;
+}
+
+// Draw frame index (default: the frame on the canvas) in ASCII mode. pic: its small picture.
+function paintAscii(index = asciiIndex, pic = null) {
+  if (settings.mode !== 'ascii' || !player || !player.info || index < 0) return false;
+  const p = pic || samples.get(index);
+  if (p) ascii.setPicture(p);
+  asciiIndex = index;
+  const T = player.info.times;
+  const t = (T[Math.min(index, T.length - 1)] - T[0]) / 1e6;
+  return ascii.paint(sizeAscii(), t);
+}
+
+// A setting of ASCII mode changed (an undo step and the save are done in change()).
+function asciiChanged(final) {
+  ascii.load(settings.ascii);
+  if (final !== false) inspector.build(settings, limits());
+  saveLocal();
+  undoButtons();
+  paintAscii();
+}
+
+// The PRESETS tab of ASCII mode: neoascii's looks, Surprise me and Reset (each one undo step).
+const asciiApp = {
+  change: (path, value, final) => change(path, value, final),
+  look: (vals) => asciiReplace(() => Shared.applyLook(vals)),
+  random: () => asciiReplace(() => Shared.randomise()),
+  reset: () => asciiReplace(() => Shared.reset()),
+};
+function asciiReplace(fn) {
+  history.record(JSON.stringify(settings), 'ascii');
+  history.cut();
+  ascii.load(settings.ascii);
+  fn();
+  ascii.merge();
+  settings.ascii = ascii.state();
+  asciiChanged(true);
 }
 
 // Export (plan §11): the engine is made again at the export size, then at the preview size after.
@@ -679,6 +786,9 @@ const getPathSafe = (path) => {
 function replaceSettings(next) {
   for (const k of Object.keys(settings)) delete settings[k];
   Object.assign(settings, clone(next));
+  if (!settings.ascii) settings.ascii = ascii.state();
+  ascii.load(settings.ascii);
+  paintAscii();
   if (player && player.info) clampDelay();
   inspector.build(settings, limits());
   modeChanged();
@@ -1189,6 +1299,7 @@ async function start() {
   }
   if (p.notes.length) showMessage(p.notes.join(' '));
   preview = new Preview($('view'), $('preview'));
+  preview.extra = [$('asciiView')];
   // The WebAssembly codec of the mosh, compiled once (the workers get it); null: JavaScript.
   kernels = await compileKernels();
   gpu = makeGpu($('view'));
@@ -1200,8 +1311,14 @@ async function start() {
     return;
   }
   player = new Player(DECODE_WORKER, {
-    consume: (index, frame, show) => gpu.call({ cmd: 'upload', index, frame, show }, [frame]),
-    render: (index) => gpu.call({ cmd: 'render', index }),
+    consume: (index, frame, show) => {
+      if (settings.mode !== 'ascii') return gpu.call({ cmd: 'upload', index, frame, show }, [frame]);
+      const cv = samples.put(index, frame);
+      if (show) paintAscii(index, cv);
+      return gpu.call({ cmd: 'upload', index, frame, show: false }, [frame]);
+    },
+    render: (index) => (settings.mode === 'ascii' ? Promise.resolve(paintAscii(index)) : gpu.call({ cmd: 'render', index })),
+    needsFrame: (v) => settings.mode === 'ascii' && ascii.hasVideo && !samples.has(v),
     onState: () => {
       timeline.update();
       status();
@@ -1265,12 +1382,16 @@ async function start() {
     toggleLock,
     randomize: (list) => randomize(list),
     presetPanel,
+    asciiTabs: () => asciiTabs(ascii),
+    asciiRender: (body, items) => renderItems(body, items, ascii, asciiApp),
   });
   const saved = loadLocal();
   if (saved) {
     for (const k of Object.keys(settings)) delete settings[k];
     Object.assign(settings, saved);
   }
+  if (settings.ascii) ascii.load(settings.ascii);
+  settings.ascii = ascii.state();
   inspector.build(settings, { maxDelay: 999, maxAge: 600 });
   quiet(gpu.setSettings(clone(settings)));
   for (const b of document.querySelectorAll('#viewBar button[data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
@@ -1293,6 +1414,7 @@ async function start() {
   preview.onChange = () => {
     handles.update();
     viewChanged();
+    paintAscii();
   };
   $('presetsBtn').addEventListener('click', openPresets);
   $('undoBtn').addEventListener('click', undo);

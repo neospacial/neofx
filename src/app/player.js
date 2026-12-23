@@ -186,7 +186,10 @@ export class Player {
     this.target = p.t;
     const pass = this.pass;
     const v = this.virt(p.t);
-    const from = this.firstMissing(Math.max(0, v - this.usableDepth), v);
+    let from = this.firstMissing(Math.max(0, v - this.usableDepth), v);
+    // (ASCII mode: the picture of frame v is on the main thread, not only in the store; when it is
+    // not there, the frame is decoded again.)
+    if (from > v && this.opts.needsFrame && this.opts.needsFrame(v)) from = v;
     if (from > v) {
       // All in the store: no decode.
       const job = ++this.job;
