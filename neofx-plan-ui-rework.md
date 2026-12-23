@@ -1,7 +1,6 @@
 # neofx — ASCII mode and the drawer UI (plan, draft 1)
 
-Status: **draft, for review**. Nothing here is built yet. Open questions are in §9; the defaults
-written in the plan are what gets built if a question is answered "default".
+Status: **agreed** (draft 2, with the answers of the planning chat, §9). Building in the phases of §7.
 
 ## 1. Goal
 
@@ -28,7 +27,7 @@ All of it, as a mode:
 | Glow, scanlines, colour split, grain, vignette, beat pulse | FX tab |
 | 12 looks, Surprise me, Reset | PRESETS tab |
 | WebGL2 cell painter + 2D fallback | Same code, its own canvas in the preview |
-| MP4 (H.264 + AAC), WebM/VP9/Opus fallback; PNG for stills | One export for all modes (§6) |
+| MP4 (H.264 + AAC), WebM/VP9/Opus fallback; PNG for stills | One export for all modes (§6); no WebM: neofx's own MP4 muxer, Opus-in-MP4 where there is no AAC encoder |
 | Opening screen: character grid + glass orb behind the plus | Kept as the start screen |
 | Determinism (frame = pure function of time), resolution-independent grid | Kept; tested the same way |
 
@@ -43,7 +42,10 @@ world, styles, styles2, asciify, combos, params) with the logic unchanged. What 
 
 ## 3. Sources: video, audio, both
 
-- **Open** accepts a video or an audio file (and a still picture, §9 Q1).
+- **Open** accepts a video (MP4, MOV), an audio file (anything the browser decodes: WAV, MP3, M4A, AAC,
+  OGG, Opus, FLAC, AIFF) or a still picture (ASCII only; Export becomes **Save picture**, a PNG). A
+  still counts as the video source. WebM / MKV video, which neoascii opened through `<video>`, is not
+  read: every mode decodes video through neofx's MP4 demuxer.
 - One video and one audio file can be loaded at the same time. Opening a video replaces the video;
   opening an audio file replaces the audio. The other one stays.
 - **Time Map and Slit Scan** need a video. With an audio file loaded too, the audio file replaces the
@@ -67,16 +69,32 @@ The plus opens a sheet with the ways in. Phones distinguish these, desktops most
 
 | Button | What it opens |
 |---|---|
-| **Files** | The file picker (any video or audio file) |
-| **Photos** (phones) | The photo library / camera roll (videos) |
-| **Camera** (phones) | Records a video with the system camera app (`capture`) |
+| **Files** | The file picker (video, audio or picture) |
+| **Photos** (phones) | The photo library / camera roll |
+| **Camera** | The built-in camera (§4.5), where the browser has one (`getUserMedia`) |
 | Cancel | Closes the sheet |
 
-On a desktop only **Files** shows (plus drag and drop anywhere). See §9 Q2 for whether "Camera" means
-the system camera app or a live in-app camera.
+On a desktop: Files and Camera (if a camera is there), plus drag and drop anywhere.
+
+### 4.5 Built-in camera
+A live camera view in the app (front / back switch on phones, sound on/off). Record and stop. The
+recording is encoded by neofx itself (WebCodecs H.264 + AAC, or Opus where there is no AAC encoder)
+and written with neofx's MP4 muxer, so it opens like any MP4 on every browser (MediaRecorder writes
+WebM on some). When it stops: **Save** (download the MP4 to the device) and **Use** (load it as the
+video source); both can be done. No effects run live on the camera.
 
 ### 4.2 Main view
-As soon as a file is chosen the app is in the main view (no animation). It stays there until reload.
+As soon as a file is chosen the app is in the main view (no animation). It stays there until a
+reload, which goes back to the start screen (no restore prompt). The page is one sheet that scrolls:
+only the start screen does not scroll.
+
+- **Preview**: the full window width. In a landscape window it is the full window height less the
+  transport row, so the first screen is the preview and the transport, and the settings are below:
+  scroll down to them. In a portrait window its height follows the video's shape (up to 70% of the
+  window). The picture is fitted inside (black bars where the shapes differ).
+- **Transport row** right under the preview: play, loop, the timeline (thumbnails; the waveform for
+  audio, under the thumbnails when both are loaded), In / Out, the Result / Original / Split switch,
+  mute, and the status readout (buffer, analysis %).
 
 ```
 ┌────────────────────────────────────────────┐
@@ -106,7 +124,7 @@ As soon as a file is chosen the app is in the main view (no animation). It stays
 ### 4.3 Modes carousel
 - Three panels side by side, one per mode: ASCII, Time Map, Slit Scan. Only the current mode renders.
 - Change mode by: swiping the preview or the panel's title strip (touch), Shift + scroll wheel, the
-  ← → keys, or the narrow ‹ › arrows on the panel's sides.
+  `[` `]` keys, or the narrow ‹ › arrows on the panel's sides. ← → stay frame step (Shift: 10).
 - Swipes don't start on a slider, a map handle or the split line (those keep their drags).
 
 ### 4.4 Tabs per mode (default)
@@ -124,26 +142,34 @@ the composite and the look. ASCII with video has 7 tabs: two rows of 4 on narrow
 
 | Control today | Proposed place |
 |---|---|
-| Play, first/last, frame step, loop | Transport row above the panel (play + loop buttons); frame step and first/last on keys `,` `.` Home End |
-| Timeline (thumbnails, In/Out markers) | Same row; shows the waveform for audio-only, thumbnails + waveform with both |
-| Mute | Transport row, right end |
+| Play, first/last, frame step, loop | Transport row (play, loop); keys as now: ← → frame step, Home End, J K L, Space |
+| Timeline (thumbnails, In/Out markers) | Transport row; the waveform for audio-only, thumbnails + waveform with both |
+| Mute | Transport row |
 | Undo / Redo | Bottom bar between OPEN and EXPORT (and Ctrl/Cmd+Z, Shift+Z) |
-| View: Result / Original / Split | A small segmented switch on the preview's corner (Time Map, Slit Scan, and ASCII with video) |
-| Preview resolution | In each mode's LOOK/MIX tab? → §9 Q4 |
+| View: Result / Original / Split | Transport row (not with audio only) |
+| Preview resolution | The last tab of each mode (LOOK, MIX, FX) |
 | Status line (buffer frames, analysis %) | A one-line readout in the transport row |
 | Randomize | PRESETS tab of each mode (with Reset, as neoascii's Surprise me / Reset) |
 | Preset files (save / load) | PRESETS tab |
 | Map PNG import, curve editor | MAP tab |
 | Performance test | PRESETS tab, at the bottom (or removed) |
-| Keyboard: ← → step frames | ← → now change mode; frames step with `,` `.` |
+| Keyboard | Unchanged; `[` `]` change mode |
 
 ## 6. Export
 
-One **EXPORT** button for all modes, at the bottom of the panel, opening the export sheet (neofx's
-dialog restyled): range (Full / In–Out), size, quality, sound on/off. ASCII adds frame rate
-(24/30/60) when there is no video, and **Save picture** (PNG) for a still. neofx's muxer stays (MP4,
-H.264 + AAC); neoascii's WebM/Opus fallback comes along for browsers without H.264 or AAC encoders.
-The export renders on the preview as it goes (neoascii) with the progress bar as the stop button.
+One **EXPORT** button for all modes, at the bottom of the panel, opening one export sheet (neofx's
+dialog and neoascii's OUT tab combined, in the metal look): range (Full / In–Out), size, quality,
+sound on/off, and a line saying exactly what file you will get. ASCII adds the frame rate (24 / 30 /
+60) when there is no video (with a video: the video's frame times), and a still gives **Save
+picture** (PNG).
+
+- **Video:** H.264 with the browser's encoder (WebCodecs), as now. No WebM.
+- **Sound:** the video's own track is copied as it is (no encoding, as now). A separate audio file
+  that is AAC or Opus in MP4 / M4A is copied too. Any other audio (MP3, WAV, FLAC, OGG, …, and the
+  ASCII audio-only case) is encoded: AAC where the browser has an AAC encoder, otherwise Opus in MP4
+  (neofx's muxer writes both). A replacement audio file shorter than the video just ends early (the
+  rest is silent); a longer one is cut at the end of the video.
+- The export plays on the preview as it renders (neoascii), with the progress bar as the stop button.
 
 ## 7. Phases
 
@@ -165,6 +191,16 @@ Each phase is committed and tested on its own.
 - neofx: the top bar, the right-hand inspector and its section list, the separate preset gallery
   button, the view bar as a strip.
 
-## 9. Open questions
+## 9. Decisions (planning chat)
 
-See the chat message that came with this draft; answers will be written back here.
+1. Still pictures: kept (ASCII only, Save picture).
+2. Camera: the built-in camera, recording to an MP4 that can be saved and used (§4.5).
+3. No restore prompt; a reload goes back to the start screen.
+4. Controls: as §5; the Result / Original / Split switch is in the transport row.
+5. The page scrolls as one sheet (only the start screen does not); on a landscape window the preview
+   fills the window and the settings are below.
+6. Tabs: arranged as §4.4 (narrow windows: two rows, 4 + 3 for 7 tabs).
+7. ← → stay frame step; modes change with `[` `]`, Shift + scroll, swipes and the side arrows.
+8. Swipes: on the preview and the panel's title strip, not from a slider, handle or the split line.
+9. Lengths in ASCII: the video's length when there is a video, else the audio's.
+10. One export sheet; no WebM (MP4 with AAC, or Opus where there is no AAC encoder).
