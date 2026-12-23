@@ -10,60 +10,54 @@
 <!--@css:style.css-->
 </head>
 <body data-state="start">
-<div id="app">
-  <header id="topBar">
-    <span id="logo">neofx</span>
-    <button id="openBtn" type="button">Open</button>
-    <button id="presetsBtn" class="wide" type="button">Presets</button>
-    <button id="undoBtn" class="wide" type="button" disabled aria-label="Undo" title="Undo (Ctrl+Z)">↶</button>
-    <button id="redoBtn" class="wide" type="button" disabled aria-label="Redo" title="Redo (Shift+Ctrl+Z)">↷</button>
-    <span class="spacer"></span>
-    <span id="status" aria-live="polite"></span>
-    <button id="muteBtn" type="button" aria-label="Mute" aria-pressed="false" title="Sound on (touch to mute)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M4 9h4l5-4v14l-5-4H4z"/><path class="on" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="off" d="M16.5 9.5l5 5M21.5 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-    <button id="menuBtn" type="button" aria-label="More" aria-haspopup="menu" aria-expanded="false">⋯</button>
-    <button id="exportBtn" type="button" disabled>Export</button>
-    <div id="menu" role="menu" hidden>
-      <button type="button" role="menuitem" data-act="presets" class="narrow">Presets</button>
-      <button type="button" role="menuitem" data-act="undo" class="narrow">Undo</button>
-      <button type="button" role="menuitem" data-act="redo" class="narrow">Redo</button>
-      <button type="button" role="menuitem" data-act="bench">Performance test…</button>
-    </div>
-  </header>
+<!-- The start screen (plan neofx-plan-ui-rework.md §4.1): neoascii's field, the orb, the plus. -->
+<div id="startScreen">
+  <pre id="idle" aria-hidden="true"></pre>
+  <button id="addBtn" class="plus orbOn" type="button" aria-label="Open a video, an audio file or a picture">
+    <span class="orb" aria-hidden="true">
+      <svg class="orbSvg" width="100" height="100" viewBox="0 0 100 100">
+        <defs>
+          <linearGradient id="orbGrad" x1="0" y1="0" x2="0" y2="1"><stop class="orbStop1" offset="0.3"></stop><stop class="orbStop2" offset="0.7"></stop></linearGradient>
+          <filter id="orbBlur" filterUnits="userSpaceOnUse" x="-30" y="-30" width="160" height="160" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="7"></feGaussianBlur></filter>
+          <mask id="orbMask" maskUnits="userSpaceOnUse" x="-30" y="-30" width="160" height="160">
+            <polygon points="25,25 75,25 50,75" fill="white" filter="url(#orbBlur)"></polygon>
+            <polygon points="50,25 75,75 25,75" fill="white" filter="url(#orbBlur)"></polygon>
+            <polygon points="35,35 65,35 50,65" fill="white" filter="url(#orbBlur)"></polygon>
+            <polygon points="35,35 65,35 50,65" fill="white" filter="url(#orbBlur)"></polygon>
+            <polygon points="35,35 65,35 50,65" fill="white" filter="url(#orbBlur)"></polygon>
+            <polygon points="35,35 65,35 50,65" fill="white" filter="url(#orbBlur)"></polygon>
+          </mask>
+        </defs>
+        <rect width="100" height="100" fill="url(#orbGrad)" mask="url(#orbMask)"></rect>
+      </svg>
+    </span>
+  </button>
+</div>
 
+<!-- The ways in (the plus, and OPEN). -->
+<div id="sheet" role="dialog" aria-modal="true" aria-label="Open" hidden>
+  <div id="sheetIn">
+    <button id="optFiles" class="opt" type="button">FILES</button>
+    <button id="optPhotos" class="opt" type="button" hidden>PHOTOS</button>
+    <button id="optCamera" class="opt" type="button" hidden>CAMERA</button>
+    <button id="optCancel" class="optx" type="button">CANCEL</button>
+  </div>
+</div>
+
+<div id="app">
   <main id="stage">
     <section id="preview" aria-label="Preview">
-      <div id="startScreen">
-        <label id="dropArea" for="fileInput">
-          <strong>Open a video (MP4 or MOV)</strong>
-          <span>Drop a file here, or touch to select one.</span>
-        </label>
-        <div id="modeInfo">
-          <figure><canvas id="demoTime" width="160" height="90" aria-label="Time Map example"></canvas>
-            <figcaption><b>Time Map</b> — a greyscale map gives each pixel a delay in frames.</figcaption></figure>
-          <figure><canvas id="demoSlit" width="160" height="90" aria-label="Slit Scan example"></canvas>
-            <figcaption><b>Slit Scan</b> — a 1 px line repeats in one direction, and gets older with distance.</figcaption></figure>
-        </div>
-      </div>
-      <div id="viewBar" role="tablist" aria-label="View">
-        <button type="button" data-view="result" class="on">Result</button>
-        <button type="button" data-view="original">Original</button>
-        <button type="button" data-view="split">Split</button>
-        <button type="button" data-view="map">Map</button>
-        <span class="vsep"></span>
-        <button type="button" data-zoom="fit" class="on">Fit</button>
-        <button type="button" data-zoom="100">100%</button>
-      </div>
       <div id="splitLine" hidden><span></span></div>
       <canvas id="view" hidden></canvas>
       <canvas id="asciiView" hidden></canvas>
       <div id="progress" hidden></div>
+      <div id="bubble" role="status" aria-live="polite" hidden></div>
       <div id="loading" role="status" aria-live="polite" hidden><div class="spinner"></div><p id="loadingText"></p><div class="loadBar"><span></span></div><button type="button" id="loadingCancel" hidden>Cancel</button></div>
       <div id="message" hidden></div>
     </section>
-    <div id="sizer" aria-hidden="true"></div>
-    <aside id="inspectorBox"><div id="sheetHandle" aria-hidden="true"><span></span></div><div id="inspector" aria-label="Inspector"></div></aside>
   </main>
 
+  <!-- The transport row (plan §4.2): play, loop, the timeline, In / Out, the view, mute, the status. -->
   <footer id="transport">
     <div class="controls">
       <button type="button" data-act="first" aria-label="Go to start"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h2.5v14H4zM13 5v14L6.5 12zM20.5 5v14L14 12z"/></svg></button>
@@ -73,14 +67,66 @@
       <button type="button" data-act="last" aria-label="Go to end"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5v14l6.5-7zM11 5v14l6.5-7zM17.5 5H20v14h-2.5z"/></svg></button>
       <span class="time">00:00.00 / 00:00.00</span>
       <span class="frame">f –</span>
-      <span class="spacer"></span>
+      <canvas class="strip" aria-label="Timeline"></canvas>
       <button type="button" data-act="loop" aria-label="Loop">Loop</button>
-      <label class="res">Preview <select id="resSelect">
-        <option value="360">360p</option><option value="540" selected>540p</option><option value="720">720p</option><option value="1080">1080p</option><option value="0">Source</option>
-      </select></label>
+      <button type="button" data-act="in" aria-label="In point" title="In (I)">I</button>
+      <button type="button" data-act="out" aria-label="Out point" title="Out (O)">O</button>
+      <div id="viewBar" role="tablist" aria-label="View">
+        <button type="button" data-view="result" class="on">Result</button>
+        <button type="button" data-view="original">Original</button>
+        <button type="button" data-view="split">Split</button>
+        <button type="button" data-view="map">Map</button>
+      </div>
+      <button id="muteBtn" type="button" aria-label="Mute" aria-pressed="false" title="Sound on (touch to mute)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M4 9h4l5-4v14l-5-4H4z"/><path class="on" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="off" d="M16.5 9.5l5 5M21.5 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
     </div>
-    <canvas class="strip" aria-label="Timeline"></canvas>
+    <div id="status" aria-live="polite"></div>
   </footer>
+
+  <!-- The settings (plan §4.3, §4.4): neoascii's metal; the modes side by side, the tabs at the bottom. -->
+  <section id="panel" aria-label="Settings">
+    <div id="modeBar">
+      <button id="modePrev" class="arrow" type="button" aria-label="Previous mode"><i></i></button>
+      <div id="modeTitle" role="tablist" aria-label="Mode">
+        <div id="modeTrack">
+          <button type="button" data-mode="ascii" role="tab">ASCII</button>
+          <button type="button" data-mode="timemap" role="tab">TIME MAP</button>
+          <button type="button" data-mode="slitscan" role="tab">SLIT SCAN</button>
+        </div>
+        <div id="modeDots" aria-hidden="true"><i data-mode="ascii"></i><i data-mode="timemap"></i><i data-mode="slitscan"></i></div>
+      </div>
+      <button id="modeNext" class="arrow" type="button" aria-label="Next mode"><i></i></button>
+    </div>
+    <div id="inspector" aria-label="Inspector"></div>
+  </section>
+
+  <div id="bottomBar">
+    <button id="openBtn" class="pill" type="button">OPEN</button>
+    <button id="undoBtn" class="round" type="button" disabled aria-label="Undo" title="Undo (Ctrl+Z)">↶</button>
+    <button id="redoBtn" class="round" type="button" disabled aria-label="Redo" title="Redo (Shift+Ctrl+Z)">↷</button>
+    <button id="exportBtn" class="pill solid" type="button" disabled>EXPORT</button>
+  </div>
+  <div id="resHome" hidden>
+    <label class="res">Preview <select id="resSelect">
+      <option value="360">360p</option><option value="540" selected>540p</option><option value="720">720p</option><option value="1080">1080p</option><option value="0">Source</option>
+    </select></label>
+  </div>
+</div>
+<div id="camera" role="dialog" aria-modal="true" aria-label="Camera" hidden>
+    <video id="camVideo" playsinline muted autoplay></video>
+    <div id="camTime" hidden>00:00</div>
+    <div id="camBar">
+      <button id="camClose" class="optx" type="button">CLOSE</button>
+      <button id="camFlip" class="round" type="button" aria-label="Switch camera" title="Switch camera">⟲</button>
+      <button id="camSound" class="round" type="button" aria-pressed="false" aria-label="Sound" title="Sound">♪</button>
+      <button id="camRec" type="button" aria-label="Record"><span></span></button>
+    </div>
+    <div id="camDone" hidden>
+      <p id="camInfo"></p>
+      <button id="camSave" class="opt" type="button">SAVE</button>
+      <button id="camUse" class="opt" type="button">USE</button>
+      <button id="camAgain" class="optx" type="button">RECORD AGAIN</button>
+    </div>
+  </div>
   <dialog id="exportDialog" aria-label="Export"></dialog>
   <dialog id="benchDialog" aria-label="Performance test">
     <form method="dialog" class="exportForm">
@@ -97,8 +143,8 @@
   </dialog>
   <input id="presetFileInput" type="file" accept=".json,application/json" hidden>
   <input id="mapFileInput" type="file" hidden>
+  <input id="photoInput" type="file" accept="image/*,video/*" hidden>
   <input id="fileInput" type="file" accept="video/*,audio/*,image/*,.mp4,.mov,.m4v,.m4a,.wav,.mp3,.flac,.ogg,.opus,.aiff" multiple hidden>
-</div>
-<!--@modules:io/demux.js,io/mp4.js,io/encoder-config.js,maps/builtin.js,maps/curve.js,modes/slit.js,gpu/store.js,gpu/gl.js,gpu/blend.js,gpu/mapgen.js,gpu/slit.js,mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-bytes.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/splice.js,gpu/moshfx.js,gpu/engine.js,app/audio.js,mosh/look.js,app/settings.js,app/platform.js,app/player.js,maps/mapsource.js,app/gpu-client.js,app/preview.js,app/ui/timeline.js,app/ui/widgets.js,app/ui/curve.js,app/random.js,app/ui/inspector.js,app/analysis.js,app/ui/handles.js,app/export.js,app/ui/exportdialog.js,app/history.js,app/presets.js,app/ui/layout.js,app/ui/startscreen.js,app/bench.js,app/moshpass.js,ascii/neoascii.js,ascii/ascii.js,ascii/controls.js,ascii/source.js,audio/aac.js,app/sources.js,app/main.js-->
+<!--@modules:io/demux.js,io/mp4.js,io/encoder-config.js,maps/builtin.js,maps/curve.js,modes/slit.js,gpu/store.js,gpu/gl.js,gpu/blend.js,gpu/mapgen.js,gpu/slit.js,mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-bytes.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/splice.js,gpu/moshfx.js,gpu/engine.js,app/audio.js,mosh/look.js,app/settings.js,app/platform.js,app/player.js,maps/mapsource.js,app/gpu-client.js,app/preview.js,app/ui/timeline.js,app/ui/widgets.js,app/ui/curve.js,app/random.js,app/ui/inspector.js,app/analysis.js,app/ui/handles.js,app/export.js,app/ui/exportdialog.js,app/history.js,app/presets.js,app/ui/layout.js,app/ui/startscreen.js,app/ui/idle.js,app/ui/shell.js,app/camera.js,app/bench.js,app/moshpass.js,ascii/neoascii.js,ascii/ascii.js,ascii/controls.js,ascii/source.js,audio/aac.js,app/sources.js,app/main.js-->
 </body>
 </html>

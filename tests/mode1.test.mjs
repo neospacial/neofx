@@ -248,7 +248,8 @@ export const tests = [
     async fn() {
       await withApp(async (page, codes) => {
         await page.evaluate(() => window.neofx.change('timemap.blend', false));
-        // Type 12 in the number field of Max delay.
+        // Type 12 in the number field of Max delay (the Time tab).
+        await page.click('.tabBar button[data-tab="time"]');
         const field = page.locator('[data-key="timemap.maxDelay"] input[type=number]');
         await field.fill('12');
         await field.press('Enter');

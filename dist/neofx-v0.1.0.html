@@ -9,93 +9,334 @@
 <title>neofx</title>
 <style>
 :root{
-  --bg:#111214;
-  --panel:#1a1b1e;
-  --line:#2a2c30;
-  --text:#e6e6e6;
-  --dim:#8b8d92;
-  --accent:#eee100;
-  --warn:#f5a524;
-  --top:44px;
+  /* neoascii's tokens (plan neofx-plan-ui-rework.md §4): white controls on black, the metal panel. */
+  --w:#ffffff; --b:#000000; --mid:#808080;
+  --unit:64px; --side:14px; --arrowW:48px;
+  --bg:#000; --text:#e6eaf0; --dim:#aab2bc; --line:#191c21;
+  --accent:#eee100; --warn:#f5a524;
+  --ease:cubic-bezier(.22,.61,.36,1);
+  --vh:100vh;
+  --tr-h:58px; /* the transport row */
+  --ar:.5625; /* the shape of the source (height / width), set by the page */
+  --metal:repeating-linear-gradient(90deg,rgba(255,255,255,.05) 0 1px,rgba(255,255,255,0) 1px 3px),
+    linear-gradient(180deg,#5c6168 0%,#44484e 7%,#4e535b 28%,#3c4046 68%,#2c2f34 100%);
+  --well:linear-gradient(180deg,#2b2f35,#1a1d22);
 }
-*{box-sizing:border-box}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
-  font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-button{font:inherit;color:var(--text);background:var(--line);border:0;border-radius:6px;
-  min-height:32px;padding:0 12px;cursor:pointer}
-button:disabled{opacity:.4;cursor:default}
-#app{display:grid;grid-template-rows:var(--top) 1fr auto;grid-template-columns:minmax(0,1fr);height:100%}
-#topBar{display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line);background:var(--panel)}
-#logo{font-weight:700;letter-spacing:.02em;margin-right:8px}
-.spacer{flex:1}
-#status{min-width:0;color:var(--dim);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#exportBtn{background:var(--accent);color:#000}
-#stage{display:grid;grid-template-columns:1fr 340px;min-height:0}
-#preview{position:relative;display:flex;align-items:center;justify-content:center;min-height:0;overflow:hidden;background:#000}
-#inspector{border-left:1px solid var(--line);background:var(--panel);overflow:auto}
-#transport{min-height:48px;border-top:1px solid var(--line);background:var(--panel)}
-#startScreen{display:flex;flex-direction:column;align-items:center;gap:16px;padding:16px;max-width:520px;width:100%}
-#dropArea{display:flex;flex-direction:column;align-items:center;gap:6px;width:100%;padding:40px 16px;
-  border:2px dashed var(--line);border-radius:12px;cursor:pointer;text-align:center}
-#dropArea span{color:var(--dim)}
-body.drag #dropArea{border-color:var(--accent)}
-#modeInfo{display:grid;gap:8px;color:var(--dim)}
-#modeInfo b{color:var(--text)}
-#message{position:absolute;inset:auto 16px 16px;padding:12px 16px;border-radius:8px;background:var(--panel);border:1px solid var(--warn)}
+@supports (height:100dvh){:root{--vh:100dvh}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;background:#000;color:var(--text);
+  font:13px/1.4 ui-sans-serif,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+canvas{display:block}
+button{font:inherit;color:var(--text);background:var(--well);border:1px solid var(--line);border-radius:6px;
+  min-height:32px;padding:0 12px;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 1px 2px rgba(0,0,0,.5)}
+button:disabled{opacity:.35;cursor:default}
+[hidden]{display:none !important}
+
+/* ---------- the start screen: no scroll, the field and the plus ---------- */
+body[data-state="start"]{overflow:hidden;height:100%}
+body[data-state="start"] #app{display:none}
 body:not([data-state="start"]) #startScreen{display:none}
-@media (max-width:999px){
-  #stage{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(200px,1fr) auto}
-  #inspector{border-left:0;border-top:1px solid var(--line);max-height:45vh}
-  button{min-height:44px}
+#startScreen{position:fixed;inset:0;z-index:1;background:#000}
+#idle{position:absolute;inset:0;margin:0;pointer-events:none;color:#6b6b6b;
+  font-family:ui-monospace,Menlo,Consolas,"Courier New",monospace;font-kerning:none;font-variant-ligatures:none;
+  white-space:pre;overflow:hidden;user-select:none;-webkit-user-select:none;contain:strict}
+#addBtn{position:absolute;left:50%;top:calc(var(--vh) * .45);width:var(--unit);height:var(--unit);margin:calc(var(--unit) / -2) 0 0 calc(var(--unit) / -2);
+  border-radius:50%;border:0;padding:0;background:var(--w);color:var(--b);box-shadow:none;z-index:2;isolation:isolate}
+body.drag #addBtn{outline:2px solid var(--accent);outline-offset:6px}
+.plus::before,.plus::after{content:"";position:absolute;left:50%;top:50%;background:currentColor;border-radius:2px;z-index:1;transform:translate(-50%,-50%)}
+:root{--orbScale:.64;}            /* 100 px orb on a 64 px button */
+.orb{
+  /* The five colours, in the order of the source's five. The last
+     three keep the source's opacity, 50%, 50% and 25%, because the
+     see-through is what makes the glass and the glow. */
+  --o1:#ccf000;                  /* top of the blob, top rim */
+  --o2:#9eb8ff;                  /* foot of the blob, bottom rim */
+  --o3:#3c5dff80;                /* outer glow, upper inner shade */
+  --o4:#6943bc80;                /* lower glow, lower inner shade, glass foot */
+  --o5:#ff00ff40;                /* glass top */
+  --oT:2s;
+  /* The blob turns at a quarter of the source's speed: eight
+     seconds a turn, not two. The delays scale with it, so the six
+     triangles keep the same offsets from one another. */
+  --oTurn:calc(var(--oT) * 4);
+  display:none; position:absolute; left:50%; top:50%;
+  width:100px; height:100px; margin:-50px 0 0 -50px;
+  border-radius:50%; pointer-events:none; z-index:0;
+  /* No backing: the glass is see-through, and the characters show
+     through it wherever the blob is not. */
+  transform:scale(var(--orbScale));
+  box-shadow:0 0 25px 0 var(--o3), 0 20px 50px 0 var(--o4);
+  animation:orbColour calc(var(--oT) * 6) ease-in-out infinite;
+  opacity:1; transition:opacity .45s var(--ease);
 }
-#view{display:block;image-rendering:auto}
-#transport{display:grid;gap:6px;padding:6px 12px 10px}
-#transport .controls{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
-#transport .controls button{min-width:40px}
-#transport .controls button.on{background:var(--accent);color:#000}
-#transport .time,#transport .frame{font-variant-numeric:tabular-nums;color:var(--dim);font-size:13px}
-#transport .frame{min-width:64px}
-#transport .res{color:var(--dim);font-size:12px}
-#transport select{font:inherit;color:var(--text);background:var(--line);border:0;border-radius:6px;min-height:32px}
-#transport .strip{display:block;width:100%;height:44px;border-radius:4px;touch-action:none;cursor:pointer}
-body[data-state="start"] #transport .controls,body[data-state="start"] #transport .strip{opacity:.4;pointer-events:none}
-#status.warn{color:var(--warn)}
+.orb::before{
+  content:""; position:absolute; inset:0; border-radius:50%;
+  border-top:solid 1px var(--o1); border-bottom:solid 1px var(--o2);
+  background:linear-gradient(180deg, var(--o5), var(--o4));
+  box-shadow:inset 0 10px 10px 0 var(--o3), inset 0 -10px 10px 0 var(--o4);
+}
+/* THE BLOB IS DRAWN INSIDE THE SVG, SO SAFARI CAN DRAW IT.
+   It used to be an HTML box with a CSS gradient and mask:url(#id)
+   pointing at the SVG mask, and the softness came from a CSS blur
+   on each triangle. Safari does neither: it does not apply a CSS
+   mask that points at an SVG <mask>, and WebKit does not apply CSS
+   filters to SVG shapes. Every iPhone and iPad browser is WebKit,
+   so on all of them the blob was lost. Now the gradient fills an
+   SVG rect, the mask is the SVG mask attribute, and the blur is an
+   SVG feGaussianBlur. All three are plain SVG, which every engine
+   draws.
+
+   The blob is painted OVER the glass, as it was before. The old CSS
+   mask made the blob a stacking context, and a stacking context is
+   painted with the positioned boxes, after the glass. position:
+   relative puts the svg in the same place in the order. Measured
+   against the old orb in Chromium, frozen at the same moments, the
+   largest difference is 2 of 255 on any channel. */
+.orbSvg{display:block; position:relative; width:100px; height:100px;}
+.orbStop1{stop-color:var(--o1);}
+.orbStop2{stop-color:var(--o2);}
+/* SOFT ALL OVER.
+   The source mask also held a black square, turned so that it
+   covered only the top half, and ran a contrast filter over the
+   whole mask. Contrast can only sharpen a blur that sits on
+   something, so the top half came out hard edged and the bottom
+   half, with nothing under its blur, stayed soft. The square is
+   gone, so the whole blob has the soft edge the bottom had. With
+   nothing left for it to sharpen, the contrast filter and its
+   animation went too, which is one filter and one animation less
+   to run on every frame. */
+#orbMask polygon:nth-child(1){transform-origin:50% 50%; animation:orbTurn var(--oTurn) linear infinite reverse;}
+#orbMask polygon:nth-child(2){transform-origin:50% 60%; animation:orbTurn var(--oTurn) linear infinite; animation-delay:calc(var(--oTurn) / -3);}
+#orbMask polygon:nth-child(3){transform-origin:40% 40%; animation:orbTurn var(--oTurn) linear infinite reverse;}
+#orbMask polygon:nth-child(4){transform-origin:40% 40%; animation:orbTurn var(--oTurn) linear infinite reverse; animation-delay:calc(var(--oTurn) / -2);}
+#orbMask polygon:nth-child(5){transform-origin:60% 40%; animation:orbTurn var(--oTurn) linear infinite;}
+#orbMask polygon:nth-child(6){transform-origin:60% 40%; animation:orbTurn var(--oTurn) linear infinite; animation-delay:calc(var(--oTurn) / -1.5);}
+@keyframes orbTurn{0%{transform:rotate(0deg);} 100%{transform:rotate(360deg);}}
+@keyframes orbColour{
+  0%{filter:hue-rotate(0deg);} 20%{filter:hue-rotate(-30deg);} 40%{filter:hue-rotate(-60deg);}
+  60%{filter:hue-rotate(-90deg);} 80%{filter:hue-rotate(-45deg);} 100%{filter:hue-rotate(0deg);}
+}
+#addBtn.orbOn .orb{display:block;}
+#addBtn.orbOn.orbOut .orb{opacity:0;}
+/* the disc gives way to the orb, and the plus is black on it
+   whatever colours were chosen for the controls */
+#addBtn.orbOn:not(.orbOut){background:transparent; color:#000;}
+#addBtn.orbOut{transition:background-color .45s var(--ease), color .45s var(--ease);}
+.plus::before{width:34%; height:5px;}
+.plus::after{height:34%; width:5px;}
+
+/* ---------- the sheet: the ways in ---------- */
+#sheet{position:fixed;inset:0;z-index:8;display:flex;align-items:center;justify-content:center;
+  background:rgba(0,0,0,.66);-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px);padding:20px}
+#sheetIn{width:min(560px,calc(100vw - 40px));display:flex;flex-direction:column;gap:12px}
+.opt,.optx{height:var(--unit);border-radius:calc(var(--unit) / 2);cursor:pointer;font-size:12px;letter-spacing:.28em;
+  text-indent:.28em;font-weight:700;padding:0;box-shadow:none}
+.opt{border:0;background:var(--w);color:var(--b)}
+.optx{border:1px solid rgba(255,255,255,.45);background:transparent;color:var(--w);font-size:10px;letter-spacing:.22em;height:calc(var(--unit) - 14px)}
+.opt:not([disabled]):active,.optx:active{transform:scale(.975)}
+
+/* ---------- the main view: one sheet that scrolls ---------- */
+#app{display:flex;flex-direction:column;min-height:var(--vh)}
+#stage{position:relative}
+#preview{position:relative;width:100%;height:min(calc(var(--vh) * .7),calc(100vw * var(--ar)));min-height:180px;
+  overflow:hidden;background:#000;touch-action:pan-y}
+@media (orientation:landscape){#preview{height:calc(var(--vh) - var(--tr-h))}}
+#view,#asciiView{position:absolute;transform-origin:0 0}
+#view{image-rendering:auto}
+#splitLine{position:absolute;top:0;bottom:0;width:24px;margin-left:-12px;z-index:2;cursor:ew-resize;touch-action:none}
+#splitLine span{position:absolute;left:11px;top:0;bottom:0;width:2px;background:#fff;box-shadow:0 0 2px #000}
 #progress{position:absolute;left:0;top:0;height:2px;background:var(--accent);width:0}
-#viewBar{position:absolute;top:8px;left:50%;transform:translateX(-50%);display:flex;gap:2px;z-index:2;
-  background:rgba(0,0,0,.55);border-radius:8px;padding:2px}
-#viewBar button{min-height:28px;padding:0 10px;font-size:12px;background:transparent}
-#viewBar button.on{background:var(--line);color:var(--accent)}
-body[data-state="start"] #viewBar{display:none}
-.section{border-bottom:1px solid var(--line)}
-.section summary{padding:10px 12px;font-weight:600;cursor:pointer;user-select:none;text-transform:uppercase;font-size:11px;letter-spacing:.06em;color:var(--dim)}
-.setting{display:grid;grid-template-columns:96px 1fr 64px 14px;align-items:center;gap:8px;padding:4px 12px}
-.setting label{font-size:12px;color:var(--dim);cursor:default;user-select:none}
-.setting.default label{color:var(--text)}
-.setting input[type=range]{width:100%;accent-color:var(--accent);
-  background:linear-gradient(to right,transparent calc(var(--def,-10%) - 1px),var(--dim) 0,var(--dim) calc(var(--def,-10%) + 1px),transparent 0) no-repeat 0 100%/100% 3px}
-.setting input[type=number]{width:100%;font:inherit;font-size:12px;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:3px 4px}
-.setting .unit{font-size:11px;color:var(--dim)}
-.setting.seg{grid-template-columns:96px 1fr}
+#message{position:absolute;inset:auto 16px 16px;padding:12px 16px;border-radius:8px;background:rgba(20,22,26,.92);border:1px solid var(--warn);z-index:4}
+#bubble{position:fixed;left:50%;top:calc(14px + env(safe-area-inset-top));transform:translateX(-50%);z-index:9;
+  padding:10px 18px;border-radius:20px;background:var(--w);color:var(--b);font-size:11px;letter-spacing:.12em;font-weight:700;
+  box-shadow:0 6px 20px rgba(0,0,0,.6);max-width:calc(100vw - 32px);text-align:center}
+
+/* the transport row */
+#transport{background:#0b0c0e;border-top:1px solid #1d2024;border-bottom:1px solid #1d2024}
+#transport .controls{display:flex;align-items:center;gap:6px;padding:8px 10px;min-height:58px}
+#transport .controls > button{min-width:40px;padding:0 8px;flex:none}
+#transport .controls button.on{background:var(--w);color:var(--b)}
+#transport button svg{width:18px;height:18px;fill:currentColor;display:block;margin:auto;pointer-events:none}
+#transport [data-act="first"],#transport [data-act="last"]{display:none}
+#transport [data-act="play"]{width:42px;height:42px;border-radius:50%;background:var(--w);color:var(--b);border:0}
+#transport .time,#transport .frame{font-variant-numeric:tabular-nums;color:var(--dim);font-size:11px;white-space:nowrap;flex:none}
+#transport .frame{min-width:46px}
+#transport .strip{flex:1 1 120px;min-width:80px;height:40px;border:1px solid #fff;border-radius:6px;touch-action:none;cursor:pointer}
+#viewBar{display:flex;gap:2px;flex:none;background:#000;border-radius:7px;padding:2px;border:1px solid var(--line)}
+#viewBar button{min-height:30px;padding:0 9px;font-size:10px;letter-spacing:.1em;font-weight:700;background:transparent;border:0;box-shadow:none;color:#9aa2ab;text-transform:uppercase}
+#viewBar button.on{background:var(--w);color:var(--b)}
+body:not([data-mode="timemap"]) #viewBar [data-view="map"]{display:none}
+body.noVideo #viewBar{display:none}
+#muteBtn{min-width:40px;padding:0 8px;display:inline-flex;align-items:center;justify-content:center;flex:none}
+#status{padding:0 12px 6px;color:var(--dim);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:18px}
+#status.warn{color:var(--warn)}
+@media (max-width:719px){
+  #transport .controls{flex-wrap:wrap;row-gap:8px}
+  #transport [data-act="prev"],#transport [data-act="next"],#transport .frame{display:none}
+  #transport .time{margin-right:auto}
+  #transport .strip{order:10;flex:1 1 100%}
+  #viewBar{order:11;flex:1 1 100%}
+  #viewBar button{flex:1 1 0}
+}
+
+/* ---------- the panel: neoascii's metal ---------- */
+#panel{position:relative;margin:0 auto;width:100%;background:var(--metal);
+  border:2px solid #fff;border-top-width:0;border-radius:0 0 11px 11px;
+  box-shadow:inset 0 9px 13px -9px rgba(0,0,0,.95),inset 0 1px 0 rgba(255,255,255,.10),0 12px 26px rgba(0,0,0,.5)}
+#modeBar{display:flex;align-items:center;justify-content:center;gap:var(--side);padding:8px 6px 4px;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.arrow{flex:0 0 auto;width:var(--arrowW);height:48px;border:0;padding:0;background:transparent;box-shadow:none;display:flex;align-items:center;justify-content:center;color:#fff}
+.arrow i{display:block;width:0;height:0;border-top:11px solid transparent;border-bottom:11px solid transparent}
+#modePrev i{border-right:15px solid currentColor}
+#modeNext i{border-left:15px solid currentColor}
+.arrow[disabled]{opacity:.22}
+.arrow:not([disabled]):active i{transform:scale(.82)}
+#modeTitle{flex:1 1 auto;min-width:0;max-width:560px;overflow:hidden;text-align:center}
+#modeTrack{display:flex;transition:transform .36s var(--ease)}
+#modeTrack button{flex:0 0 100%;min-height:40px;background:transparent;border:0;box-shadow:none;color:#f4f8fc;
+  font-size:13px;letter-spacing:.34em;text-indent:.34em;font-weight:800;text-shadow:0 1px 1px rgba(0,0,0,.6)}
+#modeDots{display:flex;gap:7px;justify-content:center;padding:2px 0 6px}
+#modeDots i{width:6px;height:6px;border-radius:50%;background:rgba(0,0,0,.45);box-shadow:inset 0 1px 1px rgba(0,0,0,.6)}
+#modeDots i.on{background:#f4f8fc;box-shadow:0 0 6px rgba(255,255,255,.6)}
+#modeDots i.off{opacity:.3}
+
+/* the controls of the tab: sections in columns, the tabs at the bottom (a tongue pointing down) */
+#inspector{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr));gap:0 22px;
+  padding:6px 16px 0;align-content:start;border-top:1px solid rgba(0,0,0,.5);box-shadow:inset 0 1px 0 rgba(255,255,255,.10)}
+#inspector details[data-tab]{display:none;min-width:0}
+#inspector details.shown{display:block}
+#inspector details > summary{list-style:none;display:flex;align-items:center;height:30px;margin:9px 0 1px;
+  font-size:9px;letter-spacing:.24em;font-weight:800;color:#f0f4f8;text-transform:uppercase;text-shadow:0 1px 1px rgba(0,0,0,.6);
+  border-top:1px solid rgba(0,0,0,.45);box-shadow:inset 0 1px 0 rgba(255,255,255,.10);pointer-events:none}
+#inspector details > summary::-webkit-details-marker{display:none}
+#inspector details > summary .secTools{pointer-events:auto;margin-left:auto}
+.tabBar{grid-column:1 / -1;position:sticky;bottom:0;z-index:3;display:grid;gap:2px;grid-template-columns:repeat(var(--n,6),1fr);
+  margin:14px -16px 0;padding:0 10px 8px;background:linear-gradient(180deg,#34383e,#2c2f34);
+  border-top:1px solid rgba(0,0,0,.5);box-shadow:0 -1px 0 rgba(255,255,255,.10),0 -8px 14px rgba(0,0,0,.35);border-radius:0 0 9px 9px}
+.tabBar button{min-width:0;border:0;cursor:pointer;font-size:9.5px;letter-spacing:.13em;font-weight:700;padding:8px 4px 9px;
+  min-height:38px;border-radius:0 0 6px 6px;color:#c2c8d0;background:rgba(0,0,0,.14);text-shadow:0 1px 1px rgba(0,0,0,.55);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-shadow:none;text-transform:uppercase}
+.tabBar button.on{color:#f4f8fc;background:linear-gradient(0deg,#282c32,#3a3f47);box-shadow:inset 0 -2px 4px rgba(0,0,0,.7),0 -1px 0 rgba(255,255,255,.12)}
+@media (max-width:719px){.tabBar{grid-template-columns:repeat(var(--n2,3),1fr)}}
+
+/* the bottom bar: OPEN, undo, redo, EXPORT */
+#bottomBar{display:flex;align-items:center;gap:12px;width:min(760px,calc(100% - 24px));margin:24px auto calc(28px + env(safe-area-inset-bottom))}
+.pill{flex:1 1 0;height:var(--unit);border-radius:calc(var(--unit) / 2);font-size:13px;letter-spacing:.34em;text-indent:.34em;font-weight:700;
+  border:2px solid #fff;background:transparent;color:#fff;box-shadow:none}
+.pill.solid{background:var(--w);color:var(--b);border:0}
+.round{flex:none;width:48px;height:48px;border-radius:50%;padding:0;font-size:18px;background:transparent;border:1px solid rgba(255,255,255,.45);box-shadow:none}
+.pill:not([disabled]):active,.round:not([disabled]):active{transform:scale(.975)}
+
+/* ---------- the settings, in the metal ---------- */
+.section{border:0}
+.setting{display:grid;grid-template-columns:minmax(84px,34%) 1fr 58px 12px;align-items:center;gap:8px;padding:5px 0}
+.setting label,.exportRow{font-size:9.5px;letter-spacing:.14em;font-weight:700;text-transform:uppercase;color:#e6eaf0;text-shadow:0 1px 1px rgba(0,0,0,.6);user-select:none;overflow:hidden;text-overflow:ellipsis}
+.setting.default label{color:#fff}
+.setting input[type=range],.asciiBody input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:22px;background:transparent;cursor:pointer;margin:0}
+.setting input[type=range]::-webkit-slider-runnable-track,.asciiBody input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;
+  background:linear-gradient(to right,transparent calc(var(--def,-10%) - 1px),rgba(255,255,255,.55) 0,rgba(255,255,255,.55) calc(var(--def,-10%) + 1px),transparent 0),linear-gradient(180deg,#13161a,#333840);
+  box-shadow:inset 0 2px 3px rgba(0,0,0,.85),0 1px 0 rgba(255,255,255,.15)}
+.setting input[type=range]::-moz-range-track,.asciiBody input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:linear-gradient(180deg,#13161a,#333840);box-shadow:inset 0 2px 3px rgba(0,0,0,.85),0 1px 0 rgba(255,255,255,.15)}
+.setting input[type=range]::-webkit-slider-thumb,.asciiBody input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:17px;height:17px;border-radius:50%;margin-top:-5.5px;
+  background:linear-gradient(180deg,#f4f6f9 0%,#ccd1d8 46%,#8d939b 100%);border:1px solid #202327;box-shadow:0 2px 3px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.9)}
+.setting input[type=range]::-moz-range-thumb,.asciiBody input[type=range]::-moz-range-thumb{width:17px;height:17px;border-radius:50%;
+  background:linear-gradient(180deg,#f4f6f9 0%,#ccd1d8 46%,#8d939b 100%);border:1px solid #202327;box-shadow:0 2px 3px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.9)}
+.setting input[type=number],.setting select,.asciiBody select,.asciiBody input[type=text],.exportRow select,.exportRow input,#panel label.res select{
+  width:100%;min-width:0;font:inherit;font-size:11px;font-weight:600;color:#e9edf2;padding:5px 6px;min-height:30px;
+  border:1px solid var(--line);border-radius:5px;background:var(--well);box-shadow:inset 0 1px 2px rgba(0,0,0,.8),0 1px 0 rgba(255,255,255,.14)}
+.setting .unit{font-size:10px;color:var(--dim)}
+.setting.seg{grid-template-columns:minmax(84px,34%) 1fr}
 .setting.seg:not(:has(label)){grid-template-columns:1fr}
-.segs{display:flex;gap:2px;background:var(--bg);border-radius:6px;padding:2px}
-.segs button{flex:1;min-height:28px;font-size:12px;background:transparent;padding:0 6px}
-.segs button.on{background:var(--line);color:var(--accent)}
-@media (max-width:999px){.setting input[type=range]{min-height:32px}.segs button{min-height:40px}}
-.mapGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:6px;padding:4px 12px 8px}
-.mapTile{display:flex;flex-direction:column;align-items:stretch;gap:2px;padding:3px;min-height:0;background:var(--bg);border:1px solid transparent;border-radius:6px}
+.setting.select,.setting.colors{grid-template-columns:minmax(84px,34%) 1fr}
+.segs{display:flex;gap:3px}
+.segs button{flex:1 1 0;min-width:0;min-height:30px;font-size:9.5px;letter-spacing:.08em;font-weight:700;padding:0 4px;color:#9aa2ab;box-shadow:inset 0 1px 2px rgba(0,0,0,.7)}
+.segs button.on{color:#f4f8fc;background:linear-gradient(180deg,#585e67,#3d424a);box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 1px 2px rgba(0,0,0,.5)}
+.note{margin:2px 0 8px;font-size:10px;line-height:1.5;color:#cdd4dc;text-shadow:0 1px 1px rgba(0,0,0,.5)}
+.subhead{padding:8px 0 2px;font-size:9px;letter-spacing:.2em;font-weight:800;color:#f0f4f8;text-transform:uppercase}
+.mapGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:6px;padding:4px 0 8px}
+.mapTile{display:flex;flex-direction:column;align-items:stretch;gap:2px;padding:3px;min-height:0}
 .mapTile canvas{width:100%;aspect-ratio:72/40;border-radius:3px;background:#000}
-.mapTile span{font-size:10px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mapTile.on{border-color:var(--accent)}
-.mapTile.on span{color:var(--text)}
+.mapTile span{font-size:9px;letter-spacing:.06em;color:#c2c8d0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mapTile.on{border-color:#fff;box-shadow:0 0 0 1px #fff}
+.mapTile.on span{color:#fff}
 .mapTile:disabled{opacity:.35}
 .fileRow{grid-template-columns:auto 1fr}
-.fileName{font-size:12px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.note{margin:2px 12px 8px;font-size:11px;color:var(--dim)}
-.setting.select,.setting.colors{grid-template-columns:96px 1fr}
-.setting select{font:inherit;font-size:12px;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:4px;min-height:28px}
+.fileName{font-size:11px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .colorList{display:flex;gap:4px;align-items:center}
 .colorList input{width:32px;height:28px;padding:0;border:1px solid var(--line);border-radius:4px;background:none}
 .colorList button{min-width:28px;min-height:28px;padding:0}
+.setting.color{grid-template-columns:minmax(84px,34%) auto 1fr}
+.setting.color input[type=color]{width:40px;height:28px;padding:0;border:1px solid var(--line);border-radius:4px;background:none}
+.toolRow{display:flex;flex-wrap:wrap;gap:5px;padding:4px 0}
+.toolRow button,.presetActions button,.presetFiles button,.asciiBody .chip{min-height:30px;font-size:9.5px;letter-spacing:.11em;font-weight:700;padding:0 10px;border-radius:15px;text-transform:uppercase}
+.toolRow button.on,.presetActions .primary{background:var(--w);color:var(--b);border-color:#fff}
+.secTools{display:inline-flex;gap:2px}
+.secTools button{min-height:24px;min-width:28px;padding:0 4px;background:transparent;border:0;box-shadow:none;font-size:13px;line-height:1}
+.secTools button.lock.on{background:rgba(0,0,0,.3)}
+.randomBar .seed{font-size:11px;color:var(--dim);align-self:center}
+.setting.curve{grid-template-columns:1fr;gap:4px}
+.curveCanvas{width:100%;max-width:340px;aspect-ratio:220/120;background:#15171b;border-radius:6px;touch-action:none;cursor:crosshair;box-shadow:inset 0 1px 3px rgba(0,0,0,.8)}
+.curvePresets button{font-size:10px}
+.presetActions{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 8px}
+.presetGroup{font-size:9px;font-weight:800;letter-spacing:.2em;text-transform:uppercase;color:#f0f4f8;padding:8px 0 4px}
+.presetGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;padding:0 0 8px}
+.presetFiles{display:flex;gap:6px;padding:0 0 4px}
+.presetCard{display:grid;gap:4px;padding:6px;border-radius:8px;text-align:left;min-height:0}
+.presetCard canvas{width:100%;aspect-ratio:16/9;border-radius:4px;background:#000}
+.presetCard span{font-size:10px;line-height:1.2;letter-spacing:.04em}
+.presetCard:hover{border-color:#fff}
+#panel label.res{display:grid;grid-template-columns:minmax(84px,34%) 1fr;align-items:center;gap:8px;padding:5px 0;
+  font-size:9.5px;letter-spacing:.14em;font-weight:700;text-transform:uppercase;color:#e6eaf0}
+@media (pointer:coarse){button,select{min-height:44px}.segs button{min-height:40px}.setting input[type=range]{min-height:32px}}
+
+/* the ASCII controls (neoascii's knobs) */
+.asciiBody{padding:2px 0 10px}
+.asciiBody .arow{display:grid;grid-template-columns:minmax(84px,34%) 1fr 4.5em;align-items:center;gap:8px;margin:5px 0;
+  font-size:9.5px;letter-spacing:.14em;font-weight:700;text-transform:uppercase;color:#e6eaf0;text-shadow:0 1px 1px rgba(0,0,0,.6)}
+.asciiBody .arow.tog{grid-template-columns:auto 1fr}
+.asciiBody .arow select,.asciiBody .arow input[type="text"],.asciiBody .arow input[type="color"]{grid-column:2 / 4;min-width:0}
+.asciiBody .arow input[type="color"]{height:30px;padding:2px;border:1px solid var(--line);border-radius:5px;background:var(--well)}
+.asciiBody .arow output{text-align:right;color:#d3dae2;font-variant-numeric:tabular-nums;letter-spacing:.04em}
+.asciiBody .asub{display:flex;align-items:center;height:30px;margin:9px 0 1px;font-size:9px;letter-spacing:.24em;font-weight:800;color:#f0f4f8;
+  border-top:1px solid rgba(0,0,0,.45);box-shadow:inset 0 1px 0 rgba(255,255,255,.10);text-transform:uppercase}
+.asciiBody .chips{display:flex;flex-wrap:wrap;gap:5px;margin:4px 0}
+.asciiBody .anote{font-size:10px;line-height:1.5;color:#cdd4dc;text-transform:none;letter-spacing:0;font-weight:400}
+
+/* ---------- the camera ---------- */
+#camera{position:fixed;inset:0;z-index:10;background:#000;display:flex;flex-direction:column}
+#camVideo{flex:1 1 auto;min-height:0;width:100%;object-fit:contain;background:#000}
+#camTime{position:absolute;top:calc(14px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);padding:6px 14px;border-radius:14px;
+  background:#d22;color:#fff;font-size:12px;letter-spacing:.14em;font-weight:700;font-variant-numeric:tabular-nums}
+#camBar{display:flex;align-items:center;justify-content:center;gap:18px;padding:16px 16px calc(20px + env(safe-area-inset-bottom))}
+#camBar .optx{width:110px}
+#camSound[aria-pressed="true"]{background:var(--w);color:var(--b)}
+#camRec{width:72px;height:72px;border-radius:50%;border:3px solid #fff;background:transparent;padding:0;display:flex;align-items:center;justify-content:center;box-shadow:none}
+#camRec span{width:54px;height:54px;border-radius:50%;background:#e22;transition:all .2s var(--ease)}
+#camRec.on span{width:28px;height:28px;border-radius:6px}
+#camDone{position:absolute;inset:auto 0 0 0;display:flex;flex-direction:column;gap:12px;padding:20px 20px calc(24px + env(safe-area-inset-bottom));background:rgba(0,0,0,.8);align-items:center}
+#camDone > *{width:min(560px,100%)}
+#camInfo{margin:0;text-align:center;font-size:11px;letter-spacing:.14em;color:var(--dim)}
+
+/* ---------- dialogs (the export sheet) ---------- */
+#benchDialog,#exportDialog{background:var(--metal);color:var(--text);border:2px solid #fff;border-radius:12px;padding:0;width:min(480px,calc(100vw - 24px));
+  box-shadow:0 12px 40px rgba(0,0,0,.7)}
+#exportDialog::backdrop,#benchDialog::backdrop{background:rgba(0,0,0,.66);-webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px)}
+#benchDialog textarea{width:100%;font:12px ui-monospace,monospace;background:#15171b;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:8px}
+.exportForm{display:grid;gap:8px;padding:18px}
+.exportForm h2{margin:0 0 4px;font-size:12px;letter-spacing:.34em;font-weight:800;text-transform:uppercase}
+.exportRow{display:grid;grid-template-columns:130px 1fr;align-items:center;gap:8px}
+.exportWarn{color:var(--warn);font-size:11px;margin:0}
+.exportWarn:empty{display:none}
+.exportProgress .track{height:6px;background:#13161a;border-radius:3px;overflow:hidden;box-shadow:inset 0 2px 3px rgba(0,0,0,.85)}
+.exportProgress .bar{height:100%;width:0;background:var(--w)}
+.exportProgress.busy .bar{width:30% !important;animation:slide 1.1s ease-in-out infinite}
+.exportText{font-size:11px;color:#cdd4dc;margin:6px 0 0}
+.exportWhat{font-size:11px;color:#9aa4ae;margin:10px 0 0;letter-spacing:.02em}
+.exportButtons{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
+.exportButtons button,.exportButtons a.button{min-height:40px;border-radius:20px;font-size:10px;letter-spacing:.2em;font-weight:700;text-transform:uppercase;padding:0 16px}
+.exportButtons .primary,.exportButtons a.button{background:var(--w);color:var(--b);border:0}
+a.button{display:inline-flex;align-items:center;text-decoration:none}
+
+/* kept from the earlier layout */
 .handles{position:absolute;left:0;top:0;pointer-events:none;z-index:1;overflow:hidden}
 .handles .hLine{stroke:var(--accent);stroke-width:1.5;stroke-dasharray:6 4;filter:drop-shadow(0 0 1px #000)}
 .handles .hPoint,.handles .hRot{fill:rgba(0,0,0,.5);stroke:var(--accent);stroke-width:2;pointer-events:all;cursor:grab;touch-action:none}
@@ -105,116 +346,11 @@ body[data-state="start"] #viewBar{display:none}
 .snapBtn{position:absolute;left:8px;top:8px;z-index:2;min-height:28px;font-size:12px;background:rgba(0,0,0,.55)}
 .snapBtn.on{background:var(--accent);color:#000}
 @media (pointer:coarse){.handles .hPoint{r:16}.handles .hRot{r:14}}
-.toolRow{display:flex;flex-wrap:wrap;gap:4px;padding:4px 12px}
-.toolRow button{min-height:28px;font-size:12px;padding:0 8px}
-.toolRow button.on{background:var(--accent);color:#000}
-.subhead{padding:8px 12px 2px;font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.05em}
-.setting.color{grid-template-columns:96px auto 1fr}
-.setting.color input[type=color]{width:40px;height:28px;padding:0;border:1px solid var(--line);border-radius:4px;background:none}
-#benchDialog textarea{width:100%;font:12px ui-monospace,monospace;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:8px}
-#benchDialog,#exportDialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:0;width:min(440px,calc(100vw - 32px))}
-#exportDialog::backdrop{background:rgba(0,0,0,.6)}
-.exportForm{display:grid;gap:8px;padding:16px}
-.exportForm h2{margin:0 0 4px;font-size:16px}
-.exportRow{display:grid;grid-template-columns:140px 1fr;align-items:center;gap:8px;font-size:13px;color:var(--dim)}
-.exportRow select,.exportRow input{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:6px;min-height:32px;padding:0 6px;min-width:0}
-.exportWarn{color:var(--warn);font-size:12px;margin:0;min-height:0}
-.exportWarn:empty{display:none}
-.exportProgress .track{height:6px;background:var(--bg);border-radius:3px;overflow:hidden}
-.exportProgress .bar{height:100%;width:0;background:var(--accent)}
-.exportProgress.busy .bar{width:30% !important;animation:slide 1.1s ease-in-out infinite}
-.exportText{font-size:12px;color:var(--dim);margin:6px 0 0}
-.exportButtons{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
-.exportButtons .primary,.exportButtons a.button{background:var(--accent);color:#000}
-a.button{display:inline-flex;align-items:center;min-height:32px;padding:0 12px;border-radius:6px;text-decoration:none;font-size:14px}
-
-/* ---- Phase 11: layout (plan §12.2, §12.3) ---- */
-#topBar{position:relative}
-#stage{grid-template-columns:minmax(0,1fr) 5px var(--inspector-w,340px)}
-#sizer{cursor:col-resize;background:var(--line);touch-action:none}
-#sizer:hover,#sizer.drag{background:var(--accent)}
-#inspectorBox{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--panel)}
-#inspector{flex:1;min-height:0;overflow:auto;border:0}
-#sheetHandle{display:none}
-.tabBar{display:none}
-.narrow{display:none}
-#topBar button.wide{min-width:36px}
-#menu{position:absolute;right:8px;top:calc(var(--top) - 2px);z-index:20;display:grid;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px;min-width:160px}
-#menu button{background:transparent;text-align:left;min-height:44px}
-#menu[hidden]{display:none}
-.vsep{width:1px;background:var(--line);margin:4px 2px}
-#viewBar button[data-zoom].on{color:var(--accent)}
-#preview{touch-action:none}
-#view{position:absolute;transform-origin:0 0}
-#view[hidden]{display:none}
-#splitLine{position:absolute;top:0;bottom:0;width:24px;margin-left:-12px;z-index:2;cursor:ew-resize;touch-action:none}
-#splitLine span{position:absolute;left:11px;top:0;bottom:0;width:2px;background:#fff;box-shadow:0 0 2px #000}
-.secTools{float:right;display:inline-flex;gap:2px;margin-top:-4px}
-.secTools button{min-height:24px;min-width:28px;padding:0 4px;background:transparent;font-size:13px;line-height:1}
-.secTools button.lock.on{background:var(--line)}
-.randomBar .seed{font-size:11px;color:var(--dim);align-self:center}
-.setting.curve{grid-template-columns:1fr;gap:4px}
-.curveCanvas{width:100%;max-width:320px;aspect-ratio:220/120;background:var(--bg);border-radius:6px;touch-action:none;cursor:crosshair}
-.curvePresets button{font-size:11px}
-#modeInfo{grid-template-columns:1fr 1fr;gap:12px}
-#modeInfo figure{margin:0;display:grid;gap:6px}
-#modeInfo canvas{width:100%;border-radius:6px;background:#000;image-rendering:pixelated}
-#modeInfo figcaption{font-size:12px}
-/* The Presets section: Randomize all, Reset, the looks, Save and Load. */
-.presetActions{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 8px}
-.presetActions .primary{background:var(--accent);color:#000}
-.presetGroup{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);padding:6px 0 4px}
-.presetGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;padding:0 0 8px}
-.presetFiles{display:flex;gap:6px;padding:0 0 4px}
-.presetCard{display:grid;gap:4px;padding:6px;background:var(--bg);border:1px solid transparent;border-radius:8px;text-align:left;min-height:0}
-.presetCard canvas{width:100%;aspect-ratio:16/9;border-radius:4px;background:#000}
-.presetCard span{font-size:12px;line-height:1.2}
-.presetCard:hover{border-color:var(--accent)}
-
-@media (max-width:999px){
-  #app{grid-template-columns:minmax(0,1fr);grid-template-rows:var(--top) minmax(140px,1fr) auto var(--sheet-h,42vh);
-    grid-template-areas:"top" "preview" "transport" "sheet"}
-  #stage{display:contents}
-  #topBar{grid-area:top}
-  #inspector{max-height:none;border-top:0}
-  #preview{grid-area:preview}
-  #transport{grid-area:transport}
-  #inspectorBox{grid-area:sheet;border-top:1px solid var(--line)}
-  #sizer{display:none}
-  .wide{display:none !important}
-  .narrow{display:inline-flex}
-  #status{display:none}
-  #sheetHandle{display:block;flex:none;height:22px;cursor:ns-resize;touch-action:none}
-  #sheetHandle span{display:block;width:44px;height:4px;border-radius:2px;background:var(--dim);margin:9px auto}
-  .tabBar{display:flex;gap:4px;overflow-x:auto;padding:4px 8px 6px;position:sticky;top:0;background:var(--panel);z-index:2;scrollbar-width:none}
-  .tabBar button{flex:none;min-height:44px;padding:0 14px}
-  .tabBar button.on{background:var(--accent);color:#000}
-  #inspector details[data-tab]{display:none}
-  #inspector[data-tab="presets"] details[data-tab="presets"],#inspector[data-tab="mode"] details[data-tab="mode"],#inspector[data-tab="map"] details[data-tab="map"],
-  #inspector[data-tab="time"] details[data-tab="time"],
-  #inspector[data-tab="mix"] details[data-tab="mix"],#inspector[data-tab="look"] details[data-tab="look"]{display:block}
-  button,select,#transport .controls button{min-height:44px}
-  .secTools button{min-height:36px;min-width:36px}
-  .setting{grid-template-columns:88px 1fr 60px 12px}
-  #modeInfo{grid-template-columns:1fr}
-}
-@media (max-width:999px){
-  /* The start screen: all of the area (no transport, no settings before a file is open). */
-  body[data-state="start"] #app{grid-template-rows:var(--top) minmax(0,1fr);grid-template-areas:"top" "preview"}
-  body[data-state="start"] #transport,body[data-state="start"] #inspectorBox{display:none}
-  body[data-state="start"] #preview{overflow:auto;align-items:flex-start}
-}
-@media (max-width:999px) and (min-width:700px) and (orientation:landscape){
-  #app{grid-template-columns:minmax(0,1fr) min(360px,42vw);grid-template-rows:var(--top) minmax(0,1fr) auto;
-    grid-template-areas:"top top" "preview sheet" "transport sheet"}
-  #inspectorBox{border-top:0;border-left:1px solid var(--line)}
-  #sheetHandle{display:none}
-}
-
 /* The loading indicator (a file opens). */
 #loading{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;
   background:rgba(0,0,0,.72);color:var(--text);font-size:14px;text-align:center;padding:16px}
 #loading[hidden]{display:none}
+#loading.full{position:fixed;z-index:30}
 #loading p{margin:0;max-width:min(420px,90%);overflow-wrap:anywhere}
 #loading button[hidden]{display:none}
 #loading .spinner{width:36px;height:36px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--accent);animation:spin .8s linear infinite}
@@ -223,84 +359,68 @@ a.button{display:inline-flex;align-items:center;min-height:32px;padding:0 12px;b
 @keyframes spin{to{transform:rotate(360deg)}}
 @keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(340%)}}
 @media (prefers-reduced-motion:reduce){#loading .spinner,#loading .loadBar span,.exportProgress.busy .bar{animation:none}}
-
-/* The transport icons (SVG: the media symbols are emoji on iOS). */
-#transport .controls button svg{width:18px;height:18px;fill:currentColor;display:block;margin:auto;pointer-events:none}
-/* The mute button (top bar). */
-#muteBtn{min-width:36px;padding:0 8px;display:inline-flex;align-items:center;justify-content:center}
 #muteBtn svg{width:20px;height:20px;fill:currentColor}
 #muteBtn .off{display:none}
 #muteBtn[aria-pressed="true"] .on{display:none}
 #muteBtn[aria-pressed="true"] .off{display:inline}
 #muteBtn[aria-pressed="true"]{color:var(--warn)}
 #muteBtn:disabled{opacity:.35}
-
-/* ASCII mode controls (temporary, until the drawer: plan neofx-plan-ui-rework.md §4) */
-.asciiBody { padding: 4px 12px 10px; }
-.asciiBody .arow { display: grid; grid-template-columns: 9.5em 1fr 4.5em; align-items: center; gap: 6px; margin: 4px 0; font-size: 12px; }
-.asciiBody .arow.tog { grid-template-columns: auto 1fr; }
-.asciiBody .arow select, .asciiBody .arow input[type="text"], .asciiBody .arow input[type="color"] { grid-column: 2 / 4; min-width: 0; }
-.asciiBody .arow output { text-align: right; opacity: 0.8; font-variant-numeric: tabular-nums; }
-.asciiBody .asub { margin: 10px 0 2px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.7; }
-.asciiBody .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
-.asciiBody .chip { font-size: 11px; padding: 4px 8px; }
+/* Touch screens and phones: 44 px targets. */
+@media (max-width:719px),(pointer:coarse){
+  #transport button,#viewBar button,.tabBar button,#bottomBar button,#modePrev,#modeNext{min-height:44px}
+  #muteBtn,#undoBtn,#redoBtn{min-width:44px}
+}
 </style>
 </head>
 <body data-state="start">
-<div id="app">
-  <header id="topBar">
-    <span id="logo">neofx</span>
-    <button id="openBtn" type="button">Open</button>
-    <button id="presetsBtn" class="wide" type="button">Presets</button>
-    <button id="undoBtn" class="wide" type="button" disabled aria-label="Undo" title="Undo (Ctrl+Z)">↶</button>
-    <button id="redoBtn" class="wide" type="button" disabled aria-label="Redo" title="Redo (Shift+Ctrl+Z)">↷</button>
-    <span class="spacer"></span>
-    <span id="status" aria-live="polite"></span>
-    <button id="muteBtn" type="button" aria-label="Mute" aria-pressed="false" title="Sound on (touch to mute)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M4 9h4l5-4v14l-5-4H4z"/><path class="on" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="off" d="M16.5 9.5l5 5M21.5 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
-    <button id="menuBtn" type="button" aria-label="More" aria-haspopup="menu" aria-expanded="false">⋯</button>
-    <button id="exportBtn" type="button" disabled>Export</button>
-    <div id="menu" role="menu" hidden>
-      <button type="button" role="menuitem" data-act="presets" class="narrow">Presets</button>
-      <button type="button" role="menuitem" data-act="undo" class="narrow">Undo</button>
-      <button type="button" role="menuitem" data-act="redo" class="narrow">Redo</button>
-      <button type="button" role="menuitem" data-act="bench">Performance test…</button>
-    </div>
-  </header>
+<!-- The start screen (plan neofx-plan-ui-rework.md §4.1): neoascii's field, the orb, the plus. -->
+<div id="startScreen">
+  <pre id="idle" aria-hidden="true"></pre>
+  <button id="addBtn" class="plus orbOn" type="button" aria-label="Open a video, an audio file or a picture">
+    <span class="orb" aria-hidden="true">
+      <svg class="orbSvg" width="100" height="100" viewBox="0 0 100 100">
+        <defs>
+          <linearGradient id="orbGrad" x1="0" y1="0" x2="0" y2="1"><stop class="orbStop1" offset="0.3"></stop><stop class="orbStop2" offset="0.7"></stop></linearGradient>
+          <filter id="orbBlur" filterUnits="userSpaceOnUse" x="-30" y="-30" width="160" height="160" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="7"></feGaussianBlur></filter>
+          <mask id="orbMask" maskUnits="userSpaceOnUse" x="-30" y="-30" width="160" height="160">
+            <polygon points="25,25 75,25 50,75" fill="white" filter="url(#orbBlur)"></polygon>
+            <polygon points="50,25 75,75 25,75" fill="white" filter="url(#orbBlur)"></polygon>
+            <polygon points="35,35 65,35 50,65" fill="white" filter="url(#orbBlur)"></polygon>
+            <polygon points="35,35 65,35 50,65" fill="white" filter="url(#orbBlur)"></polygon>
+            <polygon points="35,35 65,35 50,65" fill="white" filter="url(#orbBlur)"></polygon>
+            <polygon points="35,35 65,35 50,65" fill="white" filter="url(#orbBlur)"></polygon>
+          </mask>
+        </defs>
+        <rect width="100" height="100" fill="url(#orbGrad)" mask="url(#orbMask)"></rect>
+      </svg>
+    </span>
+  </button>
+</div>
 
+<!-- The ways in (the plus, and OPEN). -->
+<div id="sheet" role="dialog" aria-modal="true" aria-label="Open" hidden>
+  <div id="sheetIn">
+    <button id="optFiles" class="opt" type="button">FILES</button>
+    <button id="optPhotos" class="opt" type="button" hidden>PHOTOS</button>
+    <button id="optCamera" class="opt" type="button" hidden>CAMERA</button>
+    <button id="optCancel" class="optx" type="button">CANCEL</button>
+  </div>
+</div>
+
+<div id="app">
   <main id="stage">
     <section id="preview" aria-label="Preview">
-      <div id="startScreen">
-        <label id="dropArea" for="fileInput">
-          <strong>Open a video (MP4 or MOV)</strong>
-          <span>Drop a file here, or touch to select one.</span>
-        </label>
-        <div id="modeInfo">
-          <figure><canvas id="demoTime" width="160" height="90" aria-label="Time Map example"></canvas>
-            <figcaption><b>Time Map</b> — a greyscale map gives each pixel a delay in frames.</figcaption></figure>
-          <figure><canvas id="demoSlit" width="160" height="90" aria-label="Slit Scan example"></canvas>
-            <figcaption><b>Slit Scan</b> — a 1 px line repeats in one direction, and gets older with distance.</figcaption></figure>
-        </div>
-      </div>
-      <div id="viewBar" role="tablist" aria-label="View">
-        <button type="button" data-view="result" class="on">Result</button>
-        <button type="button" data-view="original">Original</button>
-        <button type="button" data-view="split">Split</button>
-        <button type="button" data-view="map">Map</button>
-        <span class="vsep"></span>
-        <button type="button" data-zoom="fit" class="on">Fit</button>
-        <button type="button" data-zoom="100">100%</button>
-      </div>
       <div id="splitLine" hidden><span></span></div>
       <canvas id="view" hidden></canvas>
       <canvas id="asciiView" hidden></canvas>
       <div id="progress" hidden></div>
+      <div id="bubble" role="status" aria-live="polite" hidden></div>
       <div id="loading" role="status" aria-live="polite" hidden><div class="spinner"></div><p id="loadingText"></p><div class="loadBar"><span></span></div><button type="button" id="loadingCancel" hidden>Cancel</button></div>
       <div id="message" hidden></div>
     </section>
-    <div id="sizer" aria-hidden="true"></div>
-    <aside id="inspectorBox"><div id="sheetHandle" aria-hidden="true"><span></span></div><div id="inspector" aria-label="Inspector"></div></aside>
   </main>
 
+  <!-- The transport row (plan §4.2): play, loop, the timeline, In / Out, the view, mute, the status. -->
   <footer id="transport">
     <div class="controls">
       <button type="button" data-act="first" aria-label="Go to start"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h2.5v14H4zM13 5v14L6.5 12zM20.5 5v14L14 12z"/></svg></button>
@@ -310,14 +430,66 @@ a.button{display:inline-flex;align-items:center;min-height:32px;padding:0 12px;b
       <button type="button" data-act="last" aria-label="Go to end"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5v14l6.5-7zM11 5v14l6.5-7zM17.5 5H20v14h-2.5z"/></svg></button>
       <span class="time">00:00.00 / 00:00.00</span>
       <span class="frame">f –</span>
-      <span class="spacer"></span>
+      <canvas class="strip" aria-label="Timeline"></canvas>
       <button type="button" data-act="loop" aria-label="Loop">Loop</button>
-      <label class="res">Preview <select id="resSelect">
-        <option value="360">360p</option><option value="540" selected>540p</option><option value="720">720p</option><option value="1080">1080p</option><option value="0">Source</option>
-      </select></label>
+      <button type="button" data-act="in" aria-label="In point" title="In (I)">I</button>
+      <button type="button" data-act="out" aria-label="Out point" title="Out (O)">O</button>
+      <div id="viewBar" role="tablist" aria-label="View">
+        <button type="button" data-view="result" class="on">Result</button>
+        <button type="button" data-view="original">Original</button>
+        <button type="button" data-view="split">Split</button>
+        <button type="button" data-view="map">Map</button>
+      </div>
+      <button id="muteBtn" type="button" aria-label="Mute" aria-pressed="false" title="Sound on (touch to mute)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M4 9h4l5-4v14l-5-4H4z"/><path class="on" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="off" d="M16.5 9.5l5 5M21.5 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
     </div>
-    <canvas class="strip" aria-label="Timeline"></canvas>
+    <div id="status" aria-live="polite"></div>
   </footer>
+
+  <!-- The settings (plan §4.3, §4.4): neoascii's metal; the modes side by side, the tabs at the bottom. -->
+  <section id="panel" aria-label="Settings">
+    <div id="modeBar">
+      <button id="modePrev" class="arrow" type="button" aria-label="Previous mode"><i></i></button>
+      <div id="modeTitle" role="tablist" aria-label="Mode">
+        <div id="modeTrack">
+          <button type="button" data-mode="ascii" role="tab">ASCII</button>
+          <button type="button" data-mode="timemap" role="tab">TIME MAP</button>
+          <button type="button" data-mode="slitscan" role="tab">SLIT SCAN</button>
+        </div>
+        <div id="modeDots" aria-hidden="true"><i data-mode="ascii"></i><i data-mode="timemap"></i><i data-mode="slitscan"></i></div>
+      </div>
+      <button id="modeNext" class="arrow" type="button" aria-label="Next mode"><i></i></button>
+    </div>
+    <div id="inspector" aria-label="Inspector"></div>
+  </section>
+
+  <div id="bottomBar">
+    <button id="openBtn" class="pill" type="button">OPEN</button>
+    <button id="undoBtn" class="round" type="button" disabled aria-label="Undo" title="Undo (Ctrl+Z)">↶</button>
+    <button id="redoBtn" class="round" type="button" disabled aria-label="Redo" title="Redo (Shift+Ctrl+Z)">↷</button>
+    <button id="exportBtn" class="pill solid" type="button" disabled>EXPORT</button>
+  </div>
+  <div id="resHome" hidden>
+    <label class="res">Preview <select id="resSelect">
+      <option value="360">360p</option><option value="540" selected>540p</option><option value="720">720p</option><option value="1080">1080p</option><option value="0">Source</option>
+    </select></label>
+  </div>
+</div>
+<div id="camera" role="dialog" aria-modal="true" aria-label="Camera" hidden>
+    <video id="camVideo" playsinline muted autoplay></video>
+    <div id="camTime" hidden>00:00</div>
+    <div id="camBar">
+      <button id="camClose" class="optx" type="button">CLOSE</button>
+      <button id="camFlip" class="round" type="button" aria-label="Switch camera" title="Switch camera">⟲</button>
+      <button id="camSound" class="round" type="button" aria-pressed="false" aria-label="Sound" title="Sound">♪</button>
+      <button id="camRec" type="button" aria-label="Record"><span></span></button>
+    </div>
+    <div id="camDone" hidden>
+      <p id="camInfo"></p>
+      <button id="camSave" class="opt" type="button">SAVE</button>
+      <button id="camUse" class="opt" type="button">USE</button>
+      <button id="camAgain" class="optx" type="button">RECORD AGAIN</button>
+    </div>
+  </div>
   <dialog id="exportDialog" aria-label="Export"></dialog>
   <dialog id="benchDialog" aria-label="Performance test">
     <form method="dialog" class="exportForm">
@@ -334,8 +506,8 @@ a.button{display:inline-flex;align-items:center;min-height:32px;padding:0 12px;b
   </dialog>
   <input id="presetFileInput" type="file" accept=".json,application/json" hidden>
   <input id="mapFileInput" type="file" hidden>
+  <input id="photoInput" type="file" accept="image/*,video/*" hidden>
   <input id="fileInput" type="file" accept="video/*,audio/*,image/*,.mp4,.mov,.m4v,.m4a,.wav,.mp3,.flac,.ogg,.opus,.aiff" multiple hidden>
-</div>
 <script>
 'use strict';
 // ---- io/demux.js
@@ -7004,8 +7176,9 @@ class Preview {
     window.addEventListener('keyup', (e) => {
       if (e.key === ' ') this.space = false;
     });
+    // Zoom: Ctrl + wheel (and a trackpad pinch); the plain wheel scrolls the page (one sheet).
     area.addEventListener('wheel', (e) => {
-      if (!this.w) return;
+      if (!this.w || !e.ctrlKey) return;
       e.preventDefault();
       this.zoomAt(this.scale() * Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY);
     }, { passive: false });
@@ -7153,6 +7326,8 @@ class Timeline {
       P.loop = !P.loop;
       this.update();
     });
+    if (this.$('[data-act=in]')) on('[data-act=in]', () => this.setIn());
+    if (this.$('[data-act=out]')) on('[data-act=out]', () => this.setOut());
     // Scrub: pointer down and move on the strip.
     let drag = false;
     const scrub = (e) => {
@@ -7184,12 +7359,14 @@ class Timeline {
     const P = this.player;
     P.inPoint = P.inPoint === P.current ? null : P.current;
     this.update();
+    if (this.onRange) this.onRange();
   }
 
   setOut() {
     const P = this.player;
     P.outPoint = P.outPoint === P.current ? null : P.current;
     this.update();
+    if (this.onRange) this.onRange();
   }
 
   // A new file: the thumbnails of the old one are closed (an ImageBitmap holds memory, on the GPU
@@ -7199,6 +7376,14 @@ class Timeline {
     this.thumbs = [];
     this.thumbVersion = (this.thumbVersion || 0) + 1;
     this.update();
+  }
+
+  // The waveform of the sound (peaks 0..1 over `seconds`; the timeline is `total` seconds): the whole
+  // strip with no pictures, its foot under the pictures. null: none.
+  setPeaks(peaks, seconds = 0, total = 0) {
+    this.peaks = peaks && peaks.length ? { peaks, k: total > 0 && seconds > 0 ? seconds / total : 1 } : null;
+    this.thumbVersion = (this.thumbVersion || 0) + 1;
+    this.draw();
   }
 
   addThumb(i, index, bitmap) {
@@ -7221,6 +7406,10 @@ class Timeline {
     }
     const E = this.els || (this.els = { loop: this.$('[data-act=loop]'), time: this.$('.time'), frame: this.$('.frame') });
     E.loop.classList.toggle('on', P.loop);
+    if (!E.inB) E.inB = this.$('[data-act=in]') || { classList: { toggle() {} } };
+    if (!E.outB) E.outB = this.$('[data-act=out]') || { classList: { toggle() {} } };
+    E.inB.classList.toggle('on', P.inPoint !== null);
+    E.outB.classList.toggle('on', P.outPoint !== null);
     E.time.textContent = info ? `${formatTime(info.times[t])} / ${formatTime(info.durationUs)}` : '00:00.00 / 00:00.00';
     E.frame.textContent = info ? `f ${t}` : 'f –';
     this.draw();
@@ -7264,6 +7453,23 @@ class Timeline {
         const s = Math.max(tw / b.width, h / b.height);
         const sw = tw / s, sh = h / s;
         g.drawImage(b, (b.width - sw) / 2, (b.height - sh) / 2, sw, sh, i * tw, 0, Math.ceil(tw), h);
+      }
+      if (this.peaks) {
+        const { peaks, k } = this.peaks;
+        const pics = this.thumbs.some(Boolean);
+        const top = pics ? h * 0.6 : 0, hh = h - top, mid = pics ? h : top + hh / 2;
+        if (pics) {
+          g.fillStyle = 'rgba(0,0,0,.65)';
+          g.fillRect(0, top, w, hh);
+        }
+        g.fillStyle = '#fff';
+        // k: the sound's length over the timeline's (longer: cut at the end; shorter: it ends early).
+        const span = Math.max(1, w * k), cols = Math.min(w, Math.floor(span));
+        for (let x = 0; x < cols; x++) {
+          const v = peaks[Math.min(peaks.length - 1, Math.floor((x / span) * peaks.length))];
+          const a = Math.max(1, v * (pics ? hh * 0.95 : hh * 0.9));
+          g.fillRect(x, pics ? mid - a : mid - a / 2, 1, a);
+        }
       }
       this.cacheKey = key;
     }
@@ -7776,8 +7982,10 @@ class Inspector {
   build(settings, limits) {
     const S = settings;
     const r = this.root;
-    const open = {};
-    for (const d of r.querySelectorAll('details[data-name]')) open[d.dataset.name] = d.open;
+    // The Preview resolution lives in the last tab: it goes back to its home over the rebuild.
+    const res = r.querySelector('label.res');
+    const home = document.getElementById('resHome');
+    if (res && home) home.append(res);
     r.textContent = '';
     this.rows = {};
     this.tiles = {};
@@ -7787,12 +7995,14 @@ class Inspector {
       return row;
     };
     const on = (key) => (v) => this.app.change(key, v);
-    // The tab of each section in the narrow layout (plan §12.3).
-    const TABS = { a_presets: 'presets', a_style: 'map', a_grid: 'time', a_img: 'mix', a_glyph: 'mix', a_col: 'look', a_fx: 'look', presets: 'presets', mode: 'mode', map: 'map', adjust: 'map', anim: 'map', source: 'map', time: 'time', time2: 'time', warp: 'time', mosh: 'time', composite: 'mix', look: 'look' };
-    const sec = (name, title, def = true) => {
-      const d = section(title, open[name] ?? def);
+    // The tab of each section (plan neofx-plan-ui-rework.md §4.4). The sections of a tab are open.
+    const TABS = S.mode === 'slitscan'
+      ? { presets: 'presets', source: 'line', time2: 'time', warp: 'shape', mosh: 'mosh', composite: 'mix', look: 'mix', preview: 'mix' }
+      : { presets: 'presets', map: 'map', adjust: 'map', anim: 'map', time: 'time', mosh: 'mosh', composite: 'mix', look: 'look', preview: 'look' };
+    const sec = (name, title) => {
+      const d = section(title, true);
       d.dataset.name = name;
-      d.dataset.tab = TABS[name] || 'mode';
+      d.dataset.tab = TABS[name] || name.replace(/^a_/, '');
       // Randomize (plan §12.5): a lock keeps the section; the dice changes only it.
       if (RANDOM_SECTIONS.includes(name)) {
         const tools = document.createElement('span');
@@ -7825,20 +8035,19 @@ class Inspector {
     // Presets (plan §12.5): Randomize all, Reset to defaults, the looks, Save and Load.
     if (this.app.presetPanel && S.mode !== 'ascii') this.app.presetPanel(sec('presets', 'Presets', false));
 
-    const mode = sec('mode', 'Mode');
-    add(mode, segmented({ key: 'mode', options: [['ascii', 'ASCII'], ['timemap', 'Time Map'], ['slitscan', 'Slit Scan']], value: S.mode, onChange: on('mode') }));
-
-    // ASCII (plan neofx-plan-ui-rework.md §4.4): the tabs of neoascii's controls, as sections here.
+    // ASCII (plan neofx-plan-ui-rework.md §4.4): neoascii's tabs.
     if (S.mode === 'ascii' && this.app.asciiTabs) {
       const tabs = this.app.asciiTabs();
       for (const tb of tabs) {
-        const d = sec(`a_${tb.id}`, tb.name.charAt(0) + tb.name.slice(1).toLowerCase(), tb.id === 'style');
+        const d = sec(`a_${tb.id}`, tb.name.charAt(0) + tb.name.slice(1).toLowerCase());
         const body = el('div', 'asciiBody');
         body.dataset.tabid = tb.id;
         d.append(body);
         this.app.asciiRender(body, tb.items);
       }
-      this.tabBar([['presets', 'Presets'], ['mode', 'Mode'], ['map', 'Style'], ['time', 'Grid'], ['mix', 'Glyph'], ['look', 'Colour']]);
+      const last = tabs[tabs.length - 1].id;
+      this.previewSection(sec, last);
+      this.tabBar(tabs.map((tb) => [tb.id, tb.name]));
       return;
     }
 
@@ -7987,10 +8196,21 @@ class Inspector {
     if (S.mode === 'timemap') add(look, slider({ key: 'look.offset', label: 'Spatial offset', min: 0, max: 64, step: 0.5, value: L.offset, def: 0, unit: 'px', onChange: on('look.offset') }));
     if (S.mode === 'timemap' && L.offset > 0) add(look, slider({ key: 'look.offsetAngle', label: 'Offset angle', min: 0, max: 360, step: 1, value: L.offsetAngle, def: 0, unit: '°', onChange: on('look.offsetAngle') }));
 
-    this.tabBar([['presets', 'Presets'], ['mode', 'Mode'], ['map', S.mode === 'timemap' ? 'Map' : 'Source'], ['time', 'Time'], ['mix', 'Mix'], ['look', 'Look']]);
+    this.previewSection(sec);
+    this.tabBar(S.mode === 'slitscan'
+      ? [['presets', 'Presets'], ['line', 'Line'], ['time', 'Time'], ['shape', 'Shape'], ['mosh', 'Mosh'], ['mix', 'Mix']]
+      : [['presets', 'Presets'], ['map', 'Map'], ['time', 'Time'], ['mosh', 'Mosh'], ['mix', 'Mix'], ['look', 'Look']]);
   }
 
-  // The narrow layout: tabs for the sections (plan §12.3).
+  // The last tab: the Preview resolution (and the performance test).
+  previewSection(sec, tab) {
+    const d = sec('preview', 'Preview');
+    if (tab) d.dataset.tab = tab;
+    const res = document.querySelector('#resHome label.res');
+    if (res) d.append(res);
+  }
+
+  // The tabs at the bottom of the panel (plan neofx-plan-ui-rework.md §4.2).
   tabBar(list) {
     const tabs = document.createElement('div');
     tabs.className = 'tabBar';
@@ -8002,9 +8222,12 @@ class Inspector {
       b.addEventListener('click', () => this.setTab(id));
       tabs.append(b);
     }
-    this.root.prepend(tabs);
-    // (A tab of another mode that this mode does not have: the Mode tab.)
-    this.setTab(list.some(([id]) => id === this.tab) ? this.tab : 'mode');
+    this.root.append(tabs);
+    // Two rows on a narrow window: as even as they can be (4 + 3 for 7).
+    this.root.style.setProperty('--n', String(list.length));
+    this.root.style.setProperty('--n2', String(Math.ceil(list.length / 2)));
+    // (A tab that this mode does not have: the second tab, the first after Presets.)
+    this.setTab(list.some(([id]) => id === this.tab) ? this.tab : list[Math.min(1, list.length - 1)][0]);
   }
 
   // Mosh (Time Map and Slit Scan): on / off, and the neomosh encoder look. kind: 'timemap' | 'slitscan'.
@@ -8050,12 +8273,8 @@ class Inspector {
   // Show the Presets section (the Presets button): its tab, open, in view.
   showPresets() {
     this.setTab('presets');
-    const d = this.root.querySelector('details[data-name="presets"]');
-    if (!d) return;
-    d.open = true;
-    // The phone tab: from the top (the tab bar is sticky); else the section in view.
-    if (window.matchMedia && window.matchMedia('(max-width: 999px)').matches) this.root.scrollTop = 0;
-    else d.scrollIntoView({ block: 'start' });
+    const d = this.root.querySelector('details[data-tab="presets"]');
+    if (d) d.scrollIntoView({ block: 'start' });
   }
 
   // The narrow layout shows the sections of one tab.
@@ -8066,10 +8285,12 @@ class Inspector {
       b.classList.toggle('on', b.dataset.tab === id);
       b.setAttribute('aria-selected', String(b.dataset.tab === id));
     }
-    // In a tab, the sections are open.
-    if (window.matchMedia && window.matchMedia('(max-width: 999px)').matches) {
-      for (const d of this.root.querySelectorAll(`details[data-tab="${id}"]`)) d.open = true;
+    for (const d of this.root.querySelectorAll('details[data-tab]')) {
+      const shown = d.dataset.tab === id;
+      d.classList.toggle('shown', shown);
+      if (shown) d.open = true;
     }
+    if (this.onTab) this.onTab(id);
   }
 
   // Draw map thumbnails: images = { id: Uint8Array luma (THUMB_W x THUMB_H) }.
@@ -8704,6 +8925,8 @@ class ExportDialog {
     d.textContent = '';
     this.release();
     const form = el('form', { method: 'dialog', className: 'exportForm' });
+    // A still alone (ASCII): Save picture, a PNG (plan neofx-plan-ui-rework.md §6).
+    if (this.app.stillOnly && this.app.stillOnly()) return this.openPicture(form);
     form.append(el('h2', {}, 'Export'));
     const row = (label, input) => {
       const r = el('label', { className: 'exportRow' });
@@ -8726,9 +8949,17 @@ class ExportDialog {
     const keyint = row('Keyframe interval (s)', el('input', { type: 'number', name: 'keyint', min: 1, max: 10, step: 1, value: 2 }));
     const range = this.app.range();
     const rangeSel = row('Range', sel('range', [['full', 'Full'], ...(range ? [['inout', `In – Out (frames ${range[0]} – ${range[1]})`]] : [])], 'full'));
-    const audio = row('Audio', sel('audio', this.app.hasAudio() ? [['copy', 'Copy original'], ['none', 'None']] : [['none', 'None (the file has no audio)']], this.app.hasAudio() ? 'copy' : 'none'));
+    // ASCII with no video: the frame rate of the clock (24 / 30 / 60).
+    const clock = !!info.clock;
+    const fpsSel = clock ? row('Frame rate', sel('fps', [['24', '24 fps'], ['30', '30 fps'], ['60', '60 fps']], String(Math.round(info.fps)))) : null;
+    // The sound: AAC in the MP4 (copied when it is AAC, else encoded). Never another format.
+    const snd = this.app.sound ? this.app.sound() : (this.app.hasAudio() ? { label: 'Copy original' } : null);
+    const audio = row('Sound', sel('audio', snd ? [['copy', snd.label], ['none', 'None']] : [['none', 'None (no sound)']], snd ? 'copy' : 'none'));
     const hw = row('Encoder', sel('hardware', [['hardware', 'Prefer hardware'], ['software', 'Prefer software']], 'hardware'));
     const name = row('File name', el('input', { type: 'text', name: 'name', value: exportName(this.app.file().name) }));
+    // What file you will get.
+    const what = el('p', { className: 'exportWhat' });
+    form.append(what);
     const warn = el('p', { className: 'exportWarn' });
     form.append(warn);
     const size = () => sizes.find((s) => s.id === res.value);
@@ -8736,7 +8967,12 @@ class ExportDialog {
       const s = size();
       warn.textContent = this.app.check(s.width, s.height);
       go.disabled = !!warn.textContent;
+      const fps = fpsSel ? Number(fpsSel.value) : info.fps;
+      const [a, b] = rangeSel.value === 'inout' && range ? range : [0, info.times.length - 1];
+      const n = fpsSel ? Math.round(((b - a + 1) / info.fps) * fps) : b - a + 1;
+      what.textContent = `MP4 · H.264 ${s.width}×${s.height} · ${fps.toFixed(fps % 1 ? 2 : 0)} fps · ${n} frames · ${audio.value === 'copy' && snd ? `AAC sound (${snd.how || 'copied'})` : 'no sound'}`;
     };
+    for (const x of [rangeSel, audio, fpsSel]) if (x) x.addEventListener('change', check);
     const prog = el('div', { className: 'exportProgress', hidden: true });
     const bar = el('div', { className: 'bar' });
     const text = el('p', { className: 'exportText' });
@@ -8765,9 +9001,16 @@ class ExportDialog {
       prog.classList.add('busy');
       text.textContent = 'Preparing…';
       const s = size();
+      let r0 = rangeSel.value === 'inout' && range ? range : [0, info.times.length - 1];
+      // A new frame rate for the clock: the clock again at that rate (the range in seconds stays).
+      if (fpsSel && Number(fpsSel.value) !== info.fps && this.app.setFps) {
+        const k = Number(fpsSel.value) / info.fps;
+        const n2 = await this.app.setFps(Number(fpsSel.value));
+        r0 = [Math.round(r0[0] * k), Math.min(n2 - 1, Math.round((r0[1] + 1) * k) - 1)];
+      }
       const opts = {
         width: s.width, height: s.height, quality: quality.value, mbps: Number(mbps.value), keyint: Number(keyint.value),
-        range: rangeSel.value === 'inout' && range ? range : [0, info.times.length - 1],
+        range: r0,
         audio: audio.value === 'copy', hardware: hw.value, name: name.value || exportName(this.app.file().name),
       };
       try {
@@ -8778,7 +9021,7 @@ class ExportDialog {
           else if (p.phase === 'analysis') {
             bar.style.width = `${Math.round((p.analysis || 0) * 100)}%`;
             text.textContent = `Analysis ${Math.round((p.analysis || 0) * 100)} %`;
-          } else if (p.phase === 'audio') text.textContent = 'Copying the audio…';
+          } else if (p.phase === 'audio') text.textContent = snd && snd.how === 'encoded' ? 'Encoding the sound (AAC)…' : 'Copying the sound…';
           else if (p.phase === 'mux') text.textContent = 'Writing the file…';
           else {
             bar.style.width = `${Math.round((100 * p.done) / p.total)}%`;
@@ -8804,6 +9047,35 @@ class ExportDialog {
       }
     });
     d.showModal();
+  }
+
+  // Save picture: the ASCII frame at the playhead, as a PNG at the picture's size.
+  openPicture(form) {
+    form.append(el('h2', {}, 'Save picture'));
+    const info = this.app.info();
+    form.append(el('p', { className: 'exportWhat' }, `PNG · ${info.width}×${info.height} · the frame at the playhead`));
+    const text = el('p', { className: 'exportText' });
+    form.append(text);
+    const buttons = el('div', { className: 'exportButtons' });
+    const cancel = el('button', { type: 'button', id: 'exportCancel' }, 'Cancel');
+    const go = el('button', { type: 'button', className: 'primary', id: 'exportGo' }, 'Save picture');
+    buttons.append(cancel, go);
+    form.append(buttons);
+    this.d.append(form);
+    cancel.addEventListener('click', () => this.d.close());
+    go.addEventListener('click', async () => {
+      go.disabled = true;
+      try {
+        const blob = await this.app.savePicture();
+        const name = `${this.app.file().name.replace(/\.[^.]+$/, '')}-ascii.png`;
+        this.showResult(buttons, { blob, name });
+        text.textContent = `Done: ${(blob.size / 1024).toFixed(0)} KB.`;
+      } catch (e) {
+        text.textContent = e.message;
+        go.disabled = false;
+      }
+    });
+    this.d.showModal();
   }
 
   showResult(buttons, r) {
@@ -9022,24 +9294,8 @@ return { merge, presetGroup, PRESET_GROUPS, PRESETS, applyPreset, presetFile, pa
 })();
 
 // ---- app/ui/layout.js
-const { INSPECTOR_MIN, INSPECTOR_MAX, initLayout } = (() => {
-// Layout (plan §12.2, §12.3): the inspector width on desktop (280–520 px, drag the bar), the
-// bottom sheet height on a phone (drag the handle up), the ⋯ menu, and the Split view divider.
-
-const store = {
-  get(k) {
-    try {
-      return localStorage.getItem(k);
-    } catch {
-      return null;
-    }
-  },
-  set(k, v) {
-    try {
-      localStorage.setItem(k, v);
-    } catch { /* no storage */ }
-  },
-};
+const { initLayout } = (() => {
+// Layout: the Split view divider (the page itself: ui/shell.js, plan neofx-plan-ui-rework.md §4).
 
 function dragger(el, onMove, onEnd) {
   el.addEventListener('pointerdown', (e) => {
@@ -9060,47 +9316,9 @@ function dragger(el, onMove, onEnd) {
   });
 }
 
-const INSPECTOR_MIN = 280;
-const INSPECTOR_MAX = 520;
-
-// app: { menu: { presets(), undo(), redo() }, split(pos), onResize() }
+// app: { split(pos) }
 function initLayout(app) {
-  const root = document.documentElement;
   const $ = (id) => document.getElementById(id);
-  // Inspector width (desktop).
-  const w0 = Number(store.get('neofx.inspectorWidth'));
-  if (w0 >= INSPECTOR_MIN && w0 <= INSPECTOR_MAX) root.style.setProperty('--inspector-w', `${w0}px`);
-  dragger($('sizer'), (e) => {
-    const w = Math.round(Math.min(INSPECTOR_MAX, Math.max(INSPECTOR_MIN, window.innerWidth - e.clientX - 2)));
-    root.style.setProperty('--inspector-w', `${w}px`);
-    store.set('neofx.inspectorWidth', String(w));
-    app.onResize();
-  });
-  // Sheet height (phone): drag the handle; between 20 % and 85 % of the screen.
-  dragger($('sheetHandle'), (e) => {
-    const h = Math.min(0.85, Math.max(0.2, (window.innerHeight - e.clientY) / window.innerHeight));
-    root.style.setProperty('--sheet-h', `${Math.round(h * 100)}vh`);
-    app.onResize();
-  });
-  // The ⋯ menu.
-  const menu = $('menu'), btn = $('menuBtn');
-  const close = () => {
-    menu.hidden = true;
-    btn.setAttribute('aria-expanded', 'false');
-  };
-  btn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    menu.hidden = !menu.hidden;
-    btn.setAttribute('aria-expanded', String(!menu.hidden));
-  });
-  menu.addEventListener('click', (e) => {
-    const act = e.target.dataset.act;
-    close();
-    if (act) app.menu[act]();
-  });
-  document.addEventListener('click', (e) => {
-    if (!menu.hidden && !menu.contains(e.target)) close();
-  });
   // The Split view divider: drag it over the picture.
   const line = $('splitLine');
   dragger(line, (e) => {
@@ -9121,7 +9339,7 @@ function initLayout(app) {
   };
 }
 
-return { INSPECTOR_MIN, INSPECTOR_MAX, initLayout };
+return { initLayout };
 })();
 
 // ---- app/ui/startscreen.js
@@ -9200,6 +9418,623 @@ function startDemos(timeCanvas, slitCanvas) {
 }
 
 return { startDemos };
+})();
+
+// ---- app/ui/idle.js
+const { Idle } = (() => {
+// The start screen's field (plan neofx-plan-ui-rework.md §4.1): neoascii's Idle, copied as it is
+// (tests/ref/neoascii-v1.2.3.html): random letters and digits on a 20 px grid, ten times a second,
+// behind the orb of the plus (#addBtn). start() / stop() / resize() / visibility().
+
+const Idle = (function () {
+  var STEP = 20;                     /* grid spacing, CSS pixels */
+  var TICK = 100;                    /* ms between updates */
+  var FONT = 'ui-monospace, Menlo, Consolas, "Courier New", monospace';
+  /* The 26 lowercase letters and the ten digits, 36 in all. There
+     is no blank in the set, so no cell is ever a hole in the grid. */
+  var GLYPHS = "abcdefghijklmnopqrstuvwxyz0123456789";
+  var N = GLYPHS.length;
+  var CELLS = [];                    /* each glyph with its two spaces */
+  for (var g = 0; g < N; g++) CELLS.push(GLYPHS.charAt(g) + "  ");
+  var PROBE = "000000000000000000000000000000000000000000000000000000000000";
+
+  var el = null, txt = null;
+  var orbBtn = null;                 /* the plus, which carries the orb */
+  var adv = 0;                       /* advance of one glyph at 1px */
+  var cols = 0, rows = 0;
+  var on = false, still = false, timer = 0, freeTimer = 0;
+
+  function reduced() {
+    try {
+      return !!(window.matchMedia &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    } catch (e) { return false; }
+  }
+
+  /* The advance is read once, from a canvas that is never drawn on
+     or shown and is let go straight after. */
+  function advance() {
+    if (adv) return adv;
+    try {
+      var c = document.createElement("canvas").getContext("2d");
+      c.font = "100px " + FONT;
+      adv = c.measureText("0").width / 100;
+    } catch (e) { }
+    if (!(adv > 0.3 && adv < 1)) adv = 0.6;
+    return adv;
+  }
+
+  function measure() {
+    var w = Math.max(1, window.innerWidth);
+    var h = Math.max(1, window.innerHeight);
+    var a = advance();
+    var fs = STEP / (3 * a);
+    el.style.fontSize = fs + "px";
+    el.style.lineHeight = STEP + "px";
+    /* THE PAGE ROUNDS THE ADVANCE, SO IT IS READ BACK, TWICE.
+       Laid out as text, three glyphs came to 19.969 px, not 20, and
+       over 72 columns the grid sat two pixels off centre. A run of
+       glyphs is measured as the page really sets it, letter-spacing
+       makes up most of the difference, and the pitch that results
+       is measured again and used for the centring. The page keeps
+       positions in 64ths of a pixel and a third of 20 is not one of
+       them, so the pitch can never be exactly 20; centring on the
+       pitch it really is puts the grid dead centre anyway. This is
+       done on a start or a resize, never on a tick. */
+    el.style.letterSpacing = "0px";
+    var real = runWidth() || fs * a;            /* one glyph, no spacing */
+    el.style.letterSpacing = (STEP / 3 - real) + "px";
+    var pitch = 3 * (runWidth() || STEP / 3);   /* one cell, as laid out */
+    cols = Math.max(1, Math.floor(w / pitch));
+    rows = Math.max(1, Math.floor(h / STEP));
+    /* The grid is centred on the window, so it sits evenly on every
+       side whatever the window size. A glyph is drawn at
+       the start of its box, before its spacing, and each line box
+       is one step tall with its glyph centred in it. */
+    var left = (w - (cols - 1) * pitch) / 2 - real / 2;
+    var top = (h - (rows - 1) * STEP) / 2 - STEP / 2;
+    el.style.padding = top + "px 0 0 " + left + "px";
+  }
+
+  /* the width of one character in the probe run, as laid out */
+  function runWidth() {
+    txt.data = PROBE;
+    try {
+      var rg = document.createRange();
+      rg.selectNodeContents(txt);
+      var rw = rg.getBoundingClientRect().width;
+      return rw > 0 ? rw / PROBE.length : 0;
+    } catch (e) { return 0; }
+  }
+
+  function draw() {
+    var out = "";
+    for (var r = 0; r < rows; r++) {
+      for (var c = 0; c < cols; c++) out += CELLS[(Math.random() * N) | 0];
+      out += "\n";
+    }
+    txt.data = out;
+  }
+
+  function tick() {
+    timer = 0;
+    if (!on || document.hidden) return;
+    draw();
+    timer = setTimeout(tick, TICK);
+  }
+  function run() {
+    if (timer || still || !on || document.hidden) return;
+    timer = setTimeout(tick, TICK);
+  }
+  function halt() {
+    if (timer) { clearTimeout(timer); timer = 0; }
+  }
+
+  function orb() {
+    if (!orbBtn) orbBtn = document.getElementById("addBtn");
+    return orbBtn;
+  }
+
+  /* give everything back once the fade has finished */
+  function release() {
+    freeTimer = 0;
+    if (on) return;
+    /* display:none on the orb stops every one of its animations */
+    if (orbBtn) orbBtn.classList.remove("orbOn", "orbOut");
+    if (!el) return;
+    txt.data = "";
+    el.style.display = "none";
+  }
+
+  function start() {
+    if (on) return;
+    if (orb()) { orbBtn.classList.add("orbOn"); orbBtn.classList.remove("orbOut"); }
+    if (!el) {
+      el = document.getElementById("idle");
+      if (!el) return;
+      txt = document.createTextNode("");
+      el.textContent = "";
+      el.appendChild(txt);
+    }
+    on = true;
+    still = reduced();
+    if (freeTimer) { clearTimeout(freeTimer); freeTimer = 0; }
+    el.style.display = "";
+    el.classList.remove("off");
+    measure();
+    draw();
+    run();
+  }
+
+  function stop() {
+    if (!on) return;
+    on = false;
+    halt();
+    if (orb()) orbBtn.classList.add("orbOut");
+    if (el) el.classList.add("off");
+    if (freeTimer) clearTimeout(freeTimer);
+    freeTimer = setTimeout(release, 500);   /* the fade is 450 ms */
+  }
+
+  function resize() {
+    if (!on) return;
+    measure();
+    draw();
+  }
+
+  function visibility() {
+    if (!on) return;
+    if (document.hidden) { halt(); return; }
+    draw();
+    run();
+  }
+
+  return {
+    start: start, stop: stop, resize: resize, visibility: visibility,
+    /* for the tests: is it drawing, what does it hold, where is the orb */
+    state: function () {
+      return {
+        on: on, ticking: !!timer, still: still,
+        chars: txt ? txt.data.length : 0,
+        shown: !!el && el.style.display !== "none",
+        orb: orbBtn ? (orbBtn.classList.contains("orbOut") ? "fading"
+          : orbBtn.classList.contains("orbOn") ? "on" : "gone") : "none"
+      };
+    }
+  };
+})();
+
+
+
+return { Idle };
+})();
+
+// ---- app/ui/shell.js
+const { SHELL_MODES, isTouchDevice, initShell } = (() => {
+// The page around the preview (plan neofx-plan-ui-rework.md §4): the sheet of the ways in (the plus
+// and OPEN), the mode carousel (the ‹ › arrows, the names, the dots; swipes on the preview and the
+// title strip; Shift + scroll), the bubble at the top, and the shape of the preview.
+
+const SHELL_MODES = ['ascii', 'timemap', 'slitscan'];
+
+const $ = (id) => document.getElementById(id);
+
+// Phones and tablets (a touch screen as the main pointer): the Photos button.
+function isTouchDevice() {
+  try {
+    return window.matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 1 && /Mac|iPad|iPhone|Android/i.test(navigator.userAgent));
+  } catch {
+    return false;
+  }
+}
+
+// app: { mode() -> id, setMode(id), can(id) -> bool (the sources allow it), camera(), files(list) }
+function initShell(app) {
+  // The sheet.
+  const sheet = $('sheet');
+  const close = () => {
+    sheet.hidden = true;
+  };
+  const open = () => {
+    $('optPhotos').hidden = !isTouchDevice();
+    $('optCamera').hidden = !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+    sheet.hidden = false;
+    $('optFiles').focus();
+  };
+  $('addBtn').addEventListener('click', open);
+  $('openBtn').addEventListener('click', open);
+  $('optFiles').addEventListener('click', () => {
+    close();
+    $('fileInput').click();
+  });
+  $('optPhotos').addEventListener('click', () => {
+    close();
+    $('photoInput').click();
+  });
+  $('optCamera').addEventListener('click', () => {
+    close();
+    app.camera();
+  });
+  $('optCancel').addEventListener('click', close);
+  sheet.addEventListener('click', (e) => e.target === sheet && close());
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !sheet.hidden) {
+      e.stopPropagation();
+      close();
+    }
+  }, true);
+  $('photoInput').addEventListener('change', (e) => app.files(e.target.files));
+
+  // The carousel.
+  const step = (d) => {
+    const i = SHELL_MODES.indexOf(app.mode()) + d;
+    if (i >= 0 && i < SHELL_MODES.length) app.setMode(SHELL_MODES[i]);
+  };
+  $('modePrev').addEventListener('click', () => step(-1));
+  $('modeNext').addEventListener('click', () => step(1));
+  for (const b of document.querySelectorAll('#modeTrack button')) b.addEventListener('click', () => app.setMode(b.dataset.mode));
+
+  // Swipes: a quick horizontal drag on the preview or the title strip. Not from a handle, the split
+  // line, a slider or a field (they keep their drags).
+  const swipeOn = (el) => {
+    let s = null;
+    el.addEventListener('pointerdown', (e) => {
+      s = null;
+      if (e.pointerType === 'mouse' || !e.isPrimary) return;
+      if (e.target.closest('.handles .hPoint, .handles .hRot, .handles .hArrowHit, #splitLine, input, select, textarea, .strip')) return;
+      s = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (s && e.pointerId !== s.id) s = null; // a second finger: a pinch
+    });
+    const end = (e) => {
+      if (!s || e.pointerId !== s.id) return;
+      const dx = e.clientX - s.x, dy = e.clientY - s.y, dt = performance.now() - s.t;
+      s = null;
+      if (Math.abs(dx) > 60 && Math.abs(dx) > 1.5 * Math.abs(dy) && dt < 900) step(dx < 0 ? 1 : -1);
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', () => (s = null));
+  };
+  swipeOn($('preview'));
+  swipeOn($('modeBar'));
+
+  // Shift + scroll: one mode for each turn of the wheel (a pause between them).
+  let wheelAt = 0;
+  for (const el of [$('preview'), $('panel')]) {
+    el.addEventListener('wheel', (e) => {
+      if (!e.shiftKey || e.ctrlKey) return;
+      e.preventDefault();
+      const d = e.deltaY || e.deltaX;
+      const now = performance.now();
+      if (!d || now - wheelAt < 450) return;
+      wheelAt = now;
+      step(d > 0 ? 1 : -1);
+    }, { passive: false });
+  }
+
+  // The landscape preview is the window less the transport row (as tall as it is now).
+  new ResizeObserver(() => {
+    const h = $('transport').getBoundingClientRect().height;
+    if (h > 0) document.documentElement.style.setProperty('--tr-h', `${Math.ceil(h)}px`);
+  }).observe($('transport'));
+
+  let bubbleTimer = 0;
+  return {
+    step,
+    openSheet: open,
+    closeSheet: close,
+    // The carousel shows the mode; the modes that cannot run (no video) are dim.
+    update(mode) {
+      const i = Math.max(0, SHELL_MODES.indexOf(mode));
+      $('modeTrack').style.transform = `translateX(${-100 * i}%)`;
+      for (const b of document.querySelectorAll('#modeTrack button')) {
+        b.setAttribute('aria-selected', String(b.dataset.mode === mode));
+        b.tabIndex = b.dataset.mode === mode ? 0 : -1;
+      }
+      for (const d of document.querySelectorAll('#modeDots i')) {
+        d.classList.toggle('on', d.dataset.mode === mode);
+        d.classList.toggle('off', !app.can(d.dataset.mode));
+      }
+      $('modePrev').disabled = i === 0;
+      $('modeNext').disabled = i === SHELL_MODES.length - 1;
+    },
+    // A short message at the top (about 2 s).
+    bubble(text, ms = 2200) {
+      const b = $('bubble');
+      b.textContent = text;
+      b.hidden = false;
+      clearTimeout(bubbleTimer);
+      bubbleTimer = setTimeout(() => (b.hidden = true), ms);
+    },
+    // The shape of the source: the height of the preview on a portrait window follows it.
+    setAspect(w, h) {
+      if (w > 0 && h > 0) document.documentElement.style.setProperty('--ar', String(h / w));
+    },
+  };
+}
+
+return { SHELL_MODES, isTouchDevice, initShell };
+})();
+
+// ---- app/camera.js
+const { Camera } = (() => {
+// The built-in camera (plan neofx-plan-ui-rework.md §4.5): a live view (front / back, sound on or
+// off), Record and Stop. The recording is encoded by the app (WebCodecs H.264; the sound as AAC,
+// io/../sources.js exportAudio) and written with neofx's MP4 muxer, so it opens like any MP4 on
+// every browser (MediaRecorder writes WebM on some). Then Save (download the MP4) and Use (open it as
+// the video); both can be done. No effects run on the live camera.
+
+
+
+
+const $ = (id) => document.getElementById(id);
+const FPS = 30;
+const KEY_US = 2e6; // a key frame every 2 s
+const TS = 90000; // the timescale of the MP4
+
+const even = (v) => Math.max(2, Math.floor(v / 2) * 2);
+
+// The first H.264 configuration the browser can encode at this size, or null.
+async function videoConfig(w, h) {
+  if (typeof VideoEncoder !== 'function') return null;
+  const px = w * h;
+  const level = px <= 414720 ? '1E' : px <= 921600 ? '1F' : px <= 2228224 ? '28' : '33';
+  for (const codec of [`avc1.4D40${level}`, `avc1.42E0${level}`, `avc1.6400${level}`]) {
+    for (const hardwareAcceleration of ['prefer-hardware', 'no-preference']) {
+      const c = { codec, width: w, height: h, bitrate: Math.round(px * FPS * 0.2), framerate: FPS, hardwareAcceleration, avc: { format: 'avc' } };
+      try {
+        if ((await VideoEncoder.isConfigSupported(c)).supported) return c;
+      } catch { /* the next one */ }
+    }
+  }
+  return null;
+}
+
+class Camera {
+  // app: { use(file) (open the recording as the video), message(text) }
+  constructor(app) {
+    this.app = app;
+    this.facing = 'user';
+    this.sound = true;
+    this.stream = null;
+    this.rec = null;
+    this.file = null;
+    $('camClose').addEventListener('click', () => this.close());
+    $('camFlip').addEventListener('click', () => {
+      this.facing = this.facing === 'user' ? 'environment' : 'user';
+      this.start();
+    });
+    $('camSound').addEventListener('click', () => {
+      this.sound = !this.sound;
+      this.start();
+    });
+    $('camRec').addEventListener('click', () => (this.rec ? this.stop() : this.record()));
+    $('camSave').addEventListener('click', () => this.save());
+    $('camUse').addEventListener('click', () => {
+      const f = this.file;
+      this.close();
+      if (f) this.app.use(f);
+    });
+    $('camAgain').addEventListener('click', () => {
+      this.file = null;
+      $('camDone').hidden = true;
+      this.start();
+    });
+  }
+
+  get isOpen() {
+    return !$('camera').hidden;
+  }
+
+  async open() {
+    $('camera').hidden = false;
+    $('camDone').hidden = true;
+    this.file = null;
+    await this.start();
+  }
+
+  // The live view, with the current camera and sound setting.
+  async start() {
+    if (this.rec) return;
+    this.release();
+    $('camSound').setAttribute('aria-pressed', String(this.sound));
+    $('camSound').title = this.sound ? 'Sound on' : 'Sound off';
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: this.facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: FPS } },
+        audio: this.sound ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
+      });
+    } catch (e) {
+      this.app.message(`The camera could not start (${e && e.name ? e.name : 'no access'}).`);
+      this.close();
+      return;
+    }
+    const v = $('camVideo');
+    v.srcObject = this.stream;
+    await v.play().catch(() => {});
+    $('camRec').disabled = false;
+  }
+
+  release() {
+    if (this.stream) for (const t of this.stream.getTracks()) t.stop();
+    this.stream = null;
+    $('camVideo').srcObject = null;
+  }
+
+  close() {
+    if (this.rec) this.abort();
+    this.release();
+    $('camera').hidden = true;
+    $('camDone').hidden = true;
+    $('camTime').hidden = true;
+  }
+
+  // Record: each frame of the live view to the encoder (timestamps from the start), the sound to
+  // memory (planes of the AudioContext).
+  async record() {
+    const v = $('camVideo');
+    const w = even(v.videoWidth), h = even(v.videoHeight);
+    const cfg = w && h ? await videoConfig(w, h) : null;
+    if (!cfg) {
+      this.app.message('This browser cannot record video here (no H.264 encoder).');
+      return;
+    }
+    const rec = { w, h, chunks: [], desc: null, error: null, t0: performance.now(), lastKey: -Infinity, frames: 0, planes: null, rate: 0, timer: 0 };
+    rec.enc = new VideoEncoder({
+      output: (chunk, meta) => {
+        if (meta && meta.decoderConfig && meta.decoderConfig.description && !rec.desc) rec.desc = new Uint8Array(meta.decoderConfig.description);
+        const data = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(data);
+        rec.chunks.push({ data, us: chunk.timestamp, key: chunk.type === 'key' });
+      },
+      error: (e) => (rec.error = e),
+    });
+    rec.enc.configure(cfg);
+    // The sound.
+    const at = this.stream.getAudioTracks()[0];
+    if (at) {
+      try {
+        const ctx = new AudioContext();
+        const src = ctx.createMediaStreamSource(this.stream);
+        const ch = Math.min(2, at.getSettings().channelCount || 1);
+        const node = ctx.createScriptProcessor(4096, ch, ch);
+        rec.rate = ctx.sampleRate;
+        rec.planes = Array.from({ length: ch }, () => []);
+        node.onaudioprocess = (e) => {
+          if (!this.rec) return;
+          for (let c = 0; c < ch; c++) rec.planes[c].push(new Float32Array(e.inputBuffer.getChannelData(c)));
+        };
+        src.connect(node);
+        node.connect(ctx.destination); // (the node runs only when it is connected; it outputs silence)
+        rec.ctx = ctx;
+        await ctx.resume();
+      } catch {
+        rec.planes = null;
+      }
+    }
+    this.rec = rec;
+    rec.t0 = performance.now();
+    $('camRec').classList.add('on');
+    $('camRec').setAttribute('aria-label', 'Stop');
+    $('camFlip').disabled = $('camSound').disabled = $('camClose').disabled = true;
+    $('camTime').hidden = false;
+    const grab = () => {
+      if (this.rec !== rec) return;
+      const us = Math.round((performance.now() - rec.t0) * 1000);
+      const sec = Math.floor(us / 1e6);
+      $('camTime').textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+      if (rec.enc.encodeQueueSize < 6 && v.readyState >= 2) {
+        let f = null;
+        try {
+          f = new VideoFrame(v, { timestamp: us });
+          const key = us - rec.lastKey >= KEY_US;
+          if (key) rec.lastKey = us;
+          if (f.displayWidth === w && f.displayHeight === h) rec.enc.encode(f, { keyFrame: key });
+          else {
+            // (The camera turned: the picture is scaled into the size of the recording.)
+            const cv = rec.cv || (rec.cv = new OffscreenCanvas(w, h));
+            cv.getContext('2d').drawImage(f, 0, 0, w, h);
+            const g = new VideoFrame(cv, { timestamp: us });
+            rec.enc.encode(g, { keyFrame: key });
+            g.close();
+          }
+          rec.frames++;
+        } catch { /* a frame that is not ready */ }
+        if (f) f.close();
+      }
+      if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(grab);
+      else rec.timer = setTimeout(grab, 1000 / FPS);
+    };
+    grab();
+  }
+
+  abort() {
+    const rec = this.rec;
+    this.rec = null;
+    if (!rec) return;
+    clearTimeout(rec.timer);
+    try {
+      rec.enc.close();
+    } catch { /* closed */ }
+    if (rec.ctx) rec.ctx.close();
+    $('camRec').classList.remove('on');
+    $('camFlip').disabled = $('camSound').disabled = $('camClose').disabled = false;
+  }
+
+  // Stop: the frames and the sound to an MP4.
+  async stop() {
+    const rec = this.rec;
+    if (!rec) return;
+    this.rec = null;
+    clearTimeout(rec.timer);
+    $('camRec').classList.remove('on');
+    $('camRec').setAttribute('aria-label', 'Record');
+    $('camRec').disabled = true;
+    $('camTime').hidden = true;
+    const endUs = Math.round((performance.now() - rec.t0) * 1000);
+    try {
+      await rec.enc.flush();
+      rec.enc.close();
+      if (rec.ctx) await rec.ctx.close();
+      if (rec.error) throw rec.error;
+      if (!rec.chunks.length || !rec.desc) throw new Error('No frames were recorded.');
+      this.file = await this.mux(rec, endUs);
+      this.release();
+      const s = (endUs / 1e6).toFixed(1);
+      $('camInfo').textContent = `${s} S · ${rec.w} × ${rec.h} · ${(this.file.size / 1048576).toFixed(1)} MB`;
+      $('camDone').hidden = false;
+    } catch (e) {
+      this.app.message(`The recording failed: ${e && e.message ? e.message : e}`);
+      $('camRec').disabled = false;
+    } finally {
+      $('camFlip').disabled = $('camSound').disabled = $('camClose').disabled = false;
+    }
+  }
+
+  async mux(rec, endUs) {
+    const ch = rec.chunks.sort((a, b) => a.us - b.us);
+    const ts = (us) => Math.round((us * TS) / 1e6);
+    const samples = ch.map((c, i) => {
+      const next = i + 1 < ch.length ? ts(ch[i + 1].us) : Math.max(ts(c.us) + 1, ts(endUs));
+      return { data: c.data, size: c.data.length, duration: Math.max(1, next - ts(c.us)), key: c.key, cto: 0 };
+    });
+    // The first frame is a key frame (the encoder starts with one); the times start at 0.
+    const video = { width: rec.w, height: rec.h, timescale: TS, avcc: rec.desc, samples };
+    let audio = null;
+    if (rec.planes && rec.planes[0].length) {
+      const C = rec.planes.length, n = rec.planes[0].reduce((s, p) => s + p.length, 0);
+      const buffer = new AudioBuffer({ numberOfChannels: C, length: n, sampleRate: rec.rate });
+      for (let c = 0; c < C; c++) {
+        const all = new Float32Array(n);
+        let o = 0;
+        for (const p of rec.planes[c]) {
+          all.set(p, o);
+          o += p.length;
+        }
+        buffer.copyToChannel(all, c);
+      }
+      audio = await exportAudio({ buffer, aac: null }, 0, endUs / 1e6);
+    }
+    const r = muxMp4(video, { audio });
+    const d = new Date();
+    const name = `camera-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}${String(d.getSeconds()).padStart(2, '0')}.mp4`;
+    return new File(r.parts, name, { type: 'video/mp4' });
+  }
+
+  save() {
+    if (!this.file) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(this.file);
+    a.download = this.file.name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }
+}
+
+return { Camera };
 })();
 
 // ---- app/bench.js
@@ -14205,7 +15040,7 @@ return { asciiTabs, renderItems };
 })();
 
 // ---- ascii/source.js
-const { decodeTrackMono, FrameSamples } = (() => {
+const { decodeTrackMono, decodeTrackBuffer, FrameSamples } = (() => {
 // The sources of ASCII mode: the whole sound of a track as one mono signal (for neoascii's 24-band
 // analysis), and the small pictures of the video frames (Asciify samples at cell size).
 
@@ -14265,6 +15100,63 @@ async function decodeTrackMono(file, a, cancelled = () => false) {
   return { mono: mono.subarray(0, Math.max(1, Math.min(mono.length, end))), sampleRate: rate };
 }
 
+// The same, with up to two channels kept: an AudioBuffer (the export encodes it to AAC).
+async function decodeTrackBuffer(file, a, cancelled = () => false) {
+  if (typeof AudioDecoder !== 'function') throw new Error('This browser cannot decode the sound.');
+  const S = a.samples;
+  const last = S[S.length - 1];
+  const durUs = last.us + (last.duration * 1e6) / a.timescale;
+  const rate = a.sampleRate;
+  const C = Math.min(2, a.channels || 2);
+  const planes = Array.from({ length: C }, () => new Float32Array(Math.ceil((durUs / 1e6) * rate) + rate));
+  const mono = planes[0];
+  let end = 0, failed = null;
+  const dec = new AudioDecoder({
+    output: (data) => {
+      try {
+        const n = data.numberOfFrames, ch = data.numberOfChannels;
+        const at = Math.round((data.timestamp / 1e6) * rate);
+        const buf = new Float32Array(n);
+        for (let c = 0; c < ch; c++) {
+          data.copyTo(buf, { planeIndex: c, format: 'f32-planar' });
+          const out = planes[Math.min(C - 1, c)], k0 = ch > C && c >= C ? 1 / (ch - C + 1) : 1;
+          for (let i = 0; i < n; i++) {
+            const k = at + i;
+            if (k >= 0 && k < out.length) out[k] += buf[i] * k0;
+          }
+        }
+        end = Math.max(end, at + n);
+      } finally {
+        data.close();
+      }
+    },
+    error: (e) => (failed = e),
+  });
+  dec.configure(audioConfig(a));
+  for (let i = 0; i < S.length && !failed;) {
+    if (cancelled()) {
+      dec.close();
+      return null;
+    }
+    const list = S.slice(i, i + 400);
+    const data = await readPackets(file, list);
+    let o = 0;
+    for (const s of list) {
+      dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: s.us, duration: Math.round((s.duration * 1e6) / a.timescale), data: data.subarray(o, o + s.size) }));
+      o += s.size;
+    }
+    i += list.length;
+    while (dec.decodeQueueSize > 64) await new Promise((r) => setTimeout(r, 4));
+  }
+  await dec.flush().catch((e) => (failed = failed || e));
+  dec.close();
+  if (failed) throw new Error('The sound did not decode.');
+  const len = Math.max(1, Math.min(mono.length, end));
+  const buffer = new AudioBuffer({ numberOfChannels: C, length: len, sampleRate: rate });
+  planes.forEach((pl, c) => buffer.copyToChannel(pl.subarray(0, len), c));
+  return buffer;
+}
+
 // The small pictures of the frames that the main thread saw (an LRU by frame index), for Asciify.
 // Wide: the width of a picture (the grid is at most 360 columns; a little more is enough).
 class FrameSamples {
@@ -14316,7 +15208,7 @@ class FrameSamples {
   }
 }
 
-return { decodeTrackMono, FrameSamples };
+return { decodeTrackMono, decodeTrackBuffer, FrameSamples };
 })();
 
 // ---- audio/aac.js
@@ -15451,6 +16343,8 @@ const {  } = (() => {
 
 
 
+
+
 const $ = (id) => document.getElementById(id);
 const VERSION = '0.1.0';
 const DECODE_WORKER = "// ---- io/demux.js\nconst { demuxMp4, turnedCrop } = (() => {\n// MP4 / MOV reader (plan §3, §6.1). From neomosh src/mux/demux.js, with the audio track added.\n// It gives the video decoder configuration and each sample (offset, size, display time, sync flag),\n// so a VideoDecoder can decode every frame of the file, and the audio track for the pass-through\n// copy into the export (D16). Not fragmented. It returns null for other files.\n\nconst MAX_MOOV = 64 * 1048576;\n\nconst str4 = (b, o) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);\nconst hex2 = (v) => v.toString(16).padStart(2, '0');\n\n// The boxes in b[from..to): [{ type, head (box start), start (content), end }].\nfunction boxes(b, from, to) {\n  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);\n  const out = [];\n  let o = from;\n  while (o + 8 <= to) {\n    let size = dv.getUint32(o);\n    const type = str4(b, o + 4);\n    let head = 8;\n    if (size === 1) {\n      size = Number(dv.getBigUint64(o + 8));\n      head = 16;\n    } else if (size === 0) size = to - o;\n    if (size < head || o + size > to) break;\n    out.push({ type, head: o, start: o + head, end: o + size });\n    o += size;\n  }\n  return out;\n}\n\nconst child = (b, box, type) => boxes(b, box.start, box.end).find((x) => x.type === type);\nconst path = (b, box, ...types) => types.reduce((x, t) => (x ? child(b, x, t) : null), box);\n\n// The top-level boxes of the file, read from their headers only.\nasync function topBoxes(blob) {\n  const out = [];\n  let o = 0;\n  while (o + 8 <= blob.size) {\n    const h = new Uint8Array(await blob.slice(o, Math.min(blob.size, o + 16)).arrayBuffer());\n    const dv = new DataView(h.buffer);\n    let size = dv.getUint32(0);\n    let head = 8;\n    if (size === 1 && h.length >= 16) {\n      size = Number(dv.getBigUint64(8));\n      head = 16;\n    } else if (size === 0) size = blob.size - o;\n    if (size < head) break;\n    out.push({ type: str4(h, 4), start: o + head, end: Math.min(blob.size, o + size) });\n    o += size;\n  }\n  return out;\n}\n\n// The codec string and the description for the VideoDecoder, from the sample entry.\nfunction videoCodecOf(b, entry) {\n  const t = entry.type;\n  const kids = boxes(b, entry.start + 78, entry.end); // after the VisualSampleEntry fields\n  const k = (type) => kids.find((x) => x.type === type);\n  if (t === 'avc1' || t === 'avc3') {\n    const c = k('avcC');\n    if (!c) return null;\n    const d = b.slice(c.start, c.end);\n    return { codec: `avc1.${hex2(d[1])}${hex2(d[2])}${hex2(d[3])}`, description: d };\n  }\n  if (t === 'hvc1' || t === 'hev1') {\n    const c = k('hvcC');\n    if (!c) return null;\n    const d = b.slice(c.start, c.end);\n    const space = ['', 'A', 'B', 'C'][d[1] >> 6];\n    const tier = (d[1] >> 5) & 1 ? 'H' : 'L';\n    let compat = ((d[2] << 24) | (d[3] << 16) | (d[4] << 8) | d[5]) >>> 0;\n    let rev = 0;\n    for (let i = 0; i < 32; i++, compat >>>= 1) rev = ((rev << 1) | (compat & 1)) >>> 0;\n    const cons = Array.from(d.subarray(6, 12));\n    while (cons.length && cons[cons.length - 1] === 0) cons.pop();\n    const parts = [`${t}.${space}${d[1] & 31}`, rev.toString(16), `${tier}${d[12]}`, ...cons.map((x) => x.toString(16).toUpperCase())];\n    return { codec: parts.join('.'), description: d };\n  }\n  if (t === 'vp09') {\n    const c = k('vpcC');\n    if (!c) return null;\n    const d = b.subarray(c.start + 4, c.end); // after version and flags\n    return { codec: `vp09.${String(d[0]).padStart(2, '0')}.${String(d[1]).padStart(2, '0')}.${String(d[2] >> 4).padStart(2, '0')}`, description: null };\n  }\n  if (t === 'av01') {\n    const c = k('av1C');\n    if (!c) return null;\n    const d = b.slice(c.start, c.end);\n    const profile = d[1] >> 5, level = d[1] & 31, tier = d[2] >> 7 ? 'H' : 'M';\n    const depth = (d[2] >> 6) & 1 ? ((d[2] >> 5) & 1 ? 12 : 10) : 8;\n    return { codec: `av01.${profile}.${String(level).padStart(2, '0')}${tier}.${String(depth).padStart(2, '0')}`, description: d };\n  }\n  return null;\n}\n\n// MPEG-4 descriptor (ISO/IEC 14496-1): tag, size (1-4 bytes of 7 bits), content start.\nfunction descriptor(b, o, end) {\n  if (o + 2 > end) return null;\n  const tag = b[o++];\n  let size = 0;\n  for (let i = 0; i < 4 && o < end; i++) {\n    const v = b[o++];\n    size = (size << 7) | (v & 127);\n    if (!(v & 128)) break;\n  }\n  return { tag, start: o, end: Math.min(end, o + size) };\n}\n\n// esds -> { oti (objectTypeIndication), asc (AudioSpecificConfig bytes or null) }.\nfunction parseEsds(b, esds) {\n  const es = descriptor(b, esds.start + 4, esds.end); // after version and flags\n  if (!es || es.tag !== 3) return null;\n  const flags = b[es.start + 2];\n  let o = es.start + 3;\n  if (flags & 0x80) o += 2; // dependsOn_ES_ID\n  if (flags & 0x40) o += 1 + b[o]; // URL\n  if (flags & 0x20) o += 2; // OCR_ES_Id\n  const dc = descriptor(b, o, es.end);\n  if (!dc || dc.tag !== 4) return null;\n  const oti = b[dc.start];\n  const dsi = descriptor(b, dc.start + 13, dc.end);\n  return { oti, asc: dsi && dsi.tag === 5 ? b.slice(dsi.start, dsi.end) : null };\n}\n\n// The audio sample entry: { type, codec, channels, sampleSize, sampleRate, config, description }.\n// config: the raw codec box (esds or dOps, with its header), for the muxer to copy (plan §3).\nfunction audioCodecOf(b, entry) {\n  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);\n  const t = entry.type;\n  const version = dv.getUint16(entry.start + 8); // QuickTime sound description version (MOV)\n  const channels = dv.getUint16(entry.start + 16);\n  const sampleSize = dv.getUint16(entry.start + 18);\n  let sampleRate = dv.getUint32(entry.start + 24) >>> 16;\n  let kidsFrom = entry.start + 28;\n  if (version === 1) kidsFrom += 16;\n  else if (version === 2) {\n    kidsFrom += 36;\n    sampleRate = Math.round(dv.getFloat64(entry.start + 32));\n  }\n  let kids = boxes(b, kidsFrom, entry.end);\n  const wave = kids.find((x) => x.type === 'wave'); // MOV: the codec box can be in a 'wave' box\n  if (wave) kids = kids.concat(boxes(b, wave.start, wave.end));\n  const k = (type) => kids.find((x) => x.type === type);\n  if (t === 'mp4a') {\n    const esds = k('esds');\n    if (!esds) return null;\n    const e = parseEsds(b, esds);\n    if (!e) return null;\n    let codec = `mp4a.${hex2(e.oti)}`;\n    if (e.oti === 0x40 && e.asc && e.asc.length) {\n      let aot = e.asc[0] >> 3;\n      if (aot === 31 && e.asc.length > 1) aot = 32 + (((e.asc[0] & 7) << 3) | (e.asc[1] >> 5));\n      codec += `.${aot}`;\n    }\n    return { type: t, codec, channels, sampleSize, sampleRate, config: b.slice(esds.head, esds.end), description: e.asc };\n  }\n  if (t === 'Opus') {\n    const dops = k('dOps');\n    if (!dops) return null;\n    return { type: t, codec: 'opus', channels, sampleSize, sampleRate: 48000, config: b.slice(dops.head, dops.end), description: null };\n  }\n  return null;\n}\n\n// tkhd matrix -> 0, 90, 180, or 270 (clockwise, the way a player turns the picture).\nfunction rotationOf(b, tkhd) {\n  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);\n  const m = tkhd.start + (b[tkhd.start] === 1 ? 52 : 40);\n  const a = dv.getInt32(m), bb = dv.getInt32(m + 4);\n  if (a === 0 && bb > 0) return 90;\n  if (a < 0 && bb === 0) return 180;\n  if (a === 0 && bb < 0) return 270;\n  return 0;\n}\n\n// The sample table of a track: { timescale, entry, offsets, sizes, dts, cto, durations, sync, shift }\n// or null. shift: the media time where the presentation starts (edit list).\nfunction sampleTable(b, trak) {\n  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);\n  const mdhd = path(b, trak, 'mdia', 'mdhd');\n  const stbl = path(b, trak, 'mdia', 'minf', 'stbl');\n  if (!mdhd || !stbl) return null;\n  const timescale = dv.getUint32(mdhd.start + (b[mdhd.start] === 1 ? 20 : 12));\n  const stsd = child(b, stbl, 'stsd');\n  const entry = stsd && boxes(b, stsd.start + 8, stsd.end)[0];\n  if (!entry || !timescale) return null;\n\n  // Sample sizes.\n  const stsz = child(b, stbl, 'stsz');\n  if (!stsz) return null;\n  const fixed = dv.getUint32(stsz.start + 4), count = dv.getUint32(stsz.start + 8);\n  const sizes = new Array(count);\n  for (let i = 0; i < count; i++) sizes[i] = fixed || dv.getUint32(stsz.start + 12 + 4 * i);\n  // Chunk offsets and samples per chunk -> sample offsets.\n  const stco = child(b, stbl, 'stco'), co64 = child(b, stbl, 'co64'), stsc = child(b, stbl, 'stsc');\n  if ((!stco && !co64) || !stsc) return null;\n  const co = stco || co64;\n  const nChunks = dv.getUint32(co.start + 4);\n  const chunkOff = (i) => (stco ? dv.getUint32(co.start + 8 + 4 * i) : Number(dv.getBigUint64(co.start + 8 + 8 * i)));\n  const scN = dv.getUint32(stsc.start + 4);\n  const offsets = new Array(count);\n  let s = 0;\n  for (let e = 0; e < scN && s < count; e++) {\n    const first = dv.getUint32(stsc.start + 8 + 12 * e) - 1;\n    const per = dv.getUint32(stsc.start + 12 + 12 * e);\n    const last = e + 1 < scN ? dv.getUint32(stsc.start + 8 + 12 * (e + 1)) - 1 : nChunks;\n    for (let c = first; c < last && s < count; c++) {\n      let o = chunkOff(c);\n      for (let j = 0; j < per && s < count; j++, s++) {\n        offsets[s] = o;\n        o += sizes[s];\n      }\n    }\n  }\n  if (s < count) return null;\n  // Decode times and durations, composition offsets, the edit list start.\n  const stts = child(b, stbl, 'stts'), ctts = child(b, stbl, 'ctts'), stss = child(b, stbl, 'stss');\n  if (!stts) return null;\n  const dts = new Array(count);\n  const durations = new Array(count);\n  let t = 0, k = 0, d = 0;\n  for (let e = 0, n = dv.getUint32(stts.start + 4); e < n; e++) {\n    const c = dv.getUint32(stts.start + 8 + 8 * e);\n    d = dv.getUint32(stts.start + 12 + 8 * e);\n    for (let j = 0; j < c && k < count; j++, k++, t += d) {\n      dts[k] = t;\n      durations[k] = d;\n    }\n  }\n  for (; k < count; k++, t += d) {\n    dts[k] = t;\n    durations[k] = d;\n  }\n  const cto = new Array(count).fill(0);\n  if (ctts) {\n    k = 0;\n    for (let e = 0, n = dv.getUint32(ctts.start + 4); e < n; e++) {\n      const c = dv.getUint32(ctts.start + 8 + 8 * e), o = dv.getInt32(ctts.start + 12 + 8 * e);\n      for (let j = 0; j < c && k < count; j++, k++) cto[k] = o;\n    }\n  }\n  let shift = 0;\n  const elst = path(b, trak, 'edts', 'elst');\n  if (elst) {\n    const v1 = b[elst.start] === 1;\n    const n = dv.getUint32(elst.start + 4);\n    for (let e = 0; e < n; e++) {\n      const o = elst.start + 8 + e * (v1 ? 20 : 12);\n      const mt = v1 ? Number(dv.getBigInt64(o + 8)) : dv.getInt32(o + 4);\n      if (mt >= 0) {\n        shift = mt;\n        break;\n      }\n    }\n  }\n  const sync = stss ? new Set(Array.from({ length: dv.getUint32(stss.start + 4) }, (_, i) => dv.getUint32(stss.start + 8 + 4 * i) - 1)) : null;\n  return { timescale, entry, offsets, sizes, dts, cto, durations, sync, shift, count };\n}\n\nconst handlerOf = (b, trak) => {\n  const hdlr = path(b, trak, 'mdia', 'hdlr');\n  return hdlr ? str4(b, hdlr.start + 8) : '';\n};\n\n// blob: the file. Returns null, or:\n// { codec, description, codedWidth, codedHeight, rotation, timescale, mediaTime, samples, durationUs, audio }\n// samples (decode order): [{ offset, size, us (display time, microseconds), key, dts, duration, cto }].\n// dts, duration, cto: in timescale units. mediaTime: the edit list start.\n// audio: null, or { type, codec, channels, sampleSize, sampleRate, config, description, timescale,\n//   mediaTime (edit list start, in timescale units), samples: [{ offset, size, dts, duration, us }],\n//   durationUs }. us: the presentation time (dts - mediaTime) in microseconds.\nasync function demuxMp4(blob) {\n  let tops;\n  try {\n    tops = await topBoxes(blob);\n  } catch {\n    return null;\n  }\n  const moovTop = tops.find((x) => x.type === 'moov');\n  if (!moovTop || moovTop.end - moovTop.start > MAX_MOOV) return null;\n  if (tops.some((x) => x.type === 'moof')) return null; // fragmented: not supported\n  const b = new Uint8Array(await blob.slice(moovTop.start, moovTop.end).arrayBuffer());\n  const dv = new DataView(b.buffer);\n  const traks = boxes(b, 0, b.length).filter((x) => x.type === 'trak');\n\n  let video = null;\n  for (const trak of traks) {\n    if (handlerOf(b, trak) !== 'vide') continue;\n    const tkhd = child(b, trak, 'tkhd');\n    const st = tkhd && sampleTable(b, trak);\n    if (!st) continue;\n    const { entry, count, timescale } = st;\n    const codec = videoCodecOf(b, entry);\n    if (!codec) return null;\n    const codedWidth = dv.getUint16(entry.start + 24), codedHeight = dv.getUint16(entry.start + 26);\n    const samples = new Array(count);\n    let maxUs = 0;\n    for (let i = 0; i < count; i++) {\n      const us = Math.round(((st.dts[i] + st.cto[i] - st.shift) * 1e6) / timescale);\n      samples[i] = { offset: st.offsets[i], size: st.sizes[i], us, key: st.sync ? st.sync.has(i) : true, dts: st.dts[i], duration: st.durations[i], cto: st.cto[i] };\n      maxUs = Math.max(maxUs, us);\n    }\n    if (!count || !samples[0].key) return null;\n    video = { ...codec, codedWidth, codedHeight, rotation: rotationOf(b, tkhd), timescale, mediaTime: st.shift, samples, durationUs: maxUs };\n    break;\n  }\n  if (!video) return null;\n\n  let audio = null;\n  for (const trak of traks) {\n    if (handlerOf(b, trak) !== 'soun') continue;\n    const st = sampleTable(b, trak);\n    const a = st && st.count && audioCodecOf(b, st.entry);\n    if (!a) continue;\n    const ts = st.timescale;\n    const samples = new Array(st.count);\n    for (let i = 0; i < st.count; i++) {\n      samples[i] = { offset: st.offsets[i], size: st.sizes[i], dts: st.dts[i], duration: st.durations[i], us: Math.round(((st.dts[i] - st.shift) * 1e6) / ts) };\n    }\n    const end = st.dts[st.count - 1] + st.durations[st.count - 1] - st.shift;\n    audio = { ...a, timescale: ts, mediaTime: st.shift, samples, durationUs: Math.round((end * 1e6) / ts) };\n    break;\n  }\n  video.audio = audio;\n  return video;\n}\n\n// The source rectangle (frame coordinates) and the drawing transform for a crop in display\n// coordinates of a frame that is shown turned by 'rotation' degrees (clockwise). fw, fh: the frame\n// size (not turned). c: { sx, sy, sw, sh } in display coordinates. w, h: the output size.\n// Returns { sx, sy, sw, sh, m: [a, b, c, d, e, f], dw, dh } for setTransform(...m) and drawImage(frame,\n// sx, sy, sw, sh, 0, 0, dw, dh).\nfunction turnedCrop(rotation, fw, fh, c, w, h) {\n  switch (rotation) {\n    case 90:\n      return { sx: c.sy, sy: fh - c.sx - c.sw, sw: c.sh, sh: c.sw, m: [0, 1, -1, 0, w, 0], dw: h, dh: w };\n    case 180:\n      return { sx: fw - c.sx - c.sw, sy: fh - c.sy - c.sh, sw: c.sw, sh: c.sh, m: [-1, 0, 0, -1, w, h], dw: w, dh: h };\n    case 270:\n      return { sx: fw - c.sy - c.sh, sy: c.sx, sw: c.sh, sh: c.sw, m: [0, -1, 1, 0, 0, h], dw: h, dh: w };\n    default:\n      return { sx: c.sx, sy: c.sy, sw: c.sw, sh: c.sh, m: [1, 0, 0, 1, 0, 0], dw: w, dh: h };\n  }\n}\n\nreturn { demuxMp4, turnedCrop };\n})();\n\n// ---- io/timeline.js\nconst { decoderConfig, displaySize, buildTimeline, keyBefore, planSegments, frameAtUs, thumbIndices, isCleanStart } = (() => {\n// The frame timeline of a file (plan §5.2, §6.1, §6.2). No browser APIs, so Node tests can use it.\n// Frame t is the t-th presented frame in display order. Samples before the edit list start (us < 0)\n// are decoded as references, but they are not frames of the timeline.\n\n// The decoder configuration for a demuxMp4 result.\nfunction decoderConfig(d) {\n  return { codec: d.codec, codedWidth: d.codedWidth, codedHeight: d.codedHeight, ...(d.description ? { description: d.description } : {}) };\n}\n\n// The display size (after the tkhd rotation).\nfunction displaySize(d) {\n  return d.rotation % 180 ? { width: d.codedHeight, height: d.codedWidth } : { width: d.codedWidth, height: d.codedHeight };\n}\n\nconst median = (a) => {\n  if (!a.length) return 0;\n  const s = a.slice().sort((x, y) => x - y);\n  return s[s.length >> 1];\n};\n\n// Returns { frames: [{ us, dur, sample }], fps, durationUs, keys, indexOfUs: Map }.\n// sample: the decode index of the frame's sample. dur: microseconds to the next frame.\nfunction buildTimeline(d) {\n  const S = d.samples;\n  const order = [];\n  for (let i = 0; i < S.length; i++) if (S[i].us >= 0) order.push(i);\n  order.sort((a, b) => S[a].us - S[b].us);\n  const frames = order.map((i) => ({ us: S[i].us, dur: 0, sample: i }));\n  for (let t = 0; t + 1 < frames.length; t++) frames[t].dur = frames[t + 1].us - frames[t].us;\n  const med = median(frames.slice(0, -1).map((f) => f.dur).filter((x) => x > 0));\n  if (frames.length) {\n    const last = frames[frames.length - 1];\n    const s = S[last.sample];\n    last.dur = s.duration && d.timescale ? Math.round((s.duration * 1e6) / d.timescale) : med || 33333;\n  }\n  const fps = med ? 1e6 / med : frames.length ? 1e6 / frames[0].dur : 30;\n  const keys = [];\n  for (let i = 0; i < S.length; i++) if (S[i].key) keys.push(i);\n  const indexOfUs = new Map(frames.map((f, t) => [f.us, t]));\n  const end = frames.length ? frames[frames.length - 1].us + frames[frames.length - 1].dur : 0;\n  return { frames, fps, durationUs: end, keys, indexOfUs, samples: S };\n}\n\n// The decode index of the sync sample to start from, to show frame t: the last sync sample at or\n// before the frame's sample (decode order), with a display time at or before the frame.\nfunction keyBefore(tl, t) {\n  const f = tl.frames[t];\n  const K = tl.keys;\n  let lo = 0, hi = K.length - 1, k = 0;\n  while (lo <= hi) {\n    const m = (lo + hi) >> 1;\n    if (K[m] <= f.sample) {\n      k = m;\n      lo = m + 1;\n    } else hi = m - 1;\n  }\n  while (k > 0 && tl.samples[K[k]].us > f.us) k--;\n  return K[k];\n}\n\n// The decode work for a sorted list of frame indices: [{ start, end, frames }]. Each segment decodes\n// the samples start..end (decode order, inclusive) from a sync sample, then flushes. A frame joins the\n// current segment when the decode of that segment gets to its sync sample without a jump.\nfunction planSegments(tl, indices) {\n  const out = [];\n  let cur = null;\n  for (const t of indices) {\n    const k = keyBefore(tl, t);\n    const e = tl.frames[t].sample;\n    if (cur && k >= cur.start && k <= cur.end + 1) {\n      cur.end = Math.max(cur.end, e);\n      cur.frames.push(t);\n    } else {\n      cur = { start: k, end: e, frames: [t] };\n      out.push(cur);\n    }\n  }\n  return out;\n}\n\n// The frame index at a time (microseconds): the last frame that starts at or before it.\nfunction frameAtUs(tl, us) {\n  const F = tl.frames;\n  let lo = 0, hi = F.length - 1, r = 0;\n  while (lo <= hi) {\n    const m = (lo + hi) >> 1;\n    if (F[m].us <= us) {\n      r = m;\n      lo = m + 1;\n    } else hi = m - 1;\n  }\n  return r;\n}\n\n// Evenly spaced frame indices for the timeline thumbnails (one for each 2 %: count 50).\nfunction thumbIndices(n, count = 50) {\n  const out = [];\n  for (let i = 0; i < count && n; i++) {\n    const t = Math.min(n - 1, Math.floor(((i + 0.5) * n) / count));\n    if (!out.length || out[out.length - 1] !== t) out.push(t);\n  }\n  return out;\n}\n\n// Is this sync sample a clean start for a decoder (H.264 IDR; HEVC IDR or BLA)? An open-GOP I-frame\n// (H.264 recovery point, HEVC CRA) is a sync sample in the file, but Chrome's decoder does not start\n// there. data: the first bytes of the sample (length-prefixed NAL units). Other codecs: true.\nfunction isCleanStart(d, data) {\n  const avc = /^avc[13]\\./.test(d.codec), hevc = /^(hvc1|hev1)\\./.test(d.codec);\n  if (!(avc || hevc) || !d.description) return true;\n  const len = avc ? (d.description[4] & 3) + 1 : (d.description[21] & 3) + 1;\n  for (let o = 0; o + len < data.length;) {\n    let n = 0;\n    for (let i = 0; i < len; i++) n = n * 256 + data[o + i];\n    const h = data[o + len];\n    if (avc) {\n      const t = h & 31;\n      if (t === 5) return true;\n      if (t === 1) return false;\n    } else {\n      const t = (h >> 1) & 63;\n      if (t >= 16 && t <= 20) return true;\n      if (t < 16 || t === 21) return false;\n    }\n    o += len + n;\n  }\n  return false;\n}\n\nreturn { decoderConfig, displaySize, buildTimeline, keyBefore, planSegments, frameAtUs, thumbIndices, isCleanStart };\n})();\n\n// ---- io/decode-worker.js\nconst {  } = (() => {\n// Decode worker (plan §5.1, §6.2). Frame-exact decode of an MP4/MOV file with a VideoDecoder, not in\n// real time. Patterns from neomosh src/app/worker.js (file source): read runs of samples, feed the\n// decoder a few samples ahead, back-pressure on the frames that the page has not given back.\n//\n// Messages in:\n//   { cmd: 'open', file, keys }                 -> 'info' or 'error'. keys (optional): the clean sync\n//                                                  samples from the 'info' of another worker for the\n//                                                  same file (then the file is not scanned again)\n//   { cmd: 'seek', job, t, from }               -> 'frame' for each frame from .. t, then 'done'\n//   { cmd: 'play', job, from, to }              -> 'frame' for each frame from .. to, then 'done'\n//   { cmd: 'thumbs', job, count, width }        -> 'thumb' { i, index, bitmap } for each, then 'done'\n//   { cmd: 'stop' }                             cancel the job in progress\n//   { cmd: 'ack' }                              the page closed one frame\n// 'frame': { job, index, frame (VideoFrame, transferred), warm (true: before t) }.\n\n\n\n\nconst MAX_IN_FLIGHT = 4; // frames at the page, not given back yet\nconst MAX_QUEUE = 6; // samples in the decoder queue\n\nconst W = {\n  file: null,\n  d: null,\n  tl: null,\n  job: 0, // the job that runs; a new job or 'stop' changes it\n  inFlight: 0,\n  wake: null,\n};\n\nconst poke = () => {\n  if (W.wake) {\n    const f = W.wake;\n    W.wake = null;\n    f();\n  }\n};\nconst wait = () => new Promise((r) => (W.wake = r));\nconst post = (m, tr) => self.postMessage(m, tr || []);\n\n// Read the samples in runs of up to 4 MB that are next to each other in the file.\nclass SampleReader {\n  constructor(file, samples) {\n    this.file = file;\n    this.S = samples;\n    this.buf = null;\n    this.from = 0;\n    this.to = 0;\n  }\n\n  async read(i) {\n    const s = this.S[i];\n    if (!this.buf || s.offset < this.from || s.offset + s.size > this.to) {\n      let to = s.offset + s.size;\n      for (let j = i + 1; j < this.S.length && this.S[j].offset === to && to - s.offset < 4194304; j++) to += this.S[j].size;\n      this.buf = new Uint8Array(await this.file.slice(s.offset, to).arrayBuffer());\n      this.from = s.offset;\n      this.to = to;\n    }\n    return this.buf.subarray(s.offset - this.from, s.offset - this.from + s.size);\n  }\n}\n\n// Decode the segments of a job. want(index) -> true for a frame to give to deliver(index, frame).\n// deliver can wait (back-pressure). Returns false when the job was cancelled.\nasync function decodeSegments(job, segments, want, deliver) {\n  const S = W.tl.samples;\n  const reader = new SampleReader(W.file, S);\n  const out = [];\n  let failure = null;\n  const dec = new VideoDecoder({\n    output: (f) => {\n      out.push(f);\n      poke();\n    },\n    error: (e) => {\n      failure = e;\n      poke();\n    },\n  });\n  dec.addEventListener('dequeue', poke);\n  const live = () => job === W.job;\n  // Give or close the decoded frames.\n  const drain = async () => {\n    while (out.length) {\n      const f = out.shift();\n      const t = W.tl.indexOfUs.get(f.timestamp);\n      if (t === undefined || !want(t) || !live()) {\n        f.close();\n        continue;\n      }\n      await deliver(t, f);\n    }\n  };\n  try {\n    for (const seg of segments) {\n      if (!live()) return false;\n      if (dec.state !== 'configured') dec.configure(decoderConfig(W.d));\n      for (let i = seg.start; i <= seg.end; i++) {\n        while (live() && !failure && (dec.decodeQueueSize >= MAX_QUEUE || out.length)) {\n          if (out.length) await drain();\n          else await wait();\n        }\n        if (failure) throw failure;\n        if (!live()) return false;\n        const s = S[i];\n        dec.decode(new EncodedVideoChunk({ type: i === seg.start ? 'key' : 'delta', timestamp: s.us, data: await reader.read(i) }));\n      }\n      // The flush gives the last frames (in display order); then the next segment starts at a sync sample.\n      const flushed = dec.flush().then(() => 'ok', (e) => e);\n      let done = false;\n      flushed.then(() => {\n        done = true;\n        poke();\n      });\n      while (!done && live() && !failure) {\n        if (out.length) await drain();\n        else await wait();\n      }\n      if (!live()) return false;\n      const r = await flushed;\n      if (r !== 'ok') throw r;\n      await drain();\n      if (failure) throw failure;\n    }\n    return live();\n  } finally {\n    for (const f of out) f.close();\n    try {\n      dec.close();\n    } catch { /* closed */ }\n  }\n}\n\n// Wait until the page has fewer than MAX_IN_FLIGHT frames, then send the frame.\nasync function sendFrame(job, t, frame, warm) {\n  while (W.inFlight >= MAX_IN_FLIGHT && job === W.job) await wait();\n  if (job !== W.job) {\n    frame.close();\n    return;\n  }\n  W.inFlight++;\n  post({ cmd: 'frame', job, index: t, warm, frame }, [frame]);\n}\n\n// The clean sync samples (IDR): seeks start only there. The first sample is always one. The head of\n// each sync sample is read (H.264 / HEVC only), some reads at a time: one read after the other is\n// slow for a long file, most of all through the content provider of a picked file on Android.\nasync function cleanKeys(file, d, keys) {\n  if (!/^(avc[13]|hvc1|hev1)\\./.test(d.codec) || !d.description) return keys.slice();\n  const clean = [];\n  const BATCH = 16;\n  for (let i = 0; i < keys.length; i += BATCH) {\n    const part = keys.slice(i, i + BATCH);\n    const heads = await Promise.all(part.map((k) => {\n      const s = d.samples[k];\n      return file.slice(s.offset, s.offset + Math.min(s.size, 4096)).arrayBuffer();\n    }));\n    heads.forEach((h, j) => {\n      if (!clean.length || isCleanStart(d, new Uint8Array(h))) clean.push(part[j]);\n    });\n  }\n  return clean;\n}\n\nasync function open(file, hint) {\n  const d = await demuxMp4(file);\n  if (!d) return post({ cmd: 'error', message: 'Only MP4 and MOV files are supported.' });\n  let ok = false;\n  try {\n    ok = typeof VideoDecoder === 'function' && (await VideoDecoder.isConfigSupported(decoderConfig(d))).supported;\n  } catch {\n    ok = false;\n  }\n  if (!ok) return post({ cmd: 'error', message: `This browser cannot decode this file (codec: ${d.codec}).` });\n  const tl = buildTimeline(d);\n  if (!tl.frames.length) return post({ cmd: 'error', message: 'This file has no video frames.' });\n  // A hint from another worker of the same file is used when it fits this file (sync samples only).\n  const isKey = new Set(tl.keys);\n  const hinted = Array.isArray(hint) && hint.length && hint[0] === tl.keys[0] && hint.every((k) => isKey.has(k));\n  const clean = hinted ? hint.slice() : await cleanKeys(file, d, tl.keys);\n  tl.keys = clean;\n  const cleanSet = new Set(clean);\n  Object.assign(W, { file, d, tl });\n  const a = d.audio;\n  post({\n    cmd: 'info',\n    name: file.name,\n    codec: d.codec,\n    rotation: d.rotation,\n    codedWidth: d.codedWidth,\n    codedHeight: d.codedHeight,\n    ...displaySize(d),\n    fps: tl.fps,\n    durationUs: tl.durationUs,\n    times: tl.frames.map((f) => f.us),\n    frameSamples: tl.frames.map((f) => f.sample),\n    keyFrames: tl.frames.map((f, t) => (cleanSet.has(f.sample) ? t : -1)).filter((t) => t >= 0),\n    cleanKeys: clean,\n    audio: a ? { codec: a.codec, channels: a.channels, sampleRate: a.sampleRate, durationUs: a.durationUs } : null,\n  });\n}\n\nasync function seek(m) {\n  const n = W.tl.frames.length;\n  const t = Math.max(0, Math.min(n - 1, m.t));\n  // ranges (perfect loop): [[a, b], ...] of frames to decode (else from .. t). allWarm: no frame\n  // is the one to show (the page renders it after 'done').\n  const ranges = m.ranges || [[Math.max(0, Math.min(t, m.from ?? t - (m.depth || 0))), t]];\n  const set = new Set();\n  for (const [a, b] of ranges) for (let i = Math.max(0, a); i <= Math.min(n - 1, b); i++) set.add(i);\n  const list = [...set].sort((x, y) => x - y);\n  const ok = await decodeSegments(m.job, planSegments(W.tl, list), (i) => set.has(i), (i, f) => sendFrame(m.job, i, f, m.allWarm || i !== t));\n  if (ok) post({ cmd: 'done', job: m.job });\n}\n\nasync function play(m) {\n  const n = W.tl.frames.length;\n  const from = Math.max(0, Math.min(n - 1, m.from));\n  const to = Math.max(from, Math.min(n - 1, m.to ?? n - 1));\n  // One segment: from the sync sample of 'from' to the last sample that 'to' needs.\n  const seg = planSegments(W.tl, [from])[0];\n  let end = seg.end;\n  for (let i = from; i <= to; i++) end = Math.max(end, W.tl.frames[i].sample);\n  seg.end = end;\n  const ok = await decodeSegments(m.job, [seg], (i) => i >= from && i <= to, (i, f) => sendFrame(m.job, i, f, false));\n  if (ok) post({ cmd: 'done', job: m.job });\n}\n\nasync function thumbs(m) {\n  if (typeof OffscreenCanvas === 'undefined') return post({ cmd: 'done', job: m.job });\n  const list = thumbIndices(W.tl.frames.length, m.count || 50);\n  const { width: dw, height: dh } = displaySize(W.d);\n  const w = m.width || 160;\n  const h = Math.max(1, Math.round((w * dh) / dw));\n  const canvas = new OffscreenCanvas(w, h);\n  const ctx = canvas.getContext('2d');\n  const pos = new Map(list.map((t, i) => [t, i]));\n  const ok = await decodeSegments(m.job, planSegments(W.tl, list), (t) => pos.has(t), async (t, f) => {\n    const c = turnedCrop(W.d.rotation, f.displayWidth, f.displayHeight, { sx: 0, sy: 0, sw: W.d.rotation % 180 ? f.displayHeight : f.displayWidth, sh: W.d.rotation % 180 ? f.displayWidth : f.displayHeight }, w, h);\n    ctx.setTransform(...c.m);\n    ctx.drawImage(f, c.sx, c.sy, c.sw, c.sh, 0, 0, c.dw, c.dh);\n    f.close();\n    const bitmap = canvas.transferToImageBitmap();\n    post({ cmd: 'thumb', job: m.job, i: pos.get(t), index: t, bitmap }, [bitmap]);\n  });\n  if (ok) post({ cmd: 'done', job: m.job });\n}\n\n// The jobs run one at a time. A new job cancels the one in progress (plan §6.2).\nlet chain = Promise.resolve();\nconst runJob = (fn, m) => {\n  W.job = m.job;\n  poke();\n  chain = chain.then(() => (m.job === W.job ? fn(m) : null)).catch((e) => {\n    if (m.job === W.job) post({ cmd: 'error', job: m.job, message: String(e && e.message ? e.message : e) });\n  });\n};\n\nself.onmessage = (e) => {\n  const m = e.data;\n  if (m.cmd === 'ack') {\n    W.inFlight = Math.max(0, W.inFlight - 1);\n    poke();\n  } else if (m.cmd === 'stop') {\n    W.job = -1;\n    poke();\n  } else if (m.cmd === 'open') {\n    W.job = -1;\n    poke();\n    chain = chain.then(() => open(m.file, m.keys)).catch((err) => post({ cmd: 'error', message: String(err && err.message ? err.message : err) }));\n  } else if (m.cmd === 'seek') runJob(seek, m);\n  else if (m.cmd === 'play') runJob(play, m);\n  else if (m.cmd === 'thumbs') runJob(thumbs, m);\n};\n\nreturn {  };\n})();\n";
@@ -15536,10 +16430,13 @@ function setMuted(m) {
 
 // The state of the page ('start', 'open', 'unsupported'). The example animations of the start
 // screen run only there.
-let demos = null;
+let shell = null; // the page around the preview (ui/shell.js)
+let camera = null;
+let firstOpen = true; // the first file opens in ASCII mode (plan neofx-plan-ui-rework.md §3)
 function setState(state) {
   document.body.dataset.state = state;
-  if (demos) (state === 'start' ? demos.start : demos.stop)();
+  if (state === 'start') Idle.start();
+  else Idle.stop();
 }
 
 // The mode on the page; the Export button needs the encoder of the browser.
@@ -15552,6 +16449,19 @@ function modeChanged() {
   const ok = !!player && !!player.info && platform.encoder;
   $('exportBtn').disabled = !ok;
   $('exportBtn').title = ok || !player || !player.info ? '' : 'This browser has no video encoder.';
+  document.body.classList.toggle('noVideo', open && !currentFile);
+  if (shell) shell.update(settings.mode);
+}
+
+// The carousel (plan neofx-plan-ui-rework.md §4.3): Time Map and Slit Scan need a video.
+const modeCan = (m) => m === 'ascii' || !!currentFile || !player || !player.info;
+function setMode(m) {
+  if (m === settings.mode) return;
+  if (!modeCan(m)) {
+    shell.bubble('Add a video to use Time Map and Slit Scan');
+    return;
+  }
+  change('mode', m, true);
 }
 
 // ---- Mosh (Time Map and Slit Scan): the analysis pass encodes the video once at the mosh size.
@@ -15594,11 +16504,15 @@ function status() {
   const fps = player.stats.fps;
   const slow = player.playing && fps > 0 && fps < info.fps * 0.9 && player.stats.shown > 10;
   s.classList.toggle('warn', slow);
-  const parts = [bufferText(store.n, store.width, store.height), `${info.fps.toFixed(info.fps % 1 ? 2 : 0)} fps`];
+  // (No video: what is open, its length; the ASCII mode needs no frame buffer.)
+  const parts = info.clock
+    ? [[stillSrc && `Picture ${stillSrc.width}×${stillSrc.height}`, audioSrc && `Audio ${audioSrc.name}`].filter(Boolean).join(' + '), `${(info.durationUs / 1e6).toFixed(1)} s`, `${info.fps} fps`]
+    : [bufferText(store.n, store.width, store.height), `${info.fps.toFixed(info.fps % 1 ? 2 : 0)} fps`];
+  if (audioSrc && !info.clock) parts.push(`Sound: ${audioSrc.name}`);
   if (analysis && analysis.running) parts.unshift(`Analysis ${Math.round(analysis.progress * 100)} %`);
   if (moshPass && moshPass.running) parts.unshift(`Mosh analysis ${Math.round(moshPass.progress * 100)} %`);
   if (slow) parts.push(`Preview ${Math.round(fps)} fps`);
-  else parts.push(`${info.width}×${info.height}`);
+  else if (!info.clock) parts.push(`${info.width}×${info.height}`);
   const text = parts.join(' · ');
   if (s.textContent !== text) s.textContent = text; // (each shown frame: no layout when the same)
 }
@@ -15813,8 +16727,7 @@ async function syncWrap(force = false) {
 // The view (and the split divider) is not a look: no undo step.
 function change(path, value, final) {
   if (path === 'mode' && value !== 'ascii' && !currentFile && player && player.info) {
-    showMessage('Add a video to use Time Map and Slit Scan.');
-    inspector.refresh(settings);
+    if (shell) shell.bubble('Add a video to use Time Map and Slit Scan');
     return;
   }
   if (path !== 'view' && path !== 'splitPos' && JSON.stringify(getPathSafe(path)) !== JSON.stringify(value)) {
@@ -15851,6 +16764,11 @@ function setProgress(f) {
 // onCancel: a Cancel button (the wait for the iOS picker).
 function setLoading(text, onCancel = null) {
   const el = $('loading');
+  // On the start screen (the preview is not shown yet): over the whole window.
+  const full = !!text && document.body.dataset.state !== 'open';
+  el.classList.toggle('full', full);
+  if (full && el.parentElement !== document.body) document.body.append(el);
+  else if (!full && el.parentElement !== $('preview')) $('preview').append(el);
   el.hidden = !text;
   $('loadingText').textContent = text || '';
   document.body.classList.toggle('loading', !!text);
@@ -15943,6 +16861,7 @@ async function openFile(file) {
       return;
     }
     setLoading(`Preparing ${file.name}…`);
+    opened(info);
     // The sound: its track is read in the background (the picture does not wait for it). An audio
     // file replaces it (from the first frame).
     const soundReady = sound.open(file);
@@ -16013,13 +16932,26 @@ async function openStill(file) {
   }
 }
 
+// A source is open: the shape of the preview; the first file of the page opens in ASCII mode
+// (plan neofx-plan-ui-rework.md §3; window.neofx.keepMode: the tests keep the saved mode).
+function opened(info) {
+  shell.setAspect(info.width, info.height);
+  if (firstOpen && !window.neofx.keepMode && settings.mode !== 'ascii') {
+    settings.mode = 'ascii';
+    saveLocal();
+  }
+  firstOpen = false;
+  timeline.setPeaks(audioSrc && audioSrc.peaks, audioSrc ? audioSrc.duration : 0, videoSeconds(info));
+}
+
 // The player on a clock (no video frames): the length of the audio file, else STILL_SECONDS; 30 fps.
-async function openClock() {
+async function openClock(fps = 30) {
   const dur = audioSrc ? audioSrc.duration : STILL_SECONDS;
   const w = stillSrc ? stillSrc.width : 1280, h = stillSrc ? stillSrc.height : 720;
   const name = (stillSrc || audioSrc).name;
-  await player.open({ name, durationUs: Math.round(dur * 1e6), fps: 30, width: w, height: h }, CLOCK_WORKER);
+  const info = await player.open({ name, durationUs: Math.round(dur * 1e6), fps, width: w, height: h }, CLOCK_WORKER);
   player.setStore(0);
+  opened(info);
   sound.setBuffer(audioSrc ? audioSrc.buffer : null, 0);
   muteButton();
   if (settings.mode !== 'ascii') {
@@ -16077,6 +17009,7 @@ async function asciiSources(soundReady = null) {
     if (!table || job !== asciiJob) return;
     const peaks = buildPeaks(mono, 1400);
     if (src) Object.assign(src, { table, peaks });
+    if (player.info) timeline.setPeaks(peaks, mono.length / rate, videoSeconds(player.info));
     // (The video's length leads: the table of the sound keeps its own time, from frame 0.)
     ascii.setSources({ table, ...base, peaks });
     settings.ascii = ascii.state();
@@ -16209,8 +17142,13 @@ async function exportVideo(opts, onProgress = () => {}) {
     file: () => currentFile || { name: player.info.name, durationUs: player.info.durationUs, fps: player.info.fps, width: player.info.width, height: player.info.height },
     info: () => player.info,
     asciiFrame: asciiOnly ? asciiExportFrame() : null,
-    // A separate audio file: the export's sound (AAC copied from an M4A, else encoded).
-    audioTrack: audioSrc ? (start, dur, cancelled) => exportAudio(audioSrc, start, dur, { cancelled, encoder: opts.aacEncoder }) : null,
+    // A separate audio file: the export's sound (AAC copied from an M4A, else encoded). The video's own
+    // sound when it is not AAC (Opus in an MP4): decoded and encoded to AAC (never Opus in the export).
+    audioTrack: audioSrc ? (start, dur, cancelled) => exportAudio(audioSrc, start, dur, { cancelled, encoder: opts.aacEncoder })
+      : ownSoundEncoded() ? async (start, dur, cancelled) => {
+        const buffer = await decodeTrackBuffer(currentFile, sound.track, cancelled);
+        return buffer ? exportAudio({ buffer, aac: null }, start + player.info.times[0] / 1e6, dur, { cancelled, encoder: opts.aacEncoder }) : null;
+      } : null,
     configure: async (w, h) => {
       await gpu.call({ cmd: 'settings', settings: clone(settings) });
       const r = await gpu.call({ cmd: 'configure', width: w, height: h, rotation: player.info.rotation, budget: store.usedBudget || store.budget || defaultBudget(navigator.userAgent, navigator.maxTouchPoints), frames: player.frameCount });
@@ -16257,6 +17195,15 @@ async function exportVideo(opts, onProgress = () => {}) {
   }
 }
 
+// The video's own sound is not AAC (it is encoded for the export).
+const ownSoundEncoded = () => !!(currentFile && player.info && player.info.audio && sound.track && !/^mp4a/.test(player.info.audio.codec));
+// The sound of the export, for the export sheet: null (none), or { label, how: 'copied' | 'encoded' }.
+function exportSound() {
+  if (audioSrc) return audioSrc.aac ? { label: `${audioSrc.name} (AAC, copied)`, how: 'copied' } : { label: `${audioSrc.name} (encoded to AAC)`, how: 'encoded' };
+  if (!currentFile || !player.info || !player.info.audio) return null;
+  return ownSoundEncoded() ? { label: 'The video’s sound (encoded to AAC)', how: 'encoded' } : { label: 'The video’s sound (AAC, copied)', how: 'copied' };
+}
+
 // The export dialog: a warning when the Max delay does not fit the buffer at that size (plan §6.4).
 function exportCheck(w, h) {
   if (settings.mode !== 'timemap' || settings.timemap.mosh) return ''; // (Mosh: the P-frames, not the buffer)
@@ -16277,17 +17224,13 @@ function keys(e) {
     // Space toggles playback when it comes up (Space + drag pans the preview, plan §12.2).
     if (!e.repeat) stopReverse();
   }
+  else if (k === '[' || k === ']') shell.step(k === '[' ? -1 : 1);
   else if (k === 'ArrowLeft') P.step(e.shiftKey ? -10 : -1);
   else if (k === 'ArrowRight') P.step(e.shiftKey ? 10 : 1);
   else if (k === 'Home') P.seek(0);
   else if (k === 'End') P.seek(P.frameCount - 1);
-  else if (k === 'i' || k === 'I') {
-    timeline.setIn();
-    syncWrap();
-  } else if (k === 'o' || k === 'O') {
-    timeline.setOut();
-    syncWrap();
-  }
+  else if (k === 'i' || k === 'I') timeline.setIn();
+  else if (k === 'o' || k === 'O') timeline.setOut();
   else if ((k === 'e' || k === 'E') && (e.ctrlKey || e.metaKey)) openExport();
   else if ((k === 'z' || k === 'Z') && (e.ctrlKey || e.metaKey)) (e.shiftKey ? redo() : undo());
   else if ((k === 'y' || k === 'Y') && (e.ctrlKey || e.metaKey)) redo();
@@ -16537,11 +17480,12 @@ function presetPanel(sec) {
   });
   load.id = 'presetLoad';
   files.append(save, load);
+  const bench = btn('Performance test…', '', openBench);
+  bench.dataset.act = 'bench';
+  files.append(bench);
   sec.append(acts, ...grids, files);
-  // The thumbnails are made when the section is open (the GPU work of 57 cards competed with the
-  // playback when it ran at each build of the inspector).
-  if (sec.open) makePresetThumbs();
-  else sec.addEventListener('toggle', () => sec.open && makePresetThumbs());
+  // The thumbnails are made when the Presets tab shows (inspector.onTab): the GPU work of 57 cards
+  // competed with the playback when it ran at each build of the inspector.
 }
 
 // The missing thumbnails, one after the other (the GPU makes the map pictures).
@@ -16976,7 +17920,8 @@ async function start() {
     presetPanel,
     asciiTabs: () => asciiTabs(ascii),
     asciiRender: (body, items) => renderItems(body, items, ascii, asciiApp),
-  });
+  });  inspector.onTab = (id) => id === 'presets' && settings.mode !== 'ascii' && makePresetThumbs();
+
   const saved = loadLocal();
   if (saved) {
     for (const k of Object.keys(settings)) delete settings[k];
@@ -16987,41 +17932,56 @@ async function start() {
   inspector.build(settings, { maxDelay: 999, maxAge: 600 });
   quiet(gpu.setSettings(clone(settings)));
   for (const b of document.querySelectorAll('#viewBar button[data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
-  for (const b of document.querySelectorAll('#viewBar button[data-zoom]')) {
-    b.addEventListener('click', () => {
-      preview.setZoom(b.dataset.zoom === 'fit' ? 'fit' : 1);
-      for (const x of document.querySelectorAll('#viewBar button[data-zoom]')) x.classList.toggle('on', x === b);
-    });
-  }
   layout = initLayout({
-    menu: { presets: openPresets, undo, redo, bench: openBench },
     split: (pos) => {
       if (pos === null) return;
       settings.splitPos = pos;
       layout.placeSplit(pos);
       applySettings();
     },
-    onResize: () => preview.fit(),
   });
+  camera = new Camera({ use: (f) => openFile(f), message: (t) => (camera.isOpen ? shell.bubble(t, 4000) : showMessage(t)) });
+  shell = initShell({
+    mode: () => settings.mode,
+    setMode,
+    can: modeCan,
+    camera: () => camera.open(),
+    files: (list) => openFiles(list),
+  });
+  modeChanged();
+  // The preview follows the window (its height is set by the page: the window, or the source's shape).
+  new ResizeObserver(() => {
+    preview.fit();
+    handles.update();
+    viewChanged();
+  }).observe($('preview'));
+  window.addEventListener('resize', () => Idle.resize());
+  document.addEventListener('visibilitychange', () => Idle.visibility());
+  timeline.onRange = () => syncWrap();
   preview.onChange = () => {
     handles.update();
     viewChanged();
     paintAscii();
   };
-  $('presetsBtn').addEventListener('click', openPresets);
   $('undoBtn').addEventListener('click', undo);
   $('redoBtn').addEventListener('click', redo);
   $('presetFileInput').addEventListener('change', (e) => loadPreset(e.target.files[0]));
   document.addEventListener('keyup', keysUp);
-  demos = startDemos($('demoTime'), $('demoSlit'));
-  if (document.body.dataset.state !== 'start') demos.stop();
+  if (document.body.dataset.state === 'start') Idle.start();
   cleanExportStorage(); // a large export of an earlier visit that stayed in the browser storage
   undoButtons();
     exportDialog = new ExportDialog($('exportDialog'), {
     info: () => player.info,
-    file: () => currentFile,
+    file: () => currentFile || { name: (stillSrc || audioSrc || { name: 'neofx' }).name },
     range: () => (player.inPoint !== null || player.outPoint !== null ? player.range() : null),
-    hasAudio: () => !!(player.info && player.info.audio),
+    hasAudio: () => !!exportSound(),
+    sound: exportSound,
+    stillOnly: () => !currentFile && !!stillSrc && !audioSrc,
+    savePicture: () => savePicture(),
+    setFps: async (fps) => {
+      await openClock(fps);
+      return player.frameCount;
+    },
     check: exportCheck,
     run: exportVideo,
     cancel: () => exporter && exporter.cancel(),
@@ -17064,7 +18024,7 @@ async function start() {
     }
   });
   Object.assign(window.neofx, { openFiles, savePicture, ascii, samples, paintAscii, sources: () => ({ video: currentFile, audio: audioSrc, still: stillSrc }), sound, setMuted, moshPass, scheduleMosh, cleanExportStorage, restartGpu, benchmark, undo, redo, history, randomize, resetSettings, pickPreset, locks, toggleLock, openPresets, savePreset, loadPreset, PRESETS, setView, playReverse, stopAll, exportVideo, exportDialog, cancelExport: () => exporter && exporter.cancel(), player, preview, timeline, gpu, store, settings, inspector, openFile, configureStore, change, applySettings, loadMapFile, updateThumbs, analysis, handles, slitKey, importPass });
-  for (const id of ['fileInput', 'mapFileInput']) watchPicker($(id));
+  for (const id of ['fileInput', 'photoInput', 'mapFileInput']) watchPicker($(id));
   $('mapFileInput').addEventListener('change', (e) => loadMapFile(e.target.files[0], e.target.dataset.kind));
   $('resSelect').addEventListener('change', async (e) => {
     store.short = Number(e.target.value);
@@ -17075,7 +18035,6 @@ async function start() {
     await player.seek(t);
     status();
   });
-  $('openBtn').addEventListener('click', () => $('fileInput').click());
   $('fileInput').addEventListener('change', (e) => openFiles(e.target.files));
   document.addEventListener('keydown', keys);
   document.addEventListener('dragover', (e) => {

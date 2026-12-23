@@ -22,7 +22,9 @@ import { History } from './history.js';
 import { rng, randomizeSection } from './random.js';
 import { PRESETS, PRESET_GROUPS, presetGroup, applyPreset, presetFile, parsePresetFile, dataUrlBlob, merge } from './presets.js';
 import { initLayout } from './ui/layout.js';
-import { startDemos } from './ui/startscreen.js';
+import { initShell } from './ui/shell.js';
+import { Idle } from './ui/idle.js';
+import { Camera } from './camera.js';
 import { runBench } from './bench.js';
 import { MoshPass } from './moshpass.js';
 import { MOSH_LOOK, moshSize, lookOf } from '../mosh/look.js';
@@ -32,7 +34,7 @@ import { recordBuffers } from '../mosh/splice.js';
 import { PreviewAudio } from './audio.js';
 import { AsciiMode, analyse, buildPeaks } from '../ascii/ascii.js';
 import { asciiTabs, renderItems } from '../ascii/controls.js';
-import { decodeTrackMono, FrameSamples } from '../ascii/source.js';
+import { decodeTrackMono, decodeTrackBuffer, FrameSamples } from '../ascii/source.js';
 import { Shared } from '../ascii/neoascii.js';
 import { kindOf, loadAudio, loadStill, mixMono, exportAudio } from './sources.js';
 
@@ -121,10 +123,13 @@ function setMuted(m) {
 
 // The state of the page ('start', 'open', 'unsupported'). The example animations of the start
 // screen run only there.
-let demos = null;
+let shell = null; // the page around the preview (ui/shell.js)
+let camera = null;
+let firstOpen = true; // the first file opens in ASCII mode (plan neofx-plan-ui-rework.md §3)
 function setState(state) {
   document.body.dataset.state = state;
-  if (demos) (state === 'start' ? demos.start : demos.stop)();
+  if (state === 'start') Idle.start();
+  else Idle.stop();
 }
 
 // The mode on the page; the Export button needs the encoder of the browser.
@@ -137,6 +142,19 @@ function modeChanged() {
   const ok = !!player && !!player.info && platform.encoder;
   $('exportBtn').disabled = !ok;
   $('exportBtn').title = ok || !player || !player.info ? '' : 'This browser has no video encoder.';
+  document.body.classList.toggle('noVideo', open && !currentFile);
+  if (shell) shell.update(settings.mode);
+}
+
+// The carousel (plan neofx-plan-ui-rework.md §4.3): Time Map and Slit Scan need a video.
+const modeCan = (m) => m === 'ascii' || !!currentFile || !player || !player.info;
+function setMode(m) {
+  if (m === settings.mode) return;
+  if (!modeCan(m)) {
+    shell.bubble('Add a video to use Time Map and Slit Scan');
+    return;
+  }
+  change('mode', m, true);
 }
 
 // ---- Mosh (Time Map and Slit Scan): the analysis pass encodes the video once at the mosh size.
@@ -179,11 +197,15 @@ function status() {
   const fps = player.stats.fps;
   const slow = player.playing && fps > 0 && fps < info.fps * 0.9 && player.stats.shown > 10;
   s.classList.toggle('warn', slow);
-  const parts = [bufferText(store.n, store.width, store.height), `${info.fps.toFixed(info.fps % 1 ? 2 : 0)} fps`];
+  // (No video: what is open, its length; the ASCII mode needs no frame buffer.)
+  const parts = info.clock
+    ? [[stillSrc && `Picture ${stillSrc.width}×${stillSrc.height}`, audioSrc && `Audio ${audioSrc.name}`].filter(Boolean).join(' + '), `${(info.durationUs / 1e6).toFixed(1)} s`, `${info.fps} fps`]
+    : [bufferText(store.n, store.width, store.height), `${info.fps.toFixed(info.fps % 1 ? 2 : 0)} fps`];
+  if (audioSrc && !info.clock) parts.push(`Sound: ${audioSrc.name}`);
   if (analysis && analysis.running) parts.unshift(`Analysis ${Math.round(analysis.progress * 100)} %`);
   if (moshPass && moshPass.running) parts.unshift(`Mosh analysis ${Math.round(moshPass.progress * 100)} %`);
   if (slow) parts.push(`Preview ${Math.round(fps)} fps`);
-  else parts.push(`${info.width}×${info.height}`);
+  else if (!info.clock) parts.push(`${info.width}×${info.height}`);
   const text = parts.join(' · ');
   if (s.textContent !== text) s.textContent = text; // (each shown frame: no layout when the same)
 }
@@ -398,8 +420,7 @@ async function syncWrap(force = false) {
 // The view (and the split divider) is not a look: no undo step.
 function change(path, value, final) {
   if (path === 'mode' && value !== 'ascii' && !currentFile && player && player.info) {
-    showMessage('Add a video to use Time Map and Slit Scan.');
-    inspector.refresh(settings);
+    if (shell) shell.bubble('Add a video to use Time Map and Slit Scan');
     return;
   }
   if (path !== 'view' && path !== 'splitPos' && JSON.stringify(getPathSafe(path)) !== JSON.stringify(value)) {
@@ -436,6 +457,11 @@ function setProgress(f) {
 // onCancel: a Cancel button (the wait for the iOS picker).
 function setLoading(text, onCancel = null) {
   const el = $('loading');
+  // On the start screen (the preview is not shown yet): over the whole window.
+  const full = !!text && document.body.dataset.state !== 'open';
+  el.classList.toggle('full', full);
+  if (full && el.parentElement !== document.body) document.body.append(el);
+  else if (!full && el.parentElement !== $('preview')) $('preview').append(el);
   el.hidden = !text;
   $('loadingText').textContent = text || '';
   document.body.classList.toggle('loading', !!text);
@@ -528,6 +554,7 @@ async function openFile(file) {
       return;
     }
     setLoading(`Preparing ${file.name}…`);
+    opened(info);
     // The sound: its track is read in the background (the picture does not wait for it). An audio
     // file replaces it (from the first frame).
     const soundReady = sound.open(file);
@@ -598,13 +625,26 @@ async function openStill(file) {
   }
 }
 
+// A source is open: the shape of the preview; the first file of the page opens in ASCII mode
+// (plan neofx-plan-ui-rework.md §3; window.neofx.keepMode: the tests keep the saved mode).
+function opened(info) {
+  shell.setAspect(info.width, info.height);
+  if (firstOpen && !window.neofx.keepMode && settings.mode !== 'ascii') {
+    settings.mode = 'ascii';
+    saveLocal();
+  }
+  firstOpen = false;
+  timeline.setPeaks(audioSrc && audioSrc.peaks, audioSrc ? audioSrc.duration : 0, videoSeconds(info));
+}
+
 // The player on a clock (no video frames): the length of the audio file, else STILL_SECONDS; 30 fps.
-async function openClock() {
+async function openClock(fps = 30) {
   const dur = audioSrc ? audioSrc.duration : STILL_SECONDS;
   const w = stillSrc ? stillSrc.width : 1280, h = stillSrc ? stillSrc.height : 720;
   const name = (stillSrc || audioSrc).name;
-  await player.open({ name, durationUs: Math.round(dur * 1e6), fps: 30, width: w, height: h }, CLOCK_WORKER);
+  const info = await player.open({ name, durationUs: Math.round(dur * 1e6), fps, width: w, height: h }, CLOCK_WORKER);
   player.setStore(0);
+  opened(info);
   sound.setBuffer(audioSrc ? audioSrc.buffer : null, 0);
   muteButton();
   if (settings.mode !== 'ascii') {
@@ -662,6 +702,7 @@ async function asciiSources(soundReady = null) {
     if (!table || job !== asciiJob) return;
     const peaks = buildPeaks(mono, 1400);
     if (src) Object.assign(src, { table, peaks });
+    if (player.info) timeline.setPeaks(peaks, mono.length / rate, videoSeconds(player.info));
     // (The video's length leads: the table of the sound keeps its own time, from frame 0.)
     ascii.setSources({ table, ...base, peaks });
     settings.ascii = ascii.state();
@@ -794,8 +835,13 @@ async function exportVideo(opts, onProgress = () => {}) {
     file: () => currentFile || { name: player.info.name, durationUs: player.info.durationUs, fps: player.info.fps, width: player.info.width, height: player.info.height },
     info: () => player.info,
     asciiFrame: asciiOnly ? asciiExportFrame() : null,
-    // A separate audio file: the export's sound (AAC copied from an M4A, else encoded).
-    audioTrack: audioSrc ? (start, dur, cancelled) => exportAudio(audioSrc, start, dur, { cancelled, encoder: opts.aacEncoder }) : null,
+    // A separate audio file: the export's sound (AAC copied from an M4A, else encoded). The video's own
+    // sound when it is not AAC (Opus in an MP4): decoded and encoded to AAC (never Opus in the export).
+    audioTrack: audioSrc ? (start, dur, cancelled) => exportAudio(audioSrc, start, dur, { cancelled, encoder: opts.aacEncoder })
+      : ownSoundEncoded() ? async (start, dur, cancelled) => {
+        const buffer = await decodeTrackBuffer(currentFile, sound.track, cancelled);
+        return buffer ? exportAudio({ buffer, aac: null }, start + player.info.times[0] / 1e6, dur, { cancelled, encoder: opts.aacEncoder }) : null;
+      } : null,
     configure: async (w, h) => {
       await gpu.call({ cmd: 'settings', settings: clone(settings) });
       const r = await gpu.call({ cmd: 'configure', width: w, height: h, rotation: player.info.rotation, budget: store.usedBudget || store.budget || defaultBudget(navigator.userAgent, navigator.maxTouchPoints), frames: player.frameCount });
@@ -842,6 +888,15 @@ async function exportVideo(opts, onProgress = () => {}) {
   }
 }
 
+// The video's own sound is not AAC (it is encoded for the export).
+const ownSoundEncoded = () => !!(currentFile && player.info && player.info.audio && sound.track && !/^mp4a/.test(player.info.audio.codec));
+// The sound of the export, for the export sheet: null (none), or { label, how: 'copied' | 'encoded' }.
+function exportSound() {
+  if (audioSrc) return audioSrc.aac ? { label: `${audioSrc.name} (AAC, copied)`, how: 'copied' } : { label: `${audioSrc.name} (encoded to AAC)`, how: 'encoded' };
+  if (!currentFile || !player.info || !player.info.audio) return null;
+  return ownSoundEncoded() ? { label: 'The video’s sound (encoded to AAC)', how: 'encoded' } : { label: 'The video’s sound (AAC, copied)', how: 'copied' };
+}
+
 // The export dialog: a warning when the Max delay does not fit the buffer at that size (plan §6.4).
 function exportCheck(w, h) {
   if (settings.mode !== 'timemap' || settings.timemap.mosh) return ''; // (Mosh: the P-frames, not the buffer)
@@ -862,17 +917,13 @@ function keys(e) {
     // Space toggles playback when it comes up (Space + drag pans the preview, plan §12.2).
     if (!e.repeat) stopReverse();
   }
+  else if (k === '[' || k === ']') shell.step(k === '[' ? -1 : 1);
   else if (k === 'ArrowLeft') P.step(e.shiftKey ? -10 : -1);
   else if (k === 'ArrowRight') P.step(e.shiftKey ? 10 : 1);
   else if (k === 'Home') P.seek(0);
   else if (k === 'End') P.seek(P.frameCount - 1);
-  else if (k === 'i' || k === 'I') {
-    timeline.setIn();
-    syncWrap();
-  } else if (k === 'o' || k === 'O') {
-    timeline.setOut();
-    syncWrap();
-  }
+  else if (k === 'i' || k === 'I') timeline.setIn();
+  else if (k === 'o' || k === 'O') timeline.setOut();
   else if ((k === 'e' || k === 'E') && (e.ctrlKey || e.metaKey)) openExport();
   else if ((k === 'z' || k === 'Z') && (e.ctrlKey || e.metaKey)) (e.shiftKey ? redo() : undo());
   else if ((k === 'y' || k === 'Y') && (e.ctrlKey || e.metaKey)) redo();
@@ -1122,11 +1173,12 @@ function presetPanel(sec) {
   });
   load.id = 'presetLoad';
   files.append(save, load);
+  const bench = btn('Performance test…', '', openBench);
+  bench.dataset.act = 'bench';
+  files.append(bench);
   sec.append(acts, ...grids, files);
-  // The thumbnails are made when the section is open (the GPU work of 57 cards competed with the
-  // playback when it ran at each build of the inspector).
-  if (sec.open) makePresetThumbs();
-  else sec.addEventListener('toggle', () => sec.open && makePresetThumbs());
+  // The thumbnails are made when the Presets tab shows (inspector.onTab): the GPU work of 57 cards
+  // competed with the playback when it ran at each build of the inspector.
 }
 
 // The missing thumbnails, one after the other (the GPU makes the map pictures).
@@ -1561,7 +1613,8 @@ async function start() {
     presetPanel,
     asciiTabs: () => asciiTabs(ascii),
     asciiRender: (body, items) => renderItems(body, items, ascii, asciiApp),
-  });
+  });  inspector.onTab = (id) => id === 'presets' && settings.mode !== 'ascii' && makePresetThumbs();
+
   const saved = loadLocal();
   if (saved) {
     for (const k of Object.keys(settings)) delete settings[k];
@@ -1572,41 +1625,56 @@ async function start() {
   inspector.build(settings, { maxDelay: 999, maxAge: 600 });
   quiet(gpu.setSettings(clone(settings)));
   for (const b of document.querySelectorAll('#viewBar button[data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
-  for (const b of document.querySelectorAll('#viewBar button[data-zoom]')) {
-    b.addEventListener('click', () => {
-      preview.setZoom(b.dataset.zoom === 'fit' ? 'fit' : 1);
-      for (const x of document.querySelectorAll('#viewBar button[data-zoom]')) x.classList.toggle('on', x === b);
-    });
-  }
   layout = initLayout({
-    menu: { presets: openPresets, undo, redo, bench: openBench },
     split: (pos) => {
       if (pos === null) return;
       settings.splitPos = pos;
       layout.placeSplit(pos);
       applySettings();
     },
-    onResize: () => preview.fit(),
   });
+  camera = new Camera({ use: (f) => openFile(f), message: (t) => (camera.isOpen ? shell.bubble(t, 4000) : showMessage(t)) });
+  shell = initShell({
+    mode: () => settings.mode,
+    setMode,
+    can: modeCan,
+    camera: () => camera.open(),
+    files: (list) => openFiles(list),
+  });
+  modeChanged();
+  // The preview follows the window (its height is set by the page: the window, or the source's shape).
+  new ResizeObserver(() => {
+    preview.fit();
+    handles.update();
+    viewChanged();
+  }).observe($('preview'));
+  window.addEventListener('resize', () => Idle.resize());
+  document.addEventListener('visibilitychange', () => Idle.visibility());
+  timeline.onRange = () => syncWrap();
   preview.onChange = () => {
     handles.update();
     viewChanged();
     paintAscii();
   };
-  $('presetsBtn').addEventListener('click', openPresets);
   $('undoBtn').addEventListener('click', undo);
   $('redoBtn').addEventListener('click', redo);
   $('presetFileInput').addEventListener('change', (e) => loadPreset(e.target.files[0]));
   document.addEventListener('keyup', keysUp);
-  demos = startDemos($('demoTime'), $('demoSlit'));
-  if (document.body.dataset.state !== 'start') demos.stop();
+  if (document.body.dataset.state === 'start') Idle.start();
   cleanExportStorage(); // a large export of an earlier visit that stayed in the browser storage
   undoButtons();
     exportDialog = new ExportDialog($('exportDialog'), {
     info: () => player.info,
-    file: () => currentFile,
+    file: () => currentFile || { name: (stillSrc || audioSrc || { name: 'neofx' }).name },
     range: () => (player.inPoint !== null || player.outPoint !== null ? player.range() : null),
-    hasAudio: () => !!(player.info && player.info.audio),
+    hasAudio: () => !!exportSound(),
+    sound: exportSound,
+    stillOnly: () => !currentFile && !!stillSrc && !audioSrc,
+    savePicture: () => savePicture(),
+    setFps: async (fps) => {
+      await openClock(fps);
+      return player.frameCount;
+    },
     check: exportCheck,
     run: exportVideo,
     cancel: () => exporter && exporter.cancel(),
@@ -1649,7 +1717,7 @@ async function start() {
     }
   });
   Object.assign(window.neofx, { openFiles, savePicture, ascii, samples, paintAscii, sources: () => ({ video: currentFile, audio: audioSrc, still: stillSrc }), sound, setMuted, moshPass, scheduleMosh, cleanExportStorage, restartGpu, benchmark, undo, redo, history, randomize, resetSettings, pickPreset, locks, toggleLock, openPresets, savePreset, loadPreset, PRESETS, setView, playReverse, stopAll, exportVideo, exportDialog, cancelExport: () => exporter && exporter.cancel(), player, preview, timeline, gpu, store, settings, inspector, openFile, configureStore, change, applySettings, loadMapFile, updateThumbs, analysis, handles, slitKey, importPass });
-  for (const id of ['fileInput', 'mapFileInput']) watchPicker($(id));
+  for (const id of ['fileInput', 'photoInput', 'mapFileInput']) watchPicker($(id));
   $('mapFileInput').addEventListener('change', (e) => loadMapFile(e.target.files[0], e.target.dataset.kind));
   $('resSelect').addEventListener('change', async (e) => {
     store.short = Number(e.target.value);
@@ -1660,7 +1728,6 @@ async function start() {
     await player.seek(t);
     status();
   });
-  $('openBtn').addEventListener('click', () => $('fileInput').click());
   $('fileInput').addEventListener('change', (e) => openFiles(e.target.files));
   document.addEventListener('keydown', keys);
   document.addEventListener('dragover', (e) => {

@@ -93,7 +93,7 @@ export const tests = [
           const N = window.neofx;
           await window.__wait(() => N.ascii.hasAudio);
           N.change('mode', 'timemap');
-          const mode = N.settings.mode, msg = document.getElementById('message').textContent;
+          const mode = N.settings.mode, msg = document.getElementById('bubble').textContent;
           const ok = N.ascii.styles().filter((s) => s.ok).map((s) => s.id);
           return { mode, msg, ok, n: N.player.frameCount, view: !document.getElementById('asciiView').hidden };
         });

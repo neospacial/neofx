@@ -30,8 +30,9 @@ export class Preview {
     window.addEventListener('keyup', (e) => {
       if (e.key === ' ') this.space = false;
     });
+    // Zoom: Ctrl + wheel (and a trackpad pinch); the plain wheel scrolls the page (one sheet).
     area.addEventListener('wheel', (e) => {
-      if (!this.w) return;
+      if (!this.w || !e.ctrlKey) return;
       e.preventDefault();
       this.zoomAt(this.scale() * Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY);
     }, { passive: false });

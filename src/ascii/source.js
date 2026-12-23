@@ -57,6 +57,63 @@ export async function decodeTrackMono(file, a, cancelled = () => false) {
   return { mono: mono.subarray(0, Math.max(1, Math.min(mono.length, end))), sampleRate: rate };
 }
 
+// The same, with up to two channels kept: an AudioBuffer (the export encodes it to AAC).
+export async function decodeTrackBuffer(file, a, cancelled = () => false) {
+  if (typeof AudioDecoder !== 'function') throw new Error('This browser cannot decode the sound.');
+  const S = a.samples;
+  const last = S[S.length - 1];
+  const durUs = last.us + (last.duration * 1e6) / a.timescale;
+  const rate = a.sampleRate;
+  const C = Math.min(2, a.channels || 2);
+  const planes = Array.from({ length: C }, () => new Float32Array(Math.ceil((durUs / 1e6) * rate) + rate));
+  const mono = planes[0];
+  let end = 0, failed = null;
+  const dec = new AudioDecoder({
+    output: (data) => {
+      try {
+        const n = data.numberOfFrames, ch = data.numberOfChannels;
+        const at = Math.round((data.timestamp / 1e6) * rate);
+        const buf = new Float32Array(n);
+        for (let c = 0; c < ch; c++) {
+          data.copyTo(buf, { planeIndex: c, format: 'f32-planar' });
+          const out = planes[Math.min(C - 1, c)], k0 = ch > C && c >= C ? 1 / (ch - C + 1) : 1;
+          for (let i = 0; i < n; i++) {
+            const k = at + i;
+            if (k >= 0 && k < out.length) out[k] += buf[i] * k0;
+          }
+        }
+        end = Math.max(end, at + n);
+      } finally {
+        data.close();
+      }
+    },
+    error: (e) => (failed = e),
+  });
+  dec.configure(audioConfig(a));
+  for (let i = 0; i < S.length && !failed;) {
+    if (cancelled()) {
+      dec.close();
+      return null;
+    }
+    const list = S.slice(i, i + 400);
+    const data = await readPackets(file, list);
+    let o = 0;
+    for (const s of list) {
+      dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: s.us, duration: Math.round((s.duration * 1e6) / a.timescale), data: data.subarray(o, o + s.size) }));
+      o += s.size;
+    }
+    i += list.length;
+    while (dec.decodeQueueSize > 64) await new Promise((r) => setTimeout(r, 4));
+  }
+  await dec.flush().catch((e) => (failed = failed || e));
+  dec.close();
+  if (failed) throw new Error('The sound did not decode.');
+  const len = Math.max(1, Math.min(mono.length, end));
+  const buffer = new AudioBuffer({ numberOfChannels: C, length: len, sampleRate: rate });
+  planes.forEach((pl, c) => buffer.copyToChannel(pl.subarray(0, len), c));
+  return buffer;
+}
+
 // The small pictures of the frames that the main thread saw (an LRU by frame index), for Asciify.
 // Wide: the width of a picture (the grid is at most 360 columns; a little more is enough).
 export class FrameSamples {

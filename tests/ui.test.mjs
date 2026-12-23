@@ -4,6 +4,8 @@
 
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { assert, hasFfmpeg, OUT_DIR } from './lib/util.mjs';
 import { grayPng } from './lib/png.mjs';
@@ -31,6 +33,7 @@ async function withApp(viewport, fn, opts = {}) {
   if (!chromium || !hasFfmpeg()) return console.log('      (skipped: no Playwright or FFmpeg)');
   const f = makeFixtures(FIX_DIR, ['color.mp4', 'code.mp4']);
   const { browser, page, errors } = await launch(viewport, '', false);
+  if (opts.noKeepMode) await page.evaluate(() => (window.neofx.keepMode = false));
   try {
     if (!opts.noFile) await open(page, f[opts.file || 'color.mp4']);
     if (opts.setFile) {
@@ -133,33 +136,21 @@ export const tests = [
     },
   },
   {
-    name: 'desktop: top bar, inspector width (280–520 px), Split view, zoom (wheel, 100 %, Fit, Space + drag), no horizontal scroll',
+    name: 'desktop: the bottom bar, the preview fills the window, the settings below it (the page scrolls), Split view, zoom (Ctrl + wheel, setZoom), no horizontal scroll',
     timeout: 180000,
     async fn() {
       await withApp(DESKTOP, async (page) => {
-        for (const id of ['openBtn', 'presetsBtn', 'undoBtn', 'redoBtn', 'exportBtn']) assert(await page.isVisible(`#${id}`), `${id} visible`);
-        assert(!(await page.isVisible('.tabBar')), 'no phone tabs');
-        // The ⋯ menu on desktop: only the Performance test (Presets, Undo, Redo are in the top bar).
-        await page.click('#menuBtn');
-        const items = await page.evaluate(() => [...document.querySelectorAll('#menu button')].filter((b) => b.offsetParent !== null).map((b) => b.dataset.act));
-        assert(items.join() === 'bench', `menu ${items}`);
-        await page.click('#menuBtn');
-        // Inspector width: drag the bar.
-        const sz = await page.locator('#sizer').boundingBox();
-        await page.mouse.move(sz.x + 2, sz.y + 100);
-        await page.mouse.down();
-        await page.mouse.move(700, sz.y + 100, { steps: 4 });
-        await page.mouse.up();
-        let w = (await page.locator('#inspectorBox').boundingBox()).width;
-        assert(w === 520, `the widest inspector: ${w}`);
-        await page.mouse.move(700 + 0, sz.y + 100);
-        const sz2 = await page.locator('#sizer').boundingBox();
-        await page.mouse.move(sz2.x + 2, sz2.y + 100);
-        await page.mouse.down();
-        await page.mouse.move(1250, sz2.y + 100, { steps: 4 });
-        await page.mouse.up();
-        w = (await page.locator('#inspectorBox').boundingBox()).width;
-        assert(w === 280, `the narrowest inspector: ${w}`);
+        for (const id of ['openBtn', 'undoBtn', 'redoBtn', 'exportBtn', 'muteBtn']) assert(await page.isVisible(`#${id}`), `${id} visible`);
+        for (const id of ['presetsBtn', 'menuBtn', 'sizer', 'inspectorBox', 'topBar']) assert(!(await page.$(`#${id}`)), `no #${id}`);
+        // One sheet: the preview and the transport fill the window; the panel is below them.
+        const r = await page.evaluate(() => ({ pv: document.getElementById('preview').getBoundingClientRect().toJSON(), tr: document.getElementById('transport').getBoundingClientRect().toJSON(), pa: document.getElementById('panel').getBoundingClientRect().toJSON(), h: innerHeight, sh: document.documentElement.scrollHeight }));
+        assert(r.pv.top >= 0 && r.pv.height > r.h * 0.6 && Math.abs(r.tr.bottom - r.h) < 60, `the preview fills the window ${JSON.stringify(r)}`);
+        assert(r.pa.top >= r.tr.bottom - 1 && r.sh > r.h + 200, `the settings below, the page scrolls ${JSON.stringify(r)}`);
+        // The tabs: at the bottom of the window while the panel is in view.
+        await page.evaluate(() => window.scrollTo(0, document.getElementById('panel').offsetTop));
+        const tb = await page.locator('.tabBar').boundingBox();
+        assert(Math.abs(tb.y + tb.height - 800) < 4, `the tabs stick to the bottom: ${JSON.stringify(tb)}`);
+        await page.evaluate(() => window.scrollTo(0, 0));
         // Split view: the left of the divider is the original, the right the result.
         await page.evaluate(async () => {
           const N = window.neofx;
@@ -187,8 +178,7 @@ export const tests = [
         const pos = await page.evaluate(() => window.neofx.settings.splitPos);
         assert(Math.abs(pos - 0.25) < 0.02, `split at ${pos}`);
         const sp = await page.evaluate(async () => Array.from((await window.neofx.gpu.call({ cmd: 'read' })).pixels));
-        const W2 = 320, row = 120; // color.mp4 is 320 x 240
-        // Left of the divider (x < 80): the original; right: the result (where they differ).
+        const W2 = 320; // color.mp4 is 320 x 240
         let leftBad = 0, rightBad = 0, leftDiff = 0, rightDiff = 0;
         for (let y = 0; y < 240; y++) for (let x = 0; x < W2; x++) {
           if (Math.abs(x - 80) < 3) continue;
@@ -203,27 +193,21 @@ export const tests = [
             if (!same(sp, res)) rightBad++;
           }
         }
-        void row;
         assert(leftDiff > 100 && rightDiff > 100 && leftBad === 0 && rightBad === 0, `split: left ${leftBad} of ${leftDiff}, right ${rightBad} of ${rightDiff} wrong`);
-        // Zoom: the wheel zooms in, 100 % is one working pixel for one CSS pixel, Fit goes back.
+        // Zoom: a plain wheel scrolls the page (no zoom); Ctrl + wheel zooms; 1:1 and Fit.
         const vb = await page.locator('#view').boundingBox();
         await page.mouse.move(vb.x + vb.width / 2, vb.y + vb.height / 2);
         await page.mouse.wheel(0, -400);
+        assert(Math.abs((await page.locator('#view').boundingBox()).width - vb.width) < 1, 'a plain wheel does not zoom');
+        await page.keyboard.down('Control');
+        await page.mouse.wheel(0, -400);
+        await page.keyboard.up('Control');
         const zb = await page.locator('#view').boundingBox();
-        assert(zb.width > vb.width * 1.3, `wheel zoom ${vb.width} -> ${zb.width}`);
-        await page.click('#viewBar button[data-zoom="100"]');
+        assert(zb.width > vb.width * 1.3, `Ctrl + wheel zoom ${vb.width} -> ${zb.width}`);
+        await page.evaluate(() => window.neofx.preview.setZoom(1));
         const hb = await page.locator('#view').boundingBox();
-        assert(Math.abs(hb.width - 320) < 2, `100 %: ${hb.width}`);
-        // Space + drag pans.
-        await page.keyboard.down(' ');
-        await page.mouse.move(hb.x + 100, hb.y + 100);
-        await page.mouse.down();
-        await page.mouse.move(hb.x + 160, hb.y + 130, { steps: 3 });
-        await page.mouse.up();
-        await page.keyboard.up(' ');
-        const pb = await page.locator('#view').boundingBox();
-        assert(Math.abs(pb.x - hb.x - 60) < 2 && Math.abs(pb.y - hb.y - 30) < 2, `pan ${pb.x - hb.x}, ${pb.y - hb.y}`);
-        await page.click('#viewBar button[data-zoom="fit"]');
+        assert(Math.abs(hb.width - 320) < 2, `1:1: ${hb.width}`);
+        await page.evaluate(() => window.neofx.preview.setZoom('fit'));
         const fb = await page.locator('#view').boundingBox();
         assert(Math.abs(fb.width - vb.width) < 2, 'Fit');
         assert(await noOverflow(page), 'no horizontal scroll');
@@ -236,7 +220,8 @@ export const tests = [
     async fn() {
       await withApp(DESKTOP, async (page) => {
         assert(await page.isDisabled('#undoBtn'), 'nothing to undo at first');
-        // Drag the Max delay slider (many input events): one step.
+        // Drag the Max delay slider (many input events): one step. (It is in the Time tab.)
+        await page.click('.tabBar button[data-tab="time"]');
         const slider = page.locator('[data-key="timemap.maxDelay"] input[type=range]');
         await slider.scrollIntoViewIfNeeded();
         const b = await slider.boundingBox();
@@ -254,7 +239,7 @@ export const tests = [
         await page.keyboard.press('Control+z');
         assert((await S(page)).timemap.maxDelay === 30, 'undo (Ctrl+Z)');
         // A preset: one step.
-        await page.click('#presetsBtn');
+        await page.click('.tabBar button[data-tab="presets"]');
         await page.click('.presetCard[data-preset="vortex"]');
         let s = await S(page);
         assert(s.map.type === 'spiral' && s.timemap.maxDelay === 40, 'the Vortex preset');
@@ -273,8 +258,9 @@ export const tests = [
         assert(JSON.stringify(await S(page)) === JSON.stringify(before), 'undo returns the last look');
         await page.evaluate(() => window.neofx.randomize(undefined, 1234));
         assert(JSON.stringify(await S(page)) === JSON.stringify(r1), 'the same seed, the same look');
-        // The dice of one section.
+        // The dice of one section (the Look tab).
         await page.evaluate(() => window.neofx.toggleLock('time'));
+        await page.click('.tabBar button[data-tab="look"]');
         const t0 = await S(page);
         await page.click('[data-dice="look"]');
         const t1 = await S(page);
@@ -327,7 +313,8 @@ export const tests = [
     timeout: 240000,
     async fn() {
       await withApp(DESKTOP, async (page) => {
-        await page.click('#presetsBtn');
+        // The thumbnails are made when the Presets tab opens.
+        await page.click('.tabBar button[data-tab="presets"]');
         // The GPU thumbnails come one after the other.
         await page.waitForFunction(() => [...document.querySelectorAll('.presetCard canvas')].every((c) => c.getContext('2d').getImageData(0, 0, 160, 90).data.some((v, i) => i % 4 !== 3 && v > 0)), null, { timeout: 30000 }).catch(() => {});
         const g = await page.evaluate(() => [...document.querySelectorAll('.presetCard')].map((c) => ({ id: c.dataset.preset, drawn: c.querySelector('canvas').getContext('2d').getImageData(0, 0, 160, 90).data.some((v, i) => i % 4 !== 3 && v > 0) })));
@@ -339,7 +326,7 @@ export const tests = [
         await page.click('.presetCard[data-preset="moshblocks"]');
         const dm = await S(page);
         assert(dm.mode === 'timemap' && dm.timemap.mosh && dm.mosh.precision === 'quarter' && dm.mosh.qp === 30 && dm.mosh.refresh === 0.05, `mosh preset ${JSON.stringify(dm.mosh)}`);
-        await page.click('#presetsBtn');
+        await page.click('.tabBar button[data-tab="presets"]');
         assert((await page.evaluate(() => document.querySelector('.presetGroup').dataset.group)) === 'mosh', 'the group of the mode in use first');
         await page.click('.presetCard[data-preset="wave"]');
         assert(await page.isVisible('#randomizeBtn') && await page.isVisible('#resetBtn'), 'Randomize all and Reset in the Presets section');
@@ -368,7 +355,7 @@ export const tests = [
         await page.setInputFiles('#mapFileInput', png);
         await page.waitForFunction(() => window.neofx.settings.map.source === 'image');
         await page.evaluate(() => window.neofx.change('timemap.maxDelay', 17));
-        await page.click('#presetsBtn');
+        await page.click('.tabBar button[data-tab="presets"]');
         const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#presetSave')]);
         assert(/\.neofx\.json$/.test(dl.suggestedFilename()), dl.suggestedFilename());
         const file = path.join(OUT_DIR, 'ui_preset.neofx.json');
@@ -436,63 +423,91 @@ export const tests = [
     },
   },
   {
-    name: 'start screen (desktop and phone): the drop area and two example animations made by the app',
+    name: 'start screen (desktop and phone): the plus over the moving field, no scroll; the sheet (Files, Cancel, Esc, the backdrop); a picture or audio alone opens in ASCII',
     timeout: 120000,
     async fn() {
       for (const vp of [DESKTOP, PHONE]) {
-        await withApp(vp, async (page) => {
-          assert(await page.isVisible('#dropArea'), 'the drop area');
-          const snap = () => page.evaluate(() => ['demoTime', 'demoSlit'].map((id) => Array.from(document.getElementById(id).getContext('2d').getImageData(0, 0, 160, 90).data.filter((_, i) => i % 97 === 0))));
+        await withApp(vp, async (page, f) => {
+          assert(await page.isVisible('#addBtn') && !(await page.isVisible('#app')), 'only the start screen');
+          const snap = () => page.evaluate(() => document.getElementById('idle').textContent);
           const a = await snap();
-          await page.waitForTimeout(500);
-          const b = await snap();
-          assert(a.every((x, i) => x.some((v, k) => v !== b[i][k])), 'the examples move');
-          const box = await page.locator('#dropArea').boundingBox();
-          assert(box.width > Math.min(vp.width * 0.8, 480), `the drop area is wide: ${box.width}`);
-          assert(await noOverflow(page), 'no horizontal scroll');
-          if (vp === PHONE) assert(!(await page.isVisible('#inspectorBox')) && !(await page.isVisible('#transport')), 'phone: only the start screen');
-        }, { noFile: true });
+          await page.waitForTimeout(600);
+          assert(a.length > 100 && a !== (await snap()), 'the field moves');
+          const ov = await page.evaluate(() => [document.documentElement.scrollHeight <= innerHeight + 1, document.documentElement.scrollWidth <= innerWidth + 1]);
+          assert(ov[0] && ov[1], `no scroll on the start screen ${ov}`);
+          // The sheet: the plus opens it; Cancel, Esc and the backdrop close it.
+          await page.click('#addBtn');
+          assert(await page.isVisible('#optFiles') && await page.isVisible('#optCancel'), 'the sheet');
+          await page.click('#optCancel');
+          assert(!(await page.isVisible('#sheet')), 'Cancel');
+          await page.click('#addBtn');
+          await page.keyboard.press('Escape');
+          assert(!(await page.isVisible('#sheet')), 'Esc');
+          await page.click('#addBtn');
+          await page.mouse.click(5, 5);
+          assert(!(await page.isVisible('#sheet')), 'the backdrop');
+          // Files: the file picker.
+          await page.click('#addBtn');
+          const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#optFiles')]);
+          assert(fc.isMultiple(), 'several files at once');
+          await fc.setFiles(f['color.mp4']);
+          await page.waitForFunction(() => document.body.dataset.state === 'open' && window.neofx.player.info, null, { timeout: 30000 });
+          // The first file opens in ASCII; the field stops.
+          const r = await page.evaluate(() => [window.neofx.settings.mode, document.getElementById('startScreen').hidden || getComputedStyle(document.getElementById('startScreen')).display === 'none']);
+          assert(r[0] === 'ascii' && r[1], `the first open: ${r}`);
+          await page.waitForTimeout(700); // (the fade)
+          const i1 = await snap();
+          await page.waitForTimeout(700);
+          assert(i1 === (await snap()), 'the field stopped');
+        }, { noFile: true, noKeepMode: true });
       }
     },
   },
   {
-    name: 'phone: tabs (one section group at a time), the bottom sheet (drag the handle), the ⋯ menu, 44 px touch targets, pinch zoom, fine slider steps',
+    name: 'phone: the preview, the transport, the panel (one sheet); the mode carousel (arrows, dots, swipe, [ ]); tabs (one group at a time, two rows); 44 px touch targets; pinch zoom; fine slider steps',
     timeout: 180000,
     async fn() {
       await withApp(PHONE, async (page) => {
         assert(await noOverflow(page), 'no horizontal scroll');
-        assert(await page.isVisible('#menuBtn') && !(await page.isVisible('#presetsBtn')), 'the ⋯ menu, no desktop buttons');
-        const order = await page.evaluate(() => ['preview', 'transport', 'inspectorBox'].map((id) => document.getElementById(id).getBoundingClientRect().top));
-        assert(order[0] < order[1] && order[1] < order[2], `preview, transport, sheet: ${order}`);
-        // Tabs.
+        const order = await page.evaluate(() => ['preview', 'transport', 'panel', 'bottomBar'].map((id) => document.getElementById(id).getBoundingClientRect().top));
+        assert(order[0] < order[1] && order[1] < order[2] && order[2] < order[3], `preview, transport, panel, bottom bar: ${order}`);
+        // The carousel: the arrows, the title, the dots.
+        assert((await S(page)).mode === 'timemap', 'the test opens in Time Map');
+        await page.click('#modeNext');
+        assert((await S(page)).mode === 'slitscan', 'the next arrow');
+        assert(await page.isDisabled('#modeNext'), 'no next after the last');
+        await page.keyboard.press('[');
+        assert((await S(page)).mode === 'timemap', '[');
+        // A swipe on the preview (a quick drag to the left: the next mode).
+        const pb = await page.locator('#preview').boundingBox();
+        await page.evaluate((b) => {
+          const el = document.getElementById('preview');
+          const ev = (type, x) => el.dispatchEvent(new PointerEvent(type, { pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: x, clientY: b.y + b.height / 2, bubbles: true }));
+          ev('pointerdown', b.x + b.width * 0.8);
+          ev('pointermove', b.x + b.width * 0.5);
+          ev('pointerup', b.x + b.width * 0.2);
+        }, pb);
+        assert((await S(page)).mode === 'slitscan', 'a swipe to the left: the next mode');
+        await page.click('#modePrev');
+        const dots = await page.evaluate(() => [...document.querySelectorAll('#modeDots i')].map((d) => d.classList.contains('on')));
+        assert(dots.join() === 'false,true,false', `the dots ${dots}`);
+        // Tabs: one group at a time; two rows of them on a phone.
         await page.click('.tabBar button[data-tab="mix"]');
         const vis = await page.evaluate(() => [...document.querySelectorAll('#inspector details')].filter((d) => d.offsetParent !== null).map((d) => d.dataset.name));
         assert(vis.join() === 'composite', `the Mix tab: ${vis}`);
         await page.click('.tabBar button[data-tab="map"]');
         const vis2 = await page.evaluate(() => [...document.querySelectorAll('#inspector details')].filter((d) => d.offsetParent !== null).map((d) => d.dataset.name));
         assert(vis2.includes('map') && !vis2.includes('composite'), `the Map tab: ${vis2}`);
+        const rows = await page.evaluate(() => new Set([...document.querySelectorAll('.tabBar button')].map((b) => Math.round(b.getBoundingClientRect().top))).size);
+        assert(rows === 2, `two rows of tabs: ${rows}`);
         // The transport: SVG icons (the media symbols are emoji on iOS).
-        const icons = await page.evaluate(() => [...document.querySelectorAll('#transport .controls button')].slice(0, 5).map((b) => !!b.querySelector('svg') && !b.textContent.trim()));
-        assert(icons.every(Boolean), `transport icons ${icons}`);
+        const icons = await page.evaluate(() => [...document.querySelectorAll('#transport .controls button')].filter((b) => b.offsetParent !== null && /^(first|prev|play|next|last)$/.test(b.dataset.act)).map((b) => !!b.querySelector('svg') && !b.textContent.trim()));
+        assert(icons.length >= 1 && icons.every(Boolean), `transport icons ${icons}`);
         // Touch targets.
-        const small = await page.evaluate(() => [...document.querySelectorAll('#topBar button, #transport button, .tabBar button')].filter((b) => b.offsetParent !== null && b.getBoundingClientRect().height < 44).map((b) => b.textContent));
+        const small = await page.evaluate(() => [...document.querySelectorAll('#bottomBar button, #transport button, .tabBar button, #modePrev, #modeNext')].filter((b) => b.offsetParent !== null && b.getBoundingClientRect().height < 44).map((b) => b.id || b.textContent));
         assert(!small.length, `buttons under 44 px: ${small}`);
-        // The sheet: drag the handle up.
-        const h0 = (await page.locator('#inspectorBox').boundingBox()).height;
-        const hb = await page.locator('#sheetHandle').boundingBox();
-        await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
-        await page.mouse.down();
-        await page.mouse.move(hb.x + hb.width / 2, 200, { steps: 4 });
-        await page.mouse.up();
-        const h1 = (await page.locator('#inspectorBox').boundingBox()).height;
-        assert(h1 > h0 + 150, `the sheet ${h0} -> ${h1}`);
-        // The ⋯ menu: Presets.
-        await page.click('#menuBtn');
-        await page.click('#menu button[data-act="presets"]');
-        const pv = await page.evaluate(() => [document.getElementById('inspector').dataset.tab, [...document.querySelectorAll('#inspector details')].filter((d) => d.offsetParent !== null).map((d) => d.dataset.name).join()]);
-        assert(pv[0] === 'presets' && pv[1] === 'presets', `the Presets tab: ${pv}`);
-        assert(await page.isVisible('#randomizeBtn') && await page.isVisible('#resetBtn') && await page.isVisible('.presetCard[data-preset="kaleido"]'), 'Randomize all, Reset, the looks in the tab');
         // Pinch zoom with two touch pointers.
+        await page.evaluate(() => window.scrollTo(0, 0));
         const z = await page.evaluate(() => {
           const area = document.getElementById('preview');
           const v = document.getElementById('view').getBoundingClientRect();
@@ -507,6 +522,7 @@ export const tests = [
           return [v.width, document.getElementById('view').getBoundingClientRect().width];
         });
         assert(z[1] > z[0] * 2.5, `pinch ${z[0]} -> ${z[1]}`);
+        assert((await S(page)).mode === 'timemap', 'a pinch is not a swipe');
         // Fine steps: a long press, then a drag moves the value at a tenth of the speed.
         await page.click('.tabBar button[data-tab="time"]');
         const fine = await page.evaluate(() => {
@@ -553,12 +569,15 @@ export const tests = [
           Object.defineProperty(Navigator.prototype, 'userAgent', { get: () => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15' });
         });
         // Open, then Cancel on the indicator.
-        let [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#dropArea')]);
+        await page.click('#addBtn');
+        assert(await page.isVisible('#optPhotos'), 'Photos on a touch screen');
+        let [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#optFiles')]);
         assert(await page.isVisible('#loading') && /Waiting for the video/.test(await page.textContent('#loadingText')) && await page.isVisible('#loadingCancel'), 'the wait shows with Cancel');
         await page.click('#loadingCancel');
         assert(!(await page.isVisible('#loading')), 'Cancel hides it');
         // Open, then a file: the indicator goes on to the open, then away.
-        [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#dropArea')]);
+        await page.click('#addBtn');
+        [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#optPhotos')]);
         assert(await page.isVisible('#loading'), 'the wait shows');
         await fc.setFiles(f['color.mp4']);
         await page.waitForFunction(() => document.body.dataset.state === 'open' && document.getElementById('loading').hidden && window.neofx.player.info, null, { timeout: 30000 });
@@ -646,8 +665,8 @@ export const tests = [
       await withApp(DESKTOP, async (page) => {
         await page.evaluate(() => window.neofx.change('timemap.maxDelay', 17));
         const before = await S(page);
-        await page.click('#menuBtn');
-        await page.click('#menu button[data-act="bench"]');
+        await page.click('.tabBar button[data-tab="presets"]');
+        await page.click('#inspector button[data-act="bench"]');
         await page.click('#benchRun');
         await page.waitForFunction(() => !document.getElementById('benchOut').hidden || /Error|cannot/i.test(document.getElementById('benchStep').textContent), null, { timeout: 200000 });
         const r = await page.evaluate(() => ({ text: document.getElementById('benchOut').value, b: window.neofx.lastBench }));
@@ -663,14 +682,14 @@ export const tests = [
     },
   },
   {
-    name: 'phone landscape (844 × 390): the preview on the left, the settings on the right',
+    name: 'phone landscape (844 × 390): the preview and the transport fill the window, the settings below (the page scrolls)',
     timeout: 120000,
     async fn() {
       await withApp({ width: 844, height: 390 }, async (page) => {
-        const r = await page.evaluate(() => ['preview', 'inspectorBox'].map((id) => document.getElementById(id).getBoundingClientRect()).map((b) => [b.left, b.right, b.top]));
-        assert(r[0][1] <= r[1][0] + 1 && r[1][2] < 60, `side by side ${JSON.stringify(r)}`);
+        const r = await page.evaluate(() => ['preview', 'transport', 'panel'].map((id) => document.getElementById(id).getBoundingClientRect()).map((b) => [b.top, b.bottom]));
+        assert(r[0][0] >= -1 && Math.abs(r[1][1] - 390) < 3 && r[2][0] >= r[1][1] - 1, `one sheet ${JSON.stringify(r)}`);
+        assert(r[0][1] - r[0][0] > 200, `the preview is tall: ${r[0][1] - r[0][0]}`);
         assert(await noOverflow(page), 'no horizontal scroll');
-        assert(!(await page.isVisible('#sheetHandle')), 'no sheet handle');
       });
     },
   },
@@ -739,11 +758,11 @@ export const tests = [
           return { busy, ok, current: P.current };
         });
         assert(!again.busy && again.ok && again.current === 2, `a failed render does not block the next seek: ${JSON.stringify(again)}`);
-        // 3. The start animations do not run while a video is open.
-        const snap = () => page.evaluate(() => Array.from(document.getElementById('demoTime').getContext('2d').getImageData(0, 0, 160, 90).data.filter((_, i) => i % 97 === 0)).join());
+        // 3. The start field does not run while a video is open.
+        const snap = () => page.evaluate(() => document.getElementById('idle').textContent);
         const d1 = await snap();
         await page.waitForTimeout(400);
-        assert(d1 === (await snap()), 'the start animations stopped');
+        assert(d1 === (await snap()), 'the start field stopped');
         // 4. Under the export dialog, the keyboard does not move the playhead.
         await page.evaluate(() => window.neofx.player.seek(3));
         await page.click('#exportBtn');
@@ -767,4 +786,47 @@ export const tests = [
       });
     },
   },
+  {
+    name: 'camera (a fake camera): record a few seconds with sound, Save (an MP4 with H.264 and AAC), Use opens it in the app',
+    timeout: 120000,
+    async fn() {
+      if (!chromium) return console.log('      (skipped: no Playwright)');
+      const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+      try {
+        const page = await browser.newPage({ viewport: DESKTOP });
+        const errors = [];
+        page.on('pageerror', (e) => errors.push(String(e)));
+        await page.goto(pathToFileURL(path.join(process.cwd(), 'dist', 'neofx-v0.1.0.html')).href);
+        await page.waitForFunction(() => window.neofx && window.neofx.player);
+        await page.click('#addBtn');
+        assert(await page.isVisible('#optCamera'), 'the Camera choice');
+        await page.click('#optCamera');
+        await page.waitForFunction(() => { const v = document.getElementById('camVideo'); return v.videoWidth > 0 && !v.paused; }, null, { timeout: 20000 });
+        if ((await page.getAttribute('#camSound', 'aria-pressed')) !== 'true') await page.click('#camSound');
+        await page.click('#camRec');
+        await page.waitForTimeout(2500);
+        await page.click('#camRec');
+        await page.waitForFunction(() => !document.getElementById('camDone').hidden, null, { timeout: 30000 });
+        const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#camSave')]);
+        assert(/^camera-\d{8}-\d{6}\.mp4$/.test(dl.suggestedFilename()), dl.suggestedFilename());
+        const file = path.join(OUT_DIR, 'ui_camera.mp4');
+        await dl.saveAs(file);
+        const probe = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_name,codec_type,duration', '-of', 'csv=p=0', file]).toString().trim().split('\n');
+        console.log(`      | ${probe.join(' | ')}`);
+        const v = probe.find((l) => /^h264,video/.test(l)), a = probe.find((l) => /^aac,audio/.test(l));
+        assert(v && a, `H.264 and AAC: ${probe}`);
+        const dur = Number(v.split(',')[2]);
+        assert(dur > 1.5 && dur < 4, `about 2.5 s: ${dur}`);
+        execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-f', 'null', '-']); // it decodes
+        // Use: the recording opens in the app (the first open: ASCII).
+        await page.click('#camUse');
+        await page.waitForFunction(() => document.body.dataset.state === 'open' && window.neofx.player.info && document.getElementById('camera').hidden, null, { timeout: 30000 });
+        const r = await page.evaluate(() => [window.neofx.player.info.width, window.neofx.player.frameCount, window.neofx.settings.mode]);
+        assert(r[0] > 0 && r[1] > 20 && r[2] === 'ascii', `opened ${r}`);
+        assert(!errors.length, errors.join('; '));
+      } finally {
+        await browser.close();
+      }
+    },
+},
 ];

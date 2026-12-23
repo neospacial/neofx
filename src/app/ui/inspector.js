@@ -34,8 +34,10 @@ export class Inspector {
   build(settings, limits) {
     const S = settings;
     const r = this.root;
-    const open = {};
-    for (const d of r.querySelectorAll('details[data-name]')) open[d.dataset.name] = d.open;
+    // The Preview resolution lives in the last tab: it goes back to its home over the rebuild.
+    const res = r.querySelector('label.res');
+    const home = document.getElementById('resHome');
+    if (res && home) home.append(res);
     r.textContent = '';
     this.rows = {};
     this.tiles = {};
@@ -45,12 +47,14 @@ export class Inspector {
       return row;
     };
     const on = (key) => (v) => this.app.change(key, v);
-    // The tab of each section in the narrow layout (plan §12.3).
-    const TABS = { a_presets: 'presets', a_style: 'map', a_grid: 'time', a_img: 'mix', a_glyph: 'mix', a_col: 'look', a_fx: 'look', presets: 'presets', mode: 'mode', map: 'map', adjust: 'map', anim: 'map', source: 'map', time: 'time', time2: 'time', warp: 'time', mosh: 'time', composite: 'mix', look: 'look' };
-    const sec = (name, title, def = true) => {
-      const d = section(title, open[name] ?? def);
+    // The tab of each section (plan neofx-plan-ui-rework.md §4.4). The sections of a tab are open.
+    const TABS = S.mode === 'slitscan'
+      ? { presets: 'presets', source: 'line', time2: 'time', warp: 'shape', mosh: 'mosh', composite: 'mix', look: 'mix', preview: 'mix' }
+      : { presets: 'presets', map: 'map', adjust: 'map', anim: 'map', time: 'time', mosh: 'mosh', composite: 'mix', look: 'look', preview: 'look' };
+    const sec = (name, title) => {
+      const d = section(title, true);
       d.dataset.name = name;
-      d.dataset.tab = TABS[name] || 'mode';
+      d.dataset.tab = TABS[name] || name.replace(/^a_/, '');
       // Randomize (plan §12.5): a lock keeps the section; the dice changes only it.
       if (RANDOM_SECTIONS.includes(name)) {
         const tools = document.createElement('span');
@@ -83,20 +87,19 @@ export class Inspector {
     // Presets (plan §12.5): Randomize all, Reset to defaults, the looks, Save and Load.
     if (this.app.presetPanel && S.mode !== 'ascii') this.app.presetPanel(sec('presets', 'Presets', false));
 
-    const mode = sec('mode', 'Mode');
-    add(mode, segmented({ key: 'mode', options: [['ascii', 'ASCII'], ['timemap', 'Time Map'], ['slitscan', 'Slit Scan']], value: S.mode, onChange: on('mode') }));
-
-    // ASCII (plan neofx-plan-ui-rework.md §4.4): the tabs of neoascii's controls, as sections here.
+    // ASCII (plan neofx-plan-ui-rework.md §4.4): neoascii's tabs.
     if (S.mode === 'ascii' && this.app.asciiTabs) {
       const tabs = this.app.asciiTabs();
       for (const tb of tabs) {
-        const d = sec(`a_${tb.id}`, tb.name.charAt(0) + tb.name.slice(1).toLowerCase(), tb.id === 'style');
+        const d = sec(`a_${tb.id}`, tb.name.charAt(0) + tb.name.slice(1).toLowerCase());
         const body = el('div', 'asciiBody');
         body.dataset.tabid = tb.id;
         d.append(body);
         this.app.asciiRender(body, tb.items);
       }
-      this.tabBar([['presets', 'Presets'], ['mode', 'Mode'], ['map', 'Style'], ['time', 'Grid'], ['mix', 'Glyph'], ['look', 'Colour']]);
+      const last = tabs[tabs.length - 1].id;
+      this.previewSection(sec, last);
+      this.tabBar(tabs.map((tb) => [tb.id, tb.name]));
       return;
     }
 
@@ -245,10 +248,21 @@ export class Inspector {
     if (S.mode === 'timemap') add(look, slider({ key: 'look.offset', label: 'Spatial offset', min: 0, max: 64, step: 0.5, value: L.offset, def: 0, unit: 'px', onChange: on('look.offset') }));
     if (S.mode === 'timemap' && L.offset > 0) add(look, slider({ key: 'look.offsetAngle', label: 'Offset angle', min: 0, max: 360, step: 1, value: L.offsetAngle, def: 0, unit: '°', onChange: on('look.offsetAngle') }));
 
-    this.tabBar([['presets', 'Presets'], ['mode', 'Mode'], ['map', S.mode === 'timemap' ? 'Map' : 'Source'], ['time', 'Time'], ['mix', 'Mix'], ['look', 'Look']]);
+    this.previewSection(sec);
+    this.tabBar(S.mode === 'slitscan'
+      ? [['presets', 'Presets'], ['line', 'Line'], ['time', 'Time'], ['shape', 'Shape'], ['mosh', 'Mosh'], ['mix', 'Mix']]
+      : [['presets', 'Presets'], ['map', 'Map'], ['time', 'Time'], ['mosh', 'Mosh'], ['mix', 'Mix'], ['look', 'Look']]);
   }
 
-  // The narrow layout: tabs for the sections (plan §12.3).
+  // The last tab: the Preview resolution (and the performance test).
+  previewSection(sec, tab) {
+    const d = sec('preview', 'Preview');
+    if (tab) d.dataset.tab = tab;
+    const res = document.querySelector('#resHome label.res');
+    if (res) d.append(res);
+  }
+
+  // The tabs at the bottom of the panel (plan neofx-plan-ui-rework.md §4.2).
   tabBar(list) {
     const tabs = document.createElement('div');
     tabs.className = 'tabBar';
@@ -260,9 +274,12 @@ export class Inspector {
       b.addEventListener('click', () => this.setTab(id));
       tabs.append(b);
     }
-    this.root.prepend(tabs);
-    // (A tab of another mode that this mode does not have: the Mode tab.)
-    this.setTab(list.some(([id]) => id === this.tab) ? this.tab : 'mode');
+    this.root.append(tabs);
+    // Two rows on a narrow window: as even as they can be (4 + 3 for 7).
+    this.root.style.setProperty('--n', String(list.length));
+    this.root.style.setProperty('--n2', String(Math.ceil(list.length / 2)));
+    // (A tab that this mode does not have: the second tab, the first after Presets.)
+    this.setTab(list.some(([id]) => id === this.tab) ? this.tab : list[Math.min(1, list.length - 1)][0]);
   }
 
   // Mosh (Time Map and Slit Scan): on / off, and the neomosh encoder look. kind: 'timemap' | 'slitscan'.
@@ -308,12 +325,8 @@ export class Inspector {
   // Show the Presets section (the Presets button): its tab, open, in view.
   showPresets() {
     this.setTab('presets');
-    const d = this.root.querySelector('details[data-name="presets"]');
-    if (!d) return;
-    d.open = true;
-    // The phone tab: from the top (the tab bar is sticky); else the section in view.
-    if (window.matchMedia && window.matchMedia('(max-width: 999px)').matches) this.root.scrollTop = 0;
-    else d.scrollIntoView({ block: 'start' });
+    const d = this.root.querySelector('details[data-tab="presets"]');
+    if (d) d.scrollIntoView({ block: 'start' });
   }
 
   // The narrow layout shows the sections of one tab.
@@ -324,10 +337,12 @@ export class Inspector {
       b.classList.toggle('on', b.dataset.tab === id);
       b.setAttribute('aria-selected', String(b.dataset.tab === id));
     }
-    // In a tab, the sections are open.
-    if (window.matchMedia && window.matchMedia('(max-width: 999px)').matches) {
-      for (const d of this.root.querySelectorAll(`details[data-tab="${id}"]`)) d.open = true;
+    for (const d of this.root.querySelectorAll('details[data-tab]')) {
+      const shown = d.dataset.tab === id;
+      d.classList.toggle('shown', shown);
+      if (shown) d.open = true;
     }
+    if (this.onTab) this.onTab(id);
   }
 
   // Draw map thumbnails: images = { id: Uint8Array luma (THUMB_W x THUMB_H) }.

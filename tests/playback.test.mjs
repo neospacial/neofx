@@ -54,6 +54,8 @@ export async function launch(viewport = { width: 1280, height: 800 }, query = ''
   page.on('console', (m) => (m.type() === 'error' || (m.type() === 'warning' && /WebGL: INVALID|GL_INVALID/.test(m.text()))) && errors.push(m.text()));
   await page.goto((base ? base + PAGES[0][1] : pathToFileURL(path.join(root, 'dist', PAGES[0][1])).href) + query);
   await page.waitForFunction(() => window.neofx && window.neofx.player);
+  // The first file of the page opens in ASCII mode; these tests keep the saved mode (Time Map).
+  await page.evaluate(() => (window.neofx.keepMode = true));
   await installReader(page);
   // These tests check the decode: the Original view (no effect).
   if (original) await page.evaluate(() => window.neofx.change('view', 'original'));

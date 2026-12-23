@@ -30,6 +30,8 @@ export class Timeline {
       P.loop = !P.loop;
       this.update();
     });
+    if (this.$('[data-act=in]')) on('[data-act=in]', () => this.setIn());
+    if (this.$('[data-act=out]')) on('[data-act=out]', () => this.setOut());
     // Scrub: pointer down and move on the strip.
     let drag = false;
     const scrub = (e) => {
@@ -61,12 +63,14 @@ export class Timeline {
     const P = this.player;
     P.inPoint = P.inPoint === P.current ? null : P.current;
     this.update();
+    if (this.onRange) this.onRange();
   }
 
   setOut() {
     const P = this.player;
     P.outPoint = P.outPoint === P.current ? null : P.current;
     this.update();
+    if (this.onRange) this.onRange();
   }
 
   // A new file: the thumbnails of the old one are closed (an ImageBitmap holds memory, on the GPU
@@ -76,6 +80,14 @@ export class Timeline {
     this.thumbs = [];
     this.thumbVersion = (this.thumbVersion || 0) + 1;
     this.update();
+  }
+
+  // The waveform of the sound (peaks 0..1 over `seconds`; the timeline is `total` seconds): the whole
+  // strip with no pictures, its foot under the pictures. null: none.
+  setPeaks(peaks, seconds = 0, total = 0) {
+    this.peaks = peaks && peaks.length ? { peaks, k: total > 0 && seconds > 0 ? seconds / total : 1 } : null;
+    this.thumbVersion = (this.thumbVersion || 0) + 1;
+    this.draw();
   }
 
   addThumb(i, index, bitmap) {
@@ -98,6 +110,10 @@ export class Timeline {
     }
     const E = this.els || (this.els = { loop: this.$('[data-act=loop]'), time: this.$('.time'), frame: this.$('.frame') });
     E.loop.classList.toggle('on', P.loop);
+    if (!E.inB) E.inB = this.$('[data-act=in]') || { classList: { toggle() {} } };
+    if (!E.outB) E.outB = this.$('[data-act=out]') || { classList: { toggle() {} } };
+    E.inB.classList.toggle('on', P.inPoint !== null);
+    E.outB.classList.toggle('on', P.outPoint !== null);
     E.time.textContent = info ? `${formatTime(info.times[t])} / ${formatTime(info.durationUs)}` : '00:00.00 / 00:00.00';
     E.frame.textContent = info ? `f ${t}` : 'f –';
     this.draw();
@@ -141,6 +157,23 @@ export class Timeline {
         const s = Math.max(tw / b.width, h / b.height);
         const sw = tw / s, sh = h / s;
         g.drawImage(b, (b.width - sw) / 2, (b.height - sh) / 2, sw, sh, i * tw, 0, Math.ceil(tw), h);
+      }
+      if (this.peaks) {
+        const { peaks, k } = this.peaks;
+        const pics = this.thumbs.some(Boolean);
+        const top = pics ? h * 0.6 : 0, hh = h - top, mid = pics ? h : top + hh / 2;
+        if (pics) {
+          g.fillStyle = 'rgba(0,0,0,.65)';
+          g.fillRect(0, top, w, hh);
+        }
+        g.fillStyle = '#fff';
+        // k: the sound's length over the timeline's (longer: cut at the end; shorter: it ends early).
+        const span = Math.max(1, w * k), cols = Math.min(w, Math.floor(span));
+        for (let x = 0; x < cols; x++) {
+          const v = peaks[Math.min(peaks.length - 1, Math.floor((x / span) * peaks.length))];
+          const a = Math.max(1, v * (pics ? hh * 0.95 : hh * 0.9));
+          g.fillRect(x, pics ? mid - a : mid - a / 2, 1, a);
+        }
       }
       this.cacheKey = key;
     }

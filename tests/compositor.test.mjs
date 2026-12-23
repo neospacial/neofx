@@ -220,6 +220,7 @@ export const tests = [
       await withApp(async (page) => {
         const q = (sel) => page.evaluate((s) => !!document.querySelector(s), sel);
         assert(!(await q('[data-key="composite.blend"]')), 'Replace: no blend mode');
+        await page.click('.tabBar button[data-tab="mix"]'); // (the composite is in the Mix tab)
         await page.click('[data-key="composite.mode"] button[data-value="blend"]');
         await page.waitForFunction(() => window.neofx.settings.composite.mode === 'blend');
         const n = await page.evaluate(() => document.querySelectorAll('[data-key="composite.blend"] option').length);
@@ -228,7 +229,7 @@ export const tests = [
         await page.selectOption('[data-key="composite.decay"] select', 'exp');
         await page.waitForFunction(() => window.neofx.settings.composite.blend === 'exclusion' && !!document.querySelector('[data-key="composite.decayLength"]'));
         assert((await page.textContent('[data-key="composite.decayLength"] label')) === 'Half-life', 'exp: Half-life');
-        await page.evaluate(() => { document.querySelector('details[data-name="look"]').open = true; });
+        await page.click('.tabBar button[data-tab="look"]');
         await page.click('[data-key="look.tint"] button[data-value="true"]');
         await page.waitForFunction(() => document.querySelectorAll('[data-key="look.tintColors"] input[type=color]').length === 2);
         await page.click('[data-key="look.tintColors"] button[aria-label="Add a colour"]');

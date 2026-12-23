@@ -44,9 +44,9 @@ export const tests = [
       if (!chromium) return console.log('      (skipped: no Playwright)');
       for (const vp of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
         await withPage(async (page) => {
-          const r = await page.evaluate(() => ({ v: window.neofx.version, p: window.neofx.platform, title: document.title, drop: !!document.getElementById('dropArea').offsetWidth }));
+          const r = await page.evaluate(() => ({ v: window.neofx.version, p: window.neofx.platform, title: document.title, drop: !!document.getElementById('addBtn').offsetWidth && !document.getElementById('startScreen').hidden }));
           assert(r.v === '0.1.0' && r.title === 'neofx 0.1.0', `version ${r.v}`);
-          assert(r.drop, 'the start screen shows the drop area');
+          assert(r.drop, 'the start screen shows the plus');
           if (r.p.ok) assert(r.p.gl.maxLayers >= 256 && r.p.gl.maxTexture >= 2048, `GL limits ${JSON.stringify(r.p.gl)}`);
           else console.log(`      (platform: ${r.p.fatal})`);
           const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);

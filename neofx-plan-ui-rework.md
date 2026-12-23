@@ -167,12 +167,14 @@ sound on/off, and a line saying exactly what file you will get. ASCII adds the f
 picture** (PNG).
 
 - **Video:** H.264 with the browser's encoder (WebCodecs), as now. No WebM.
-- **Sound:** the video's own track is copied as it is (no encoding, as now). A separate audio file
+- **Sound:** the video's own track is copied as it is when it is AAC (no encoding, as now); an Opus
+  track in an MP4 is decoded and encoded to AAC. A separate audio file
   that is AAC in MP4 / M4A is copied too. Any other audio (MP3, WAV, FLAC, OGG, …, and the ASCII
   audio-only case) is encoded to AAC. Never WebM, never Opus. A browser with no AAC encoder
   (WebCodecs `AudioEncoder`; Chrome on Linux has none) uses the app's own AAC encoder (§9.11). A replacement audio file shorter than the video just ends early (the
   rest is silent); a longer one is cut at the end of the video.
 - The export plays on the preview as it renders (neoascii), with the progress bar as the stop button.
+  *Not built in phase 3: the sheet shows the progress bar and Cancel, as before.*
 
 ## 7. Phases
 
@@ -182,6 +184,12 @@ picture** (PNG).
 2. **Sources**: video + audio together, replacement audio in Time Map / Slit Scan (preview + export).
 3. **New UI**: start screen + import sheet, main view layout, drawer panel, bottom tabs, carousel,
    transport row, bubble, keyboard; Time Map / Slit Scan controls moved into tabs.
+   *Built (phase 3):* the page markup and the metal CSS are new; the camera (`src/app/camera.js`), the
+   sheet, the carousel and the bubble (`src/app/ui/shell.js`), neoascii's field (`src/app/ui/idle.js`),
+   per-mode tabs at the bottom of the panel (`src/app/ui/inspector.js`). The first file of a page
+   opens in ASCII. The preview zooms with Ctrl + wheel or a pinch (a plain wheel scrolls the page).
+   The loading indicator covers the window while the start screen shows (the iOS picker wait).
+   On phones, buttons are 44 px; the transport drops frame step (keys still do it).
 4. **Cleanup**: remove the old top bar, inspector, view bar; README and plan; full suite + screenshots
    at phone, tablet, desktop.
 
