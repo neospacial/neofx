@@ -16,7 +16,6 @@
   --accent:#ffffff; --warn:#f5a524;
   --ease:cubic-bezier(.22,.61,.36,1);
   --vh:100vh;
-  --tr-h:58px; /* the transport row */
   --ar:.5625; /* the shape of the source (height / width), set by the page */
   --metal:repeating-linear-gradient(90deg,rgba(255,255,255,.05) 0 1px,rgba(255,255,255,0) 1px 3px),
     linear-gradient(180deg,#5c6168 0%,#44484e 7%,#4e535b 28%,#3c4046 68%,#2c2f34 100%);
@@ -177,7 +176,6 @@ body:not([data-mode="timemap"]) #viewBar [data-view="map"]{display:none}
 body.noVideo #viewBar{display:none}
 #muteBtn{min-width:40px;padding:0 8px;display:inline-flex;align-items:center;justify-content:center;flex:none}
 #zoomSlider{flex:0 0 96px;width:96px}
-@media (max-width:719px){#zoomSlider{flex-basis:78px;width:78px}}
 /* the bubble of the zoom: the whole picture, the part in view as a white window */
 #zoomNav{position:absolute;z-index:6;background:rgba(10,11,13,.42);border:1px solid rgba(255,255,255,.55);border-radius:10px;
   padding:0 6px 6px;box-shadow:0 6px 18px rgba(0,0,0,.45);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);touch-action:none;user-select:none;-webkit-user-select:none}
@@ -188,19 +186,20 @@ body.noVideo #viewBar{display:none}
 #zoomNav .thumb{position:absolute;inset:0;width:100%;height:100%;opacity:.85}
 #zoomNav .win{position:absolute;border:2px solid #fff;border-radius:3px;background:rgba(255,255,255,.18);box-shadow:0 0 0 9999px rgba(0,0,0,.28);pointer-events:none}
 #status.warn{color:var(--warn)}
-/* Tablets: the timeline gets its own row. */
+/* Tablets: the timeline gets its own row, on top. */
 @media (max-width:1023px){
   #transport .controls{flex-wrap:wrap;row-gap:8px}
   #transport .frame{margin-right:auto}
-  #transport .strip{order:10;flex:1 1 100%}
+  #transport .strip{order:-1;flex:1 1 100%}
 }
+/* Phones: the timeline on top; below it mute, play, loop, the time, zoom. No view switch. */
 @media (max-width:719px){
-  #transport .controls{flex-wrap:wrap;row-gap:8px}
-  #transport [data-act="prev"],#transport [data-act="next"],#transport .frame{display:none}
-  #transport .time{margin-right:auto}
-  #transport .strip{order:10;flex:1 1 100%}
-  #viewBar{order:11;flex:1 1 100%}
-  #viewBar button{flex:1 1 0}
+  #transport [data-act="prev"],#transport [data-act="next"],#transport .frame,#viewBar{display:none}
+  #muteBtn{order:1}
+  #transport [data-act="play"]{order:2}
+  #transport [data-act="loop"]{order:3}
+  #transport .time{order:4;margin-right:0;min-width:0}
+  #zoomSlider{order:5;flex:1 1 78px;width:auto;min-width:78px;margin-left:4px} /* (the rest of the row) */
 }
 
 /* ---------- the panel: neoascii's metal ---------- */
@@ -443,21 +442,8 @@ a.button{display:inline-flex;align-items:center;text-decoration:none}
 </div>
 
 <div id="app">
-  <main id="stage">
-    <section id="preview" aria-label="Preview">
-      <div id="splitLine" hidden><span></span></div>
-      <canvas id="view" hidden></canvas>
-      <canvas id="asciiView" hidden></canvas>
-      <div id="progress" hidden></div>
-      <div id="zoomNav" hidden aria-label="The part in view"><div class="grip" title="Move the bubble"></div><div class="pic"><div class="win"></div></div></div>
-      <div id="bubble" role="status" aria-live="polite" hidden></div>
-      <div id="loading" role="status" aria-live="polite" hidden><div class="spinner"></div><p id="loadingText"></p><div class="loadBar"><span></span></div><button type="button" id="loadingCancel" hidden>Cancel</button></div>
-      <div id="message" hidden></div>
-    </section>
-  </main>
-
-  <!-- The transport row (plan §4.2): play, the timeline, loop, the view, mute. -->
-  <footer id="transport">
+  <!-- The transport row (plan §4.2), above the preview: play, the timeline, loop, the view, mute, zoom. -->
+  <div id="transport">
     <div class="controls">
       <button type="button" data-act="first" aria-label="Go to start"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h2.5v14H4zM13 5v14L6.5 12zM20.5 5v14L14 12z"/></svg></button>
       <button type="button" data-act="prev" aria-label="Previous frame"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 5v14L6 12zM17 5h2.5v14H17z"/></svg></button>
@@ -477,7 +463,21 @@ a.button{display:inline-flex;align-items:center;text-decoration:none}
       <button id="muteBtn" type="button" aria-label="Mute" aria-pressed="false" title="Sound on (touch to mute)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M4 9h4l5-4v14l-5-4H4z"/><path class="on" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="off" d="M16.5 9.5l5 5M21.5 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
       <input id="zoomSlider" type="range" min="-100" max="100" step="1" value="0" aria-label="Zoom" title="Zoom 100 % (double click: 100 %)">
     </div>
-  </footer>
+  </div>
+
+  <main id="stage">
+    <section id="preview" aria-label="Preview">
+      <div id="splitLine" hidden><span></span></div>
+      <canvas id="view" hidden></canvas>
+      <canvas id="asciiView" hidden></canvas>
+      <div id="progress" hidden></div>
+      <div id="zoomNav" hidden aria-label="The part in view"><div class="grip" title="Move the bubble"></div><div class="pic"><div class="win"></div></div></div>
+      <div id="bubble" role="status" aria-live="polite" hidden></div>
+      <div id="loading" role="status" aria-live="polite" hidden><div class="spinner"></div><p id="loadingText"></p><div class="loadBar"><span></span></div><button type="button" id="loadingCancel" hidden>Cancel</button></div>
+      <div id="message" hidden></div>
+    </section>
+  </main>
+
 
   <!-- The settings (plan §4.3, §4.4): neoascii's metal; the modes side by side, the tabs at the bottom. -->
   <section id="panel" aria-label="Settings">
@@ -9778,11 +9778,6 @@ function initShell(app) {
     }, { passive: false });
   }
 
-  // The landscape preview is the window less the transport row (as tall as it is now).
-  new ResizeObserver(() => {
-    const h = $('transport').getBoundingClientRect().height;
-    if (h > 0) document.documentElement.style.setProperty('--tr-h', `${Math.ceil(h)}px`);
-  }).observe($('transport'));
 
   let bubbleTimer = 0;
   return {
@@ -16983,13 +16978,17 @@ async function openStill(file) {
   }
 }
 
-// A source is open: the shape of the preview; the first file of the page opens in ASCII mode
+// A source is open: the shape of the preview; the first file of the page opens in ASCII mode, in the
+// Result view
 // (plan neofx-plan-ui-rework.md §3; window.neofx.keepMode: the tests keep the saved mode).
 function opened(info) {
   shell.setAspect(info.width, info.height);
   if (zoom) zoom.reset();
-  if (firstOpen && !window.neofx.keepMode && settings.mode !== 'ascii') {
-    settings.mode = 'ascii';
+  if (firstOpen && !window.neofx.keepMode) {
+    if (settings.mode !== 'ascii') settings.mode = 'ascii';
+    // A fresh page starts in the Result view (a saved Original, Split or Map view is not kept).
+    settings.view = 'result';
+    viewChanged();
     saveLocal();
   }
   firstOpen = false;
@@ -18002,6 +18001,12 @@ async function start() {
     files: (list) => openFiles(list),
   });
   modeChanged();
+  // Phones have no view switch (the CSS hides it): the view is Result there, also when the window
+  // becomes narrow.
+  const phone = window.matchMedia('(max-width:719px)');
+  const phoneView = () => phone.matches && settings.view !== 'result' && setView('result');
+  phoneView();
+  phone.addEventListener('change', phoneView);
   // The preview follows the window (its height is set by the page: the window, or the source's shape).
   new ResizeObserver(() => {
     preview.fit();

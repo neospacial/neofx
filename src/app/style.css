@@ -6,7 +6,6 @@
   --accent:#ffffff; --warn:#f5a524;
   --ease:cubic-bezier(.22,.61,.36,1);
   --vh:100vh;
-  --tr-h:58px; /* the transport row */
   --ar:.5625; /* the shape of the source (height / width), set by the page */
   --metal:repeating-linear-gradient(90deg,rgba(255,255,255,.05) 0 1px,rgba(255,255,255,0) 1px 3px),
     linear-gradient(180deg,#5c6168 0%,#44484e 7%,#4e535b 28%,#3c4046 68%,#2c2f34 100%);
@@ -167,7 +166,6 @@ body:not([data-mode="timemap"]) #viewBar [data-view="map"]{display:none}
 body.noVideo #viewBar{display:none}
 #muteBtn{min-width:40px;padding:0 8px;display:inline-flex;align-items:center;justify-content:center;flex:none}
 #zoomSlider{flex:0 0 96px;width:96px}
-@media (max-width:719px){#zoomSlider{flex-basis:78px;width:78px}}
 /* the bubble of the zoom: the whole picture, the part in view as a white window */
 #zoomNav{position:absolute;z-index:6;background:rgba(10,11,13,.42);border:1px solid rgba(255,255,255,.55);border-radius:10px;
   padding:0 6px 6px;box-shadow:0 6px 18px rgba(0,0,0,.45);backdrop-filter:blur(2px);-webkit-backdrop-filter:blur(2px);touch-action:none;user-select:none;-webkit-user-select:none}
@@ -178,19 +176,20 @@ body.noVideo #viewBar{display:none}
 #zoomNav .thumb{position:absolute;inset:0;width:100%;height:100%;opacity:.85}
 #zoomNav .win{position:absolute;border:2px solid #fff;border-radius:3px;background:rgba(255,255,255,.18);box-shadow:0 0 0 9999px rgba(0,0,0,.28);pointer-events:none}
 #status.warn{color:var(--warn)}
-/* Tablets: the timeline gets its own row. */
+/* Tablets: the timeline gets its own row, on top. */
 @media (max-width:1023px){
   #transport .controls{flex-wrap:wrap;row-gap:8px}
   #transport .frame{margin-right:auto}
-  #transport .strip{order:10;flex:1 1 100%}
+  #transport .strip{order:-1;flex:1 1 100%}
 }
+/* Phones: the timeline on top; below it mute, play, loop, the time, zoom. No view switch. */
 @media (max-width:719px){
-  #transport .controls{flex-wrap:wrap;row-gap:8px}
-  #transport [data-act="prev"],#transport [data-act="next"],#transport .frame{display:none}
-  #transport .time{margin-right:auto}
-  #transport .strip{order:10;flex:1 1 100%}
-  #viewBar{order:11;flex:1 1 100%}
-  #viewBar button{flex:1 1 0}
+  #transport [data-act="prev"],#transport [data-act="next"],#transport .frame,#viewBar{display:none}
+  #muteBtn{order:1}
+  #transport [data-act="play"]{order:2}
+  #transport [data-act="loop"]{order:3}
+  #transport .time{order:4;margin-right:0;min-width:0}
+  #zoomSlider{order:5;flex:1 1 78px;width:auto;min-width:78px;margin-left:4px} /* (the rest of the row) */
 }
 
 /* ---------- the panel: neoascii's metal ---------- */

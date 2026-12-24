@@ -610,13 +610,17 @@ async function openStill(file) {
   }
 }
 
-// A source is open: the shape of the preview; the first file of the page opens in ASCII mode
+// A source is open: the shape of the preview; the first file of the page opens in ASCII mode, in the
+// Result view
 // (plan neofx-plan-ui-rework.md §3; window.neofx.keepMode: the tests keep the saved mode).
 function opened(info) {
   shell.setAspect(info.width, info.height);
   if (zoom) zoom.reset();
-  if (firstOpen && !window.neofx.keepMode && settings.mode !== 'ascii') {
-    settings.mode = 'ascii';
+  if (firstOpen && !window.neofx.keepMode) {
+    if (settings.mode !== 'ascii') settings.mode = 'ascii';
+    // A fresh page starts in the Result view (a saved Original, Split or Map view is not kept).
+    settings.view = 'result';
+    viewChanged();
     saveLocal();
   }
   firstOpen = false;
@@ -1629,6 +1633,12 @@ async function start() {
     files: (list) => openFiles(list),
   });
   modeChanged();
+  // Phones have no view switch (the CSS hides it): the view is Result there, also when the window
+  // becomes narrow.
+  const phone = window.matchMedia('(max-width:719px)');
+  const phoneView = () => phone.matches && settings.view !== 'result' && setView('result');
+  phoneView();
+  phone.addEventListener('change', phoneView);
   // The preview follows the window (its height is set by the page: the window, or the source's shape).
   new ResizeObserver(() => {
     preview.fit();

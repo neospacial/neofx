@@ -45,21 +45,8 @@
 </div>
 
 <div id="app">
-  <main id="stage">
-    <section id="preview" aria-label="Preview">
-      <div id="splitLine" hidden><span></span></div>
-      <canvas id="view" hidden></canvas>
-      <canvas id="asciiView" hidden></canvas>
-      <div id="progress" hidden></div>
-      <div id="zoomNav" hidden aria-label="The part in view"><div class="grip" title="Move the bubble"></div><div class="pic"><div class="win"></div></div></div>
-      <div id="bubble" role="status" aria-live="polite" hidden></div>
-      <div id="loading" role="status" aria-live="polite" hidden><div class="spinner"></div><p id="loadingText"></p><div class="loadBar"><span></span></div><button type="button" id="loadingCancel" hidden>Cancel</button></div>
-      <div id="message" hidden></div>
-    </section>
-  </main>
-
-  <!-- The transport row (plan §4.2): play, the timeline, loop, the view, mute. -->
-  <footer id="transport">
+  <!-- The transport row (plan §4.2), above the preview: play, the timeline, loop, the view, mute, zoom. -->
+  <div id="transport">
     <div class="controls">
       <button type="button" data-act="first" aria-label="Go to start"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h2.5v14H4zM13 5v14L6.5 12zM20.5 5v14L14 12z"/></svg></button>
       <button type="button" data-act="prev" aria-label="Previous frame"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 5v14L6 12zM17 5h2.5v14H17z"/></svg></button>
@@ -79,7 +66,21 @@
       <button id="muteBtn" type="button" aria-label="Mute" aria-pressed="false" title="Sound on (touch to mute)" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path class="spk" d="M4 9h4l5-4v14l-5-4H4z"/><path class="on" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="off" d="M16.5 9.5l5 5M21.5 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
       <input id="zoomSlider" type="range" min="-100" max="100" step="1" value="0" aria-label="Zoom" title="Zoom 100 % (double click: 100 %)">
     </div>
-  </footer>
+  </div>
+
+  <main id="stage">
+    <section id="preview" aria-label="Preview">
+      <div id="splitLine" hidden><span></span></div>
+      <canvas id="view" hidden></canvas>
+      <canvas id="asciiView" hidden></canvas>
+      <div id="progress" hidden></div>
+      <div id="zoomNav" hidden aria-label="The part in view"><div class="grip" title="Move the bubble"></div><div class="pic"><div class="win"></div></div></div>
+      <div id="bubble" role="status" aria-live="polite" hidden></div>
+      <div id="loading" role="status" aria-live="polite" hidden><div class="spinner"></div><p id="loadingText"></p><div class="loadBar"><span></span></div><button type="button" id="loadingCancel" hidden>Cancel</button></div>
+      <div id="message" hidden></div>
+    </section>
+  </main>
+
 
   <!-- The settings (plan §4.3, §4.4): neoascii's metal; the modes side by side, the tabs at the bottom. -->
   <section id="panel" aria-label="Settings">

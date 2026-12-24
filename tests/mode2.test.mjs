@@ -406,6 +406,9 @@ export const tests = [
     timeout: 120000,
     async fn() {
       await withMode2(async (page) => {
+        // (a window as tall as the transport and the 4:3 preview: the handles stay on the screen)
+        await page.setViewportSize({ width: 1280, height: 1100 });
+        await page.waitForTimeout(200);
         const box = async (sel) => page.locator(sel).boundingBox();
         const c = await box('#handles .hPoint');
         const canvas = await box('#view');

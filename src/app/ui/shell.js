@@ -98,11 +98,6 @@ export function initShell(app) {
     }, { passive: false });
   }
 
-  // The landscape preview is the window less the transport row (as tall as it is now).
-  new ResizeObserver(() => {
-    const h = $('transport').getBoundingClientRect().height;
-    if (h > 0) document.documentElement.style.setProperty('--tr-h', `${Math.ceil(h)}px`);
-  }).observe($('transport'));
 
   let bubbleTimer = 0;
   return {

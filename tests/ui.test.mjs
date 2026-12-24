@@ -136,7 +136,7 @@ export const tests = [
     },
   },
   {
-    name: 'desktop: the bottom bar, the preview the full width (its height from the video), the settings below it (the page scrolls), Split view, no zoom, no horizontal scroll',
+    name: 'desktop: the bottom bar, the transport above the preview (one row), the preview the full width (its height from the video), the settings below it (the page scrolls), Split view, no zoom, no horizontal scroll',
     timeout: 180000,
     async fn() {
       await withApp(DESKTOP, async (page) => {
@@ -147,7 +147,10 @@ export const tests = [
         const r = await page.evaluate(() => ({ pv: document.getElementById('preview').getBoundingClientRect().toJSON(), v: document.getElementById('view').getBoundingClientRect().toJSON(), tr: document.getElementById('transport').getBoundingClientRect().toJSON(), pa: document.getElementById('panel').getBoundingClientRect().toJSON(), w: innerWidth, sh: document.documentElement.scrollHeight, h: innerHeight }));
         assert(Math.abs(r.pv.width - r.w) < 1 && Math.abs(r.pv.height - r.w * 0.75) < 2, `the preview is the full width, 4:3 ${JSON.stringify(r.pv)}`);
         assert(Math.abs(r.v.width - r.pv.width) < 2 && Math.abs(r.v.height - r.pv.height) < 2, `the picture fills it ${JSON.stringify(r.v)}`);
-        assert(r.tr.top >= r.pv.bottom - 1 && r.pa.top >= r.tr.bottom - 1 && r.sh > r.h + 200, `the transport and settings below, the page scrolls ${JSON.stringify(r)}`);
+        assert(r.tr.top >= -1 && r.pv.top >= r.tr.bottom - 1 && r.pa.top >= r.pv.bottom - 1 && r.sh > r.h + 200, `the transport above the preview, the settings below, the page scrolls ${JSON.stringify(r)}`);
+        // Wide: one row (the timeline, the view switch and the zoom in it).
+        const row = await page.evaluate(() => ['#transport .strip', '#viewBar', '#zoomSlider', '[data-act=play]'].map((q) => Math.round(document.querySelector(q).getBoundingClientRect().top + document.querySelector(q).getBoundingClientRect().height / 2)));
+        assert(Math.max(...row) - Math.min(...row) < 4, `one row ${row}`);
         // The drawer is as tall as its controls (no scroll inside it); the tabs are at its end.
         const dr = await page.evaluate(() => {
           const p = document.getElementById('panel'), t = document.querySelector('.tabBar').getBoundingClientRect(), b = p.getBoundingClientRect();
@@ -450,11 +453,15 @@ export const tests = [
           await page.click('#addBtn');
           const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#optFiles')]);
           assert(fc.isMultiple(), 'several files at once');
+          await page.evaluate(() => (window.neofx.settings.view = 'split')); // (as if saved from an earlier visit)
           await fc.setFiles(f['color.mp4']);
           await page.waitForFunction(() => document.body.dataset.state === 'open' && window.neofx.player.info, null, { timeout: 30000 });
           // The first file opens in ASCII; the field stops.
           const r = await page.evaluate(() => [window.neofx.settings.mode, document.getElementById('startScreen').hidden || getComputedStyle(document.getElementById('startScreen')).display === 'none']);
           assert(r[0] === 'ascii' && r[1], `the first open: ${r}`);
+          // A fresh page starts in the Result view, whatever view was saved.
+          const v = await page.evaluate(() => [window.neofx.settings.view, document.querySelector('#viewBar button.on').dataset.view]);
+          assert(v[0] === 'result' && v[1] === 'result', `the first view on ${vp.width}: ${v}`);
           await page.waitForTimeout(700); // (the fade)
           const i1 = await snap();
           await page.waitForTimeout(700);
@@ -464,13 +471,27 @@ export const tests = [
     },
   },
   {
-    name: 'phone: the preview, the transport, the panel (one sheet); the mode carousel (arrows, dashes, a swipe on the selector, [ ]); tabs (one group at a time, two rows); 44 px touch targets; no pinch zoom; fine slider steps',
+    name: 'phone: the transport (the timeline on top; mute, play, loop, time, zoom; no view switch), the preview, the panel (one sheet); the mode carousel (arrows, dashes, a swipe on the selector, [ ]); tabs (one group at a time, two rows); 44 px touch targets; no pinch zoom; fine slider steps',
     timeout: 180000,
     async fn() {
       await withApp(PHONE, async (page) => {
         assert(await noOverflow(page), 'no horizontal scroll');
-        const order = await page.evaluate(() => ['preview', 'transport', 'panel', 'bottomBar'].map((id) => document.getElementById(id).getBoundingClientRect().top));
-        assert(order[0] < order[1] && order[1] < order[2] && order[2] < order[3], `preview, transport, panel, bottom bar: ${order}`);
+        const order = await page.evaluate(() => ['transport', 'preview', 'panel', 'bottomBar'].map((id) => document.getElementById(id).getBoundingClientRect().top));
+        assert(order[0] < order[1] && order[1] < order[2] && order[2] < order[3], `transport, preview, panel, bottom bar: ${order}`);
+        // The transport: the timeline on top; below it mute, play, loop, the time, zoom; no view switch.
+        const bar = await page.evaluate(() => ['#transport .strip', '#muteBtn', '[data-act=play]', '[data-act=loop]', '#transport .time', '#zoomSlider'].map((q) => { const b = document.querySelector(q).getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top + b.height / 2)]; }));
+        const second = bar.slice(1);
+        assert(bar[0][1] < second[0][1] - 20 && second.every((p) => Math.abs(p[1] - second[0][1]) < 4), `two rows ${JSON.stringify(bar)}`);
+        assert(second.every((p, i) => i === 0 || p[0] > second[i - 1][0]), `mute, play, loop, time, zoom ${JSON.stringify(second)}`);
+        const fill = await page.evaluate(() => { const t = document.querySelector('#transport .controls').getBoundingClientRect(), z = document.getElementById('zoomSlider').getBoundingClientRect(); return [Math.round(t.right - z.right), Math.round(z.width)]; });
+        assert(fill[0] <= 12 && fill[1] > 78, `the zoom slider fills the rest of the row ${fill}`);
+        assert(!(await page.isVisible('#viewBar')), 'no view switch on a phone');
+        // A wider window shows the switch; back at phone width the view goes back to Result.
+        await page.setViewportSize({ width: 800, height: 844 });
+        await page.click('#viewBar button[data-view="split"]');
+        await page.setViewportSize(PHONE);
+        await page.waitForTimeout(100);
+        assert((await page.evaluate(() => window.neofx.settings.view)) === 'result', 'a phone shows Result');
         // The carousel: the arrows, the title, the dots.
         assert((await S(page)).mode === 'timemap', 'the test opens in Time Map');
         await page.click('#modeNext');
@@ -685,12 +706,12 @@ export const tests = [
     },
   },
   {
-    name: 'phone landscape (844 × 390): the preview the full width (its height from the video), the transport and the settings below (the page scrolls)',
+    name: 'phone landscape (844 × 390): the transport above, the preview the full width (its height from the video), the settings below (the page scrolls)',
     timeout: 120000,
     async fn() {
       await withApp({ width: 844, height: 390 }, async (page) => {
         const r = await page.evaluate(() => ['preview', 'transport', 'panel'].map((id) => document.getElementById(id).getBoundingClientRect()).map((b) => [b.top, b.bottom]));
-        assert(r[0][0] >= -1 && r[1][0] >= r[0][1] - 1 && r[2][0] >= r[1][1] - 1, `one sheet ${JSON.stringify(r)}`);
+        assert(r[1][0] >= -1 && r[0][0] >= r[1][1] - 1 && r[2][0] >= r[0][1] - 1, `one sheet: the transport, the preview, the settings ${JSON.stringify(r)}`);
         assert(Math.abs(r[0][1] - r[0][0] - 844 * 0.75) < 2, `the preview is 4:3 of the width: ${r[0][1] - r[0][0]}`);
         assert(await noOverflow(page), 'no horizontal scroll');
       });
