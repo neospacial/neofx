@@ -1,6 +1,6 @@
 # neofx — Sub-modes: Echo, Motion smear, Difference, RGB time split, Sound, more maps (plan, draft 1)
 
-Status: **agreed** (answers in §10). Built: the panel changes, Echo, Difference, RGB time split (Time Map and Slit Scan).
+Status: **agreed** (answers in §10). Built: the panel changes, Echo, Difference, RGB time split (Time Map and Slit Scan), the 10 new maps.
 
 ## 1. Goal
 

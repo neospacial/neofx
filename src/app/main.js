@@ -1207,7 +1207,7 @@ async function presetThumb(p) {
   const ctx = c.getContext('2d');
   // Maps of the frames (Motion, Video luminance) have no picture without them: an icon (a disc and
   // its trail) for those.
-  const iconMap = ['motion', 'self'].includes(s.map.type);
+  const iconMap = ['motion', 'self', 'edges'].includes(s.map.type);
   if (s.mode === 'timemap' && s.map.source === 'builtin' && !iconMap) {
     try {
       const r = await gpu.call({ cmd: 'thumbs', maps: [s.map], t: Math.max(0, player.vcur), width: 160, height: 90 });

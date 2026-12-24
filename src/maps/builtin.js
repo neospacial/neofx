@@ -24,8 +24,18 @@ export const MAPS = [
   { id: 'blocks', name: 'Random blocks', params: [['bw', 'Block width', 1, 256, 1, 32, 'px'], ['bh', 'Block height', 1, 256, 1, 32, 'px'], SEED] },
   { id: 'rows', name: 'Random rows', params: [['size', 'Size', 1, 256, 1, 16, 'px'], ['direction', 'Columns', 0, 1, 1, 0], SEED] },
   { id: 'bayer', name: 'Bayer dither', params: [['matrix', 'Matrix (2^n)', 1, 3, 1, 2], ['base', 'Base value', 0, 1, 0.01, 0.5]] },
+  { id: 'hexagons', name: 'Hexagons', params: [['scale', 'Scale', 1, 64, 0.1, 6], SEED, ['fill', 'Centre fill', 0, 1, 1, 0]] },
+  { id: 'triangles', name: 'Triangles', params: [['scale', 'Scale', 1, 64, 0.1, 6], SEED] },
+  { id: 'bricks', name: 'Bricks', params: [['bw', 'Brick width', 4, 512, 1, 96, 'px'], ['bh', 'Brick height', 2, 256, 1, 40, 'px'], ['mortar', 'Mortar', 0, 0.5, 0.01, 0.08, ''], SEED] },
+  { id: 'zigzag', name: 'Zigzag', params: [['count', 'Count', 1, 64, 1, 6], ['angle', 'Angle', 0, 360, 1, 0, '°'], ['sharpness', 'Sharpness', 0, 1, 0.01, 1, '']] },
+  { id: 'star', name: 'Star / flower', params: [...C, ['points', 'Points', 2, 24, 1, 6], ['depth', 'Depth', 0, 1, 0.01, 0.4, ''], ['rotation', 'Rotation', 0, 360, 1, 0, '°'], ['size', 'Size', 0.05, 2, 0.01, 0.6]] },
+  { id: 'polar', name: 'Polar grid', params: [...C, ['rings', 'Rings', 1, 32, 1, 6], ['spokes', 'Spokes', 1, 48, 1, 12]] },
+  { id: 'plasma', name: 'Plasma', params: [['scale', 'Scale', 0.2, 16, 0.1, 2], ['complexity', 'Complexity', 1, 6, 1, 4], SEED] },
+  { id: 'warp', name: 'Warped noise', params: [['scale', 'Scale', 0.5, 32, 0.1, 3], ['warp', 'Warp', 0, 8, 0.1, 3], SEED] },
+  { id: 'truchet', name: 'Truchet', params: [['cells', 'Cells', 1, 64, 1, 10], SEED] },
   { id: 'self', name: 'Video luminance', params: [] },
   { id: 'motion', name: 'Motion', params: [['gain', 'Gain', 0.5, 20, 0.1, 4], ['frames', 'Smooth (frames)', 1, 8, 1, 2]] },
+  { id: 'edges', name: 'Video edges', params: [['strength', 'Strength', 0.5, 20, 0.1, 4], ['radius', 'Radius', 1, 8, 0.5, 1.5, 'px']] },
 ];
 
 export const MAP_INDEX = Object.fromEntries(MAPS.map((m, i) => [m.id, i]));
@@ -44,7 +54,7 @@ export function paramArray(id, params) {
 // The map needs a new render for each frame (it changes with t).
 export function isDynamic(map) {
   const a = map.anim;
-  return map.source === 'video' || (map.source === 'builtin' && ['self', 'motion'].includes(map.type))
+  return map.source === 'video' || (map.source === 'builtin' && ['self', 'motion', 'edges'].includes(map.type))
     || (map.source === 'builtin' && !!(a.phaseSpeed || a.rotSpeed || a.pulseAmount || a.seedEvery));
 }
 

@@ -177,8 +177,74 @@ float builtin(vec2 P) {
     float size = float(1 << (2 * n));
     return u_k[1] > (float(b) + 0.5) / size ? 1.0 : 0.0;
   }
-  if (u_type == 18) return lumaAt(u_t, P / R); // self: the luma of frame t
-  if (u_type == 19) { // motion: gain, frames
+  if (u_type == 18) { // hexagons: scale, seed, fill (0 random, 1 centre distance)
+    vec2 p = h * u_k[0] + vec2(u_phase, 0.0);
+    const vec2 s = vec2(1.0, 1.7320508);
+    vec4 hc = floor(vec4(p, p - vec2(0.5, 1.0)) / s.xyxy) + 0.5;
+    vec4 hh = vec4(p - hc.xy * s, p - (hc.zw + 0.5) * s);
+    bool a = dot(hh.xy, hh.xy) < dot(hh.zw, hh.zw);
+    vec2 loc = a ? hh.xy : hh.zw, id = a ? hc.xy : hc.zw + 0.5;
+    return u_k[2] > 0.5 ? clamp(length(loc) / 0.57735, 0.0, 1.0) : rnd(id * 2.0, u_k[1] + u_seed);
+  }
+  if (u_type == 19) { // triangles: scale, seed
+    vec2 p = h * u_k[0] + vec2(u_phase, 0.0);
+    float y = p.y / 0.8660254;
+    vec2 g = vec2(p.x - 0.5 * y, y);
+    vec2 c = floor(g), f = g - c;
+    float up = f.x + f.y > 1.0 ? 1.0 : 0.0;
+    return rnd(vec2(c.x * 2.0 + up, c.y), u_k[1] + u_seed);
+  }
+  if (u_type == 20) { // bricks: width, height (px), mortar, seed (the mortar is 0)
+    float row = floor(P.y / u_k[1]);
+    float x = P.x / u_k[0] + 0.5 * mod(row, 2.0) + u_phase;
+    vec2 f = vec2(fract(x), fract(P.y / u_k[1]));
+    float e = min(min(f.x, 1.0 - f.x) * u_k[0], min(f.y, 1.0 - f.y) * u_k[1]);
+    if (e < u_k[2] * 0.5 * min(u_k[0], u_k[1])) return 0.0;
+    return 0.15 + 0.85 * rnd(vec2(floor(x), row), u_k[3] + u_seed);
+  }
+  if (u_type == 21) { // zigzag: count, angle, sharpness
+    vec2 d = dir(u_k[1]);
+    float a = dot(h, d) * u_k[0], b = fract(dot(h, vec2(-d.y, d.x)) * u_k[0]);
+    float w = mix(0.5 - 0.5 * cos(2.0 * PI * b), 1.0 - abs(2.0 * b - 1.0), u_k[2]);
+    return fract(a + 0.5 * w - u_phase);
+  }
+  if (u_type == 22) { // star: x, y, points, depth, rotation, size
+    float an = atan(q.y, q.x) - radians(u_k[4]);
+    return ramp(length(q) / (u_k[5] * (1.0 + u_k[3] * cos(u_k[2] * an)) / (1.0 + u_k[3])));
+  }
+  if (u_type == 23) { // polar grid: x, y, rings, spokes
+    float s = sin(2.0 * PI * (length(q) * u_k[2] - u_phase)) * sin(u_k[3] * atan(q.y, q.x) * 0.5);
+    return step(0.0, s);
+  }
+  if (u_type == 24) { // plasma: scale, complexity, seed
+    vec2 p = h * u_k[0];
+    float s = 0.0, n = 0.0, sd = u_k[2] + u_seed;
+    for (int i = 0; i < 6; i++) {
+      if (float(i) >= u_k[1]) break;
+      vec2 r = rnd2(vec2(float(i), 3.0), sd);
+      float f = 2.0 + 4.0 * r.x;
+      if (i % 2 == 0) s += sin(dot(p, dir(r.y * 360.0)) * f + 2.0 * PI * (u_phase + r.x));
+      else s += sin(length(p - r * vec2(R.x / R.y, 1.0) * u_k[0]) * f - 2.0 * PI * (u_phase + r.y));
+      n += 1.0;
+    }
+    return 0.5 + 0.5 * s / max(n, 1.0);
+  }
+  if (u_type == 25) { // warped noise: scale, warp, seed
+    vec2 p = h * u_k[0];
+    float sd = u_k[2] + u_seed;
+    vec2 w = vec2(vnoise(p, sd) + 0.5 * vnoise(2.0 * p, sd + 11.0), vnoise(p + 5.2, sd + 23.0) + 0.5 * vnoise(2.0 * p + 5.2, sd + 37.0)) / 1.5;
+    vec2 p2 = p + u_k[1] * (w - 0.5) + vec2(u_phase, 0.0);
+    return (vnoise(p2, sd + 53.0) + 0.5 * vnoise(2.0 * p2, sd + 71.0) + 0.25 * vnoise(4.0 * p2, sd + 89.0)) / 1.75;
+  }
+  if (u_type == 26) { // truchet: cells, seed (quarter circles: bright curves)
+    vec2 c = h * u_k[0] + vec2(u_phase, 0.0);
+    vec2 cell = floor(c), f = c - cell;
+    if (rnd(cell, u_k[1] + u_seed) > 0.5) f.x = 1.0 - f.x;
+    float d = min(abs(length(f) - 0.5), abs(length(f - 1.0) - 0.5));
+    return clamp(1.0 - 2.0 * d, 0.0, 1.0);
+  }
+  if (u_type == 27) return lumaAt(u_t, P / R); // self: the luma of frame t
+  if (u_type == 28) { // motion: gain, frames
     float s = 0.0;
     int K = int(u_k[1] + 0.5);
     for (int k = 0; k < 8; k++) {
@@ -187,6 +253,14 @@ float builtin(vec2 P) {
       s += abs(lumaAt(u_t - k, P / R) - lumaAt(u_t - k - 1, P / R));
     }
     return clamp(s / float(K) * u_k[0], 0.0, 1.0);
+  }
+  if (u_type == 29) { // edges: strength, radius (Sobel on the luma of frame t)
+    vec2 e = u_k[1] / R, c = P / R;
+    float tl = lumaAt(u_t, c + vec2(-e.x, -e.y)), tm = lumaAt(u_t, c + vec2(0.0, -e.y)), tr = lumaAt(u_t, c + vec2(e.x, -e.y));
+    float ml = lumaAt(u_t, c + vec2(-e.x, 0.0)), mr = lumaAt(u_t, c + vec2(e.x, 0.0));
+    float bl = lumaAt(u_t, c + vec2(-e.x, e.y)), bm = lumaAt(u_t, c + vec2(0.0, e.y)), br = lumaAt(u_t, c + vec2(e.x, e.y));
+    float gx = tr + 2.0 * mr + br - tl - 2.0 * ml - bl, gy = bl + 2.0 * bm + br - tl - 2.0 * tm - tr;
+    return clamp(length(vec2(gx, gy)) * 0.25 * u_k[0], 0.0, 1.0);
   }
   return 0.0;
 }

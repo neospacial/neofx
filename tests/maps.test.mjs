@@ -97,7 +97,7 @@ export const tests = [
     name: 'map specs, curves, video map frames (Node)',
     fn() {
       const P = defaultParams();
-      assert(MAPS.length === 20 && Object.keys(P).length === 20, 'all §7.3 maps are listed');
+      assert(MAPS.length === 30 && Object.keys(P).length === 30, 'all §7.3 maps (and the 10 of neofx-plan-submodes.md §7) are listed');
       assert(P.linear.angle === 90 && paramArray('fbm', P.fbm).length === 4, 'defaults');
       for (const [k, pts] of Object.entries(CURVE_PRESETS)) {
         const t = curveTable(pts);
@@ -147,7 +147,7 @@ export const tests = [
             compare(`${id} ${JSON.stringify(p)}`, got, (x, y) => mapRef(m, 40, x, y, W, H));
           }
         }
-        for (const id of ['fbm', 'ridged', 'worley', 'voronoi', 'blocks', 'rows']) {
+        for (const id of ['fbm', 'ridged', 'worley', 'voronoi', 'blocks', 'rows', 'hexagons', 'triangles', 'bricks', 'plasma', 'warp', 'truchet']) {
           const m = base();
           m.type = id;
           const a = await mapView(page, mapValues(m));
@@ -159,6 +159,19 @@ export const tests = [
           const diff = a.reduce((x, v, i) => x + Math.abs(v - b[i]), 0) / a.length / 255;
           assert(diff > 0.05, `${id}: the seed changes the map (${diff.toFixed(3)})`);
         }
+        // The patterns with no seed (neofx-plan-submodes.md §7): deterministic, values across the range.
+        for (const id of ['zigzag', 'star', 'polar']) {
+          const m = base();
+          m.type = id;
+          const a = await mapView(page, mapValues(m));
+          const again = await mapView(page, { 'map.params.linear.angle': 92 });
+          assert(a.every((v, i) => v === again[i]), `${id}: deterministic`);
+          const s = stats(a);
+          assert(s.std > 0.1 && Math.min(...a) < 30 && Math.max(...a) > 225, `${id}: mean ${s.mean.toFixed(2)}, std ${s.std.toFixed(3)}`);
+        }
+        // Bricks: the mortar is 0; inside a brick one value.
+        const br = await mapView(page, { 'map.type': 'bricks', 'map.params.bricks.bw': 80, 'map.params.bricks.bh': 40, 'map.params.bricks.mortar': 0.1 });
+        assert(br[0] === 0 && br[20 * W + 40] > 0 && br[20 * W + 40] === br[22 * W + 30], 'bricks: mortar 0, a brick one value');
         // Blocks and rows: constant inside each block / row.
         const blocks = await mapView(page, { 'map.type': 'blocks', 'map.params.blocks.bw': 40, 'map.params.blocks.bh': 30 });
         for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) assert(blocks[y * W + x] === blocks[Math.floor(y / 30) * 30 * W + Math.floor(x / 40) * 40], `blocks: pixel ${x},${y}`);
@@ -184,6 +197,14 @@ export const tests = [
           const want = bit(61, cx, cy) !== bit(60, cx, cy) ? 255 : 0;
           assert(Math.abs(v - want) < 16, `motion: block ${cx},${cy} = ${v}, want ${want}`);
         }
+        // Video edges: 0 inside a block of one value, high on the edge between blocks that differ.
+        const ed = await mapView(page, { 'map.type': 'edges', 'map.params.edges.strength': 4, 'map.params.edges.radius': 1 }, 50);
+        let edges = 0, inside = 0;
+        for (let cy = 0; cy < 30; cy++) for (let cx = 1; cx < 40; cx++) {
+          assert(ed[(cy * 8 + 4) * W + cx * 8 + 4] < 12, `edges: inside block ${cx},${cy}`);
+          if (bit(50, cx, cy) !== bit(50, cx - 1, cy)) { edges++; if (ed[(cy * 8 + 4) * W + cx * 8] > 128) inside++; }
+        }
+        assert(edges > 50 && inside > edges * 0.9, `edges: ${inside} of ${edges} block edges`);
         // The effect uses the map: Time Map with the self map (blend off). Black pixels of frame t
         // have delay 0 (they show frame t: black); white pixels show frame t − 30.
         const fx = await page.evaluate(async () => {
@@ -349,14 +370,14 @@ export const tests = [
           window.neofx.updateThumbs();
         });
         // Wait until the thumbnails are drawn (a real failure still times out here).
-        await page.waitForFunction(() => [...document.querySelectorAll('.mapTile canvas')].filter((c) => c.getContext('2d').getImageData(0, 0, 72, 40).data.some((v, i) => i % 4 === 0 && v > 0)).length >= 20, null, { timeout: 15000 });
+        await page.waitForFunction(() => [...document.querySelectorAll('.mapTile canvas')].filter((c) => c.getContext('2d').getImageData(0, 0, 72, 40).data.some((v, i) => i % 4 === 0 && v > 0)).length >= 30, null, { timeout: 15000 });
         const r = await page.evaluate(() => {
           const tiles = [...document.querySelectorAll('.mapTile')];
           const lin = document.querySelector('.mapTile[data-map="linear"] canvas').getContext('2d').getImageData(0, 0, 72, 40).data;
           return { n: tiles.length, disabled: tiles.filter((t) => t.disabled).map((t) => t.dataset.map), drawn: tiles.filter((t) => !t.disabled && t.querySelector('canvas').getContext('2d').getImageData(0, 0, 72, 40).data.some((v, i) => i % 4 === 0 && v > 0)).length, lin: [lin[0], lin[(39 * 72) * 4]] };
         });
-        assert(r.n === 20 && r.disabled.length === 0, `tiles ${r.n}, disabled ${r.disabled}`);
-        assert(r.drawn >= 20, `${r.drawn} thumbnails drawn`);
+        assert(r.n === 30 && r.disabled.length === 0, `tiles ${r.n}, disabled ${r.disabled}`);
+        assert(r.drawn >= 30, `${r.drawn} thumbnails drawn`);
         assert(r.lin[0] < 10 && r.lin[1] > 245, `linear thumbnail: top ${r.lin[0]}, bottom ${r.lin[1]}`);
         await page.click('.mapTile[data-map="spiral"]');
         await page.waitForFunction(() => window.neofx.settings.map.type === 'spiral' && document.querySelector('.mapTile.on').dataset.map === 'spiral');
