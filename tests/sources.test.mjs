@@ -95,7 +95,7 @@ export const tests = [
           N.change('mode', 'timemap');
           const mode = N.settings.mode, msg = document.getElementById('bubble').textContent;
           const ok = N.ascii.styles().filter((s) => s.ok).map((s) => s.id);
-          return { mode, msg, ok, n: N.player.frameCount, view: !document.getElementById('asciiView').hidden };
+          return { mode, msg, ok, n: N.player.frameCount, view: !document.getElementById('view').hidden };
         });
         console.log(`      | mode ${r.mode} ("${r.msg}"), ${r.ok.length} styles, ${r.n} frames`);
         assert(r.mode === 'ascii' && /Add a video/.test(r.msg), 'no Time Map without a video');

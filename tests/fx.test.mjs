@@ -197,6 +197,48 @@ export const tests = [
     },
   },
   {
+    name: 'ASCII in the engine: Echo and Motion smear on ASCII (a seek = playing in order), Difference stays off; the FX tab has Echo and Smear',
+    timeout: 180000,
+    async fn() {
+      if (!ok()) return;
+      await withVideo('color.mp4', async (page) => {
+        const r = await page.evaluate(async () => {
+          const N = window.neofx;
+          await window.__set({ mode: 'ascii', 'diff.on': true });
+          await N.player.seek(40);
+          const plain = await window.__px(); // (Difference on: not in ASCII)
+          await window.__set({ 'diff.on': false });
+          const plain2 = await window.__px();
+          await window.__set({ 'echo.on': true, 'echo.blend': 'mix', 'echo.amount': 0.7, 'echo.zoom': 1.05 });
+          for (let t = 25; t <= 40; t++) await N.player.seek(t);
+          const inOrder = await window.__px();
+          await N.player.seek(3);
+          await N.player.seek(40);
+          const seek = await window.__px();
+          await window.__set({ 'echo.on': false, 'smear.on': true, 'smear.amount': 0.85, 'smear.length': 3 });
+          const n = N.player.frameCount;
+          await new Promise((res) => { const k = async () => ((await N.gpu.call({ cmd: 'moshStatus' })).count >= n ? res() : setTimeout(k, 200)); setTimeout(k, 300); });
+          await N.player.seek(40);
+          const smear = await window.__px();
+          await N.player.seek(41);
+          const smear41 = await window.__px();
+          let moved = 0, echoed = 0;
+          for (let i = 0; i < plain2.length; i++) {
+            if (Math.abs(plain2[i] - inOrder[i]) > 8) echoed++;
+            if (Math.abs(plain2[i] - smear[i]) > 8) moved++;
+          }
+          N.change('smear.on', true);
+          const fx = [...document.querySelectorAll('details[data-tab="fx"]')].map((d) => d.dataset.name);
+          return { diffOff: window.__maxDiff(plain, plain2), echoed: echoed / plain2.length, seek: window.__maxDiff(inOrder, seek), moved: moved / plain2.length, fx, smear41: window.__maxDiff(smear, smear41) };
+        });
+        assert(r.diffOff === 0, `Difference is not in ASCII: ${r.diffOff}`);
+        assert(r.echoed > 0.02 && r.seek <= 1, `Echo on ASCII, seek = in order: ${JSON.stringify(r)}`);
+        assert(r.moved > 0.01, `Smear on ASCII: ${r.moved}`);
+        assert(r.fx.includes('echo') && r.fx.includes('smear') && !r.fx.includes('diff'), `the FX tab: ${r.fx}`);
+      });
+    },
+  },
+  {
     name: 'Sound links: a link moves its slider with the sound (a test tone), per frame; the same frame the same picture after other playback; no sound: no change',
     timeout: 180000,
     async fn() {

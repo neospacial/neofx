@@ -1,7 +1,10 @@
 // The neoascii v1.2.3 engine (Core, the tables, Grid, Ink, Atlas, GLPaint, Compose, Path, World, the
 // styles, Asciify, Combos, Shared), copied as it is from tests/ref/neoascii-v1.2.3.html (lines
 // 905 – 5267). Change it there first; keep this file a copy (plan neofx-plan-ui-rework.md §2).
-// The only change: the module exports at the end.
+// The changes (neofx): the module exports at the end; canvases from newCanvas() (an OffscreenCanvas in
+// a worker: the engine runs ASCII in the GPU worker); GLPaint.setOutput(fb): the framebuffer that the
+// last pass draws to (null: the canvas), so the engine can draw ASCII into its own targets.
+var newCanvas = function () { return typeof document !== "undefined" ? document.createElement("canvas") : new OffscreenCanvas(1, 1); };
 /*<CORE>*/
 var Core = (function () {
 
@@ -1025,7 +1028,7 @@ var Atlas = (function () {
 
   function make() {
     if (cv) return;
-    cv = document.createElement("canvas");
+    cv = newCanvas();
     cx = cv.getContext("2d");
   }
 
@@ -1056,7 +1059,7 @@ var Atlas = (function () {
     var list = splitEmoji(set);
     if (list.length < 1) list = splitEmoji(EMOJI_SETS.mixed.s);
     if (!emoCv) {
-      emoCv = document.createElement("canvas");
+      emoCv = newCanvas();
       emoCv.width = emoCv.height = 40;
       emoCx = emoCv.getContext("2d", { willReadFrequently: true });
     }
@@ -1574,7 +1577,8 @@ var GLPaint = (function () {
       }
 
       /* pass 2: everything else, straight to the screen */
-      target(null, w, h);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, outFb); /* (neofx: or the engine's target) */
+      gl.viewport(0, 0, w, h);
       gl.useProgram(pMix.p);
       gl.uniform2f(pMix.u.uSize, w, h);
       gl.uniform2f(pMix.u.uGrid, cols, rows);
@@ -1627,6 +1631,8 @@ var GLPaint = (function () {
   /* One painter for each canvas. A context is not cheap to make and
      a browser only allows a handful at once, so they are kept. */
   var made = [];
+  var outFb = null; /* (neofx) */
+  function setOutput(fb) { outFb = fb || null; }
   function forCanvas(cv) {
     for (var i = 0; i < made.length; i++) if (made[i].cv === cv) return made[i].p;
     var p = null;
@@ -1644,7 +1650,7 @@ var GLPaint = (function () {
     }
   }
 
-  return { forCanvas: forCanvas, drop: drop };
+  return { forCanvas: forCanvas, drop: drop, setOutput: setOutput };
 })();
 /*<COMPOSE>*/
 /* ============================================================
@@ -1679,7 +1685,7 @@ var Compose = (function () {
   var inkImg = null;
   var edgeX = null, edgeY = null;
 
-  function mk() { return document.createElement("canvas"); }
+  function mk() { return newCanvas(); }
   function need() {
     if (mask) return;
     mask = mk(); xc = mask.getContext("2d");
@@ -3494,7 +3500,7 @@ var Asciify = (function () {
 
   function need() {
     if (samp) return;
-    samp = document.createElement("canvas");
+    samp = newCanvas();
     sc = samp.getContext("2d", { willReadFrequently: true });
   }
   function setSource(node) {

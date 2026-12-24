@@ -34,6 +34,7 @@ import { Slit } from './slit.js';
 import { MoshFx, PREROLL } from './moshfx.js';
 import { Post, postOn } from './post.js';
 import { Sound, soundMax } from './sound.js';
+import { AsciiDraw } from './asciifx.js';
 
 const QUAD_VERT = "@GLSL:gpu/glsl/quad.vert";
 const UPLOAD_FRAG = "@GLSL:gpu/glsl/upload.frag";
@@ -67,6 +68,7 @@ export class Engine {
     this.mosh = new MoshFx(this);
     this.post = new Post(this);
     this.sound = new Sound();
+    this.ascii = null; // ASCII mode (made on its first use)
     this.baseSettings = null; // while a frame is drawn with the sound links: the settings without them
     this.mapTex = null;
     this.mapKey = '';
@@ -134,12 +136,12 @@ export class Engine {
   moshActive(s) {
     if (!s) return false;
     if (s.mode === 'slitscan') return !!(s.slitscan.mosh && s.slitscan.time && this.slit.active());
-    return !!s.timemap.mosh;
+    return s.mode === 'timemap' && !!s.timemap.mosh;
   }
 
   // The frame store holds frame f (frames before 0 are black: there).
   hasFrame(f) {
-    return f < 0 || (this.layerFrame && this.n > 0 && this.layerFrame[f % this.n] === f);
+    return f < 0 || this.clock || (this.layerFrame && this.n > 0 && this.layerFrame[f % this.n] === f); // (a clock: no frames, all there)
   }
 
   // The store holds every frame of a .. b.
@@ -161,7 +163,7 @@ export class Engine {
     if (m.cmd === 'caps') return { cmd: 'caps', ...this.caps };
     if (m.cmd === 'configure') return this.configure(m);
     if (m.cmd === 'upload') {
-      this.put(m.index, m.frame);
+      if (m.frame) this.put(m.index, m.frame); // (none: a clock, an audio file or a still in ASCII mode)
       if (m.show) this.render(m.index);
       if (m.show && m.grab) {
         // The canvas as a VideoFrame for the encoder, at once (the drawing buffer is not kept).
@@ -250,6 +252,17 @@ export class Engine {
       this.sound.set(m);
       return this.rerender({ cmd: 'sound', on: !!this.sound.T });
     }
+    if (m.cmd === 'asciiSources') {
+      this.asciiDraw().sources(m);
+      this.post.forget();
+      return this.rerender({ cmd: 'ascii' });
+    }
+    if (m.cmd === 'asciiPicture') {
+      this.asciiDraw().picture(m.bitmap);
+      this.post.forget();
+      return this.rerender({ cmd: 'ascii' });
+    }
+    if (m.cmd === 'asciiStats') return { cmd: 'ascii', ...(this.ascii ? this.ascii.stats : {}) };
     if (m.cmd === 'soundAt') {
       // Tests: the settings of frame m.index with the sound links.
       return { cmd: 'soundAt', settings: this.sound.apply(this.settings, m.index) };
@@ -272,6 +285,7 @@ export class Engine {
     this.w = w;
     this.h = h;
     this.rot = m.rotation || 0;
+    this.clock = !!m.clock; // an audio file or a still (ASCII): no video frames
     this.canvas.width = w;
     this.canvas.height = h;
     let budget = m.budget;
@@ -320,6 +334,7 @@ export class Engine {
     this.frameCount = m.frames || 1;
     this.mosh.lastT = null; // (the store is new)
     this.post.forget();
+    if (this.ascii) this.ascii.free();
     this.slit.cacheBudget = Math.min(96 * 1048576, Math.floor((m.budget || 0) / 4)); // kept histories of other lines
     const slit = this.slit.configure(w, h, m.frames || 1);
     gl.viewport(0, 0, w, h);
@@ -498,9 +513,25 @@ export class Engine {
     gl.uniform1i(prog.u.u_storeC, 2);
   }
 
+  asciiDraw() {
+    if (!this.ascii) this.ascii = new AsciiDraw(this);
+    return this.ascii;
+  }
+
   // Render frame index to the canvas. delay (tests): show the stored frame index - delay.
   render(index, delay) {
     const gl = this.gl;
+    // ASCII mode has no Original, Split or Map view: always its picture.
+    if (delay === undefined && this.settings && this.settings.mode === 'ascii' && this.settings.view !== 'result') {
+      const saved = this.settings;
+      this.settings = { ...saved, view: 'result' };
+      try {
+        this.render(index);
+      } finally {
+        this.settings = saved;
+      }
+      return;
+    }
     // Split view (plan §12.2): the result, and the original on the left of the divider.
     if (delay === undefined && this.settings && this.settings.view === 'split') {
       const saved = this.settings;
@@ -564,6 +595,10 @@ export class Engine {
   // own targets).
   drawMode(index, bind) {
     const s = this.settings;
+    if (s.mode === 'ascii') {
+      this.asciiDraw().draw(index, bind);
+      return;
+    }
     if (s.mode === 'slitscan') {
       const sl = s.slitscan;
       const mosh = sl.mosh && sl.time && this.slit.active() && this.moshSlit(index);

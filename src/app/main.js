@@ -37,14 +37,14 @@ import { recordBuffers } from '../mosh/splice.js';
 import { PreviewAudio } from './audio.js';
 import { AsciiMode, analyse, buildPeaks } from '../ascii/ascii.js';
 import { asciiTabs, renderItems } from '../ascii/controls.js';
-import { decodeTrackMono, decodeTrackBuffer, FrameSamples } from '../ascii/source.js';
+import { decodeTrackMono, decodeTrackBuffer } from '../ascii/source.js';
 import { Shared } from '../ascii/neoascii.js';
 import { kindOf, loadAudio, loadStill, mixMono, exportAudio } from './sources.js';
 
 const $ = (id) => document.getElementById(id);
 const VERSION = '@VERSION@';
 const DECODE_WORKER = "@WORKER:io/demux.js,io/timeline.js,io/decode-worker.js";
-const GPU_WORKER = "@WORKER:maps/builtin.js,maps/curve.js,modes/slit.js,gpu/store.js,gpu/gl.js,gpu/blend.js,gpu/mapgen.js,gpu/slit.js,mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-none.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/splice.js,gpu/moshfx.js,gpu/post.js,gpu/sound.js,gpu/engine.js,gpu/gpu-worker.js";
+const GPU_WORKER = "@WORKER:maps/builtin.js,maps/curve.js,modes/slit.js,gpu/store.js,gpu/gl.js,gpu/blend.js,gpu/mapgen.js,gpu/slit.js,mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-none.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/splice.js,gpu/moshfx.js,gpu/post.js,gpu/sound.js,ascii/neoascii.js,ascii/ascii.js,gpu/asciifx.js,gpu/engine.js,gpu/gpu-worker.js";
 const ENCODE_WORKER = "@WORKER:io/encode-worker.js";
 // The clock of a source with no video frames (an audio file or a still): ASCII mode only.
 const CLOCK_WORKER = "@WORKER:io/clock-worker.js";
@@ -61,9 +61,7 @@ const sound = new PreviewAudio(); // the sound of the preview playback
 // ASCII mode (plan neofx-plan-ui-rework.md §2): neoascii's engine, the small pictures of the frames,
 // and its own canvas on the preview (the GPU engine does not draw in this mode).
 const ascii = new AsciiMode();
-const samples = new FrameSamples();
 let asciiJob = 0; // a new file stops the analysis of the old one
-let asciiIndex = -1; // the frame on the ASCII canvas
 Shared.setPicTest(() => ascii.hasVideo && !!ascii.cur() && ascii.cur().media === 'video');
 Shared.setStartWidth(window.innerWidth || 1024);
 const MUTE_KEY = 'neofx.muted';
@@ -140,9 +138,7 @@ function setState(state) {
 function modeChanged() {
   document.body.dataset.mode = settings.mode;
   const open = !!player && !!player.info;
-  $('view').hidden = !open || settings.mode === 'ascii';
-  $('asciiView').hidden = !open || settings.mode !== 'ascii';
-  if (open && settings.mode === 'ascii' && !player.playing && player.current >= 0) quiet(player.seek(player.current));
+  $('view').hidden = !open;
   const ok = !!player && !!player.info && platform.encoder;
   $('exportBtn').disabled = !ok;
   $('exportBtn').title = ok || !player || !player.info ? '' : 'This browser has no video encoder.';
@@ -164,7 +160,7 @@ function setMode(m) {
 // ---- Mosh (Time Map and Slit Scan): the analysis pass encodes the video once at the mosh size.
 const moshOn = () => (settings.mode === 'timemap' && !!settings.timemap.mosh) || (settings.mode === 'slitscan' && !!settings.slitscan.mosh && !!settings.slitscan.time);
 // The mosh analysis runs for Mosh, and for Motion smear (its motion vectors).
-const smearOn = () => settings.mode !== 'ascii' && !!(settings.smear && settings.smear.on);
+const smearOn = () => !!currentFile && !!(settings.smear && settings.smear.on); // (the motion of a video: not a clock)
 const analysisOn = () => moshOn() || smearOn();
 const moshDims = () => moshSize(player.info.width, player.info.height, Number(settings.mosh.size));
 const moshKey = () => {
@@ -201,7 +197,18 @@ function redrawPaused() {
 async function configureStore(saved = null) {
   const info = player.info;
   const { width, height } = workingSize(info.width, info.height, store.short);
-  const r = await gpu.call({ cmd: 'configure', width, height, rotation: info.rotation, budget: store.budget || defaultBudget(navigator.userAgent, navigator.maxTouchPoints), failAlloc: store.failAlloc, frames: info.times.length });
+  // A clock (an audio file or a still: ASCII only) has no video frames: a store of one frame.
+  const clock = !currentFile;
+  const r = await gpu.call({ cmd: 'configure', width, height, rotation: info.rotation || 0, budget: clock ? 1 : store.budget || defaultBudget(navigator.userAgent, navigator.maxTouchPoints), failAlloc: store.failAlloc, frames: info.times.length, clock });
+  if (clock) {
+    Object.assign(store, { width, height, n: r.n, bytes: r.bytes, usedBudget: 0, rows: r.rows });
+    player.setStore(0);
+    await engineAscii(true);
+    sendSound();
+    preview.setSize(width, height);
+    await applySettings();
+    return r;
+  }
   Object.assign(store, { width, height, n: r.n, bytes: r.bytes, usedBudget: r.budget, rows: r.rows });
   if (settings.slitscan.maxAge > r.rows) settings.slitscan.maxAge = r.rows;
   if (analysis) analysis.doneKey = ''; // the history is new and empty
@@ -211,7 +218,8 @@ async function configureStore(saved = null) {
     if (st.key !== moshPass.data.key) moshPass.resend(moshPass.data.key);
   }
   player.setStore(r.n);
-  sendSound(); // (a new engine after a GPU restart has no table)
+  await engineAscii(true); // (a new engine after a GPU restart has no ASCII sources)
+  sendSound(); // (… nor the sound table)
   preview.setSize(width, height);
   // The Max delay cannot be more than N - 1 (plan §6.4).
   clampDelay();
@@ -311,8 +319,7 @@ function effectDepth(hard = false) {
   if (settings.view === 'original') return 0;
   // Mosh: the frames before a seek, for the frames that the mosh makes first (as many as the store holds).
   const pre = hard ? 0 : Math.max(moshOn() ? PREROLL : 0, echoRunIn(settings));
-  if (settings.mode === 'slitscan') return Math.min(pre, Math.max(0, store.n - 1)); // (else the slit history)
-  if (settings.mode !== 'timemap') return 0;
+  if (settings.mode !== 'timemap') return Math.min(pre, Math.max(0, store.n - 1)); // (Slit Scan: else the slit history; ASCII: a frame alone)
   const m = settings.map;
   const motion = m.source === 'builtin' && m.type === 'motion' ? m.params.motion.frames + 1 : 0;
   const need = Math.max(Math.min(Math.ceil(soundMax(settings, 'timemap.maxDelay')), Math.max(0, store.n - 1)), motion);
@@ -647,6 +654,7 @@ async function openClock(fps = 30) {
   const info = await player.open({ name, durationUs: Math.round(dur * 1e6), fps, width: w, height: h }, CLOCK_WORKER);
   player.setStore(0);
   opened(info);
+  await configureStore(); // (the engine draws ASCII: its canvas at the preview size)
   sound.setBuffer(audioSrc ? audioSrc.buffer : null, 0);
   muteButton();
   if (settings.mode !== 'ascii') {
@@ -654,7 +662,6 @@ async function openClock(fps = 30) {
     inspector.build(settings, limits());
   }
   setState('open');
-  preview.setSize(w, h);
   modeChanged();
   asciiSources();
   await player.seek(0);
@@ -673,13 +680,12 @@ function videoSeconds(info) {
 async function asciiSources(soundReady = null) {
   const job = ++asciiJob;
   const file = currentFile;
-  samples.clear();
-  asciiIndex = -1;
   const duration = player.info ? videoSeconds(player.info) : 1;
   const base = { duration, video: !!(file || stillSrc), still: !file && !!stillSrc };
   if (stillSrc) ascii.setPicture(stillSrc.canvas);
   const cached = audioSrc && audioSrc.table;
   ascii.setSources({ table: cached ? audioSrc.table : null, ...base, peaks: cached ? audioSrc.peaks : null });
+  await engineAscii(true);
   sendSound();
   settings.ascii = ascii.state();
   if (settings.mode === 'ascii') {
@@ -707,6 +713,7 @@ async function asciiSources(soundReady = null) {
     if (player.info) timeline.setPeaks(peaks, mono.length / rate, videoSeconds(player.info));
     // (The video's length leads: the table of the sound keeps its own time, from frame 0.)
     ascii.setSources({ table, ...base, peaks });
+    await engineAscii(false);
     sendSound();
     settings.ascii = ascii.state();
     if (settings.mode === 'ascii') {
@@ -716,6 +723,22 @@ async function asciiSources(soundReady = null) {
   } catch (e) {
     console.warn('ASCII: no sound analysis', e);
   }
+}
+
+// ASCII mode runs in the engine (gpu/asciifx.js): its sources (the sound table, the frame times) and a
+// still picture. picture: send the still again (a new source).
+async function engineAscii(picture) {
+  if (!gpu || !player || !player.info) return;
+  const base = { duration: videoSeconds(player.info), video: !!(currentFile || stillSrc), still: !currentFile && !!stillSrc };
+  const T = ascii.hasAudio ? ascii.T : null;
+  const t0 = player.info.times[0] || 0;
+  const times = Array.from(player.info.times, (x) => (x - t0) / 1e6);
+  if (picture) {
+    const bitmap = stillSrc && !currentFile ? await createImageBitmap(stillSrc.canvas) : null;
+    await gpu.call({ cmd: 'asciiPicture', bitmap }, bitmap ? [bitmap] : []).catch(() => {});
+    if (bitmap) bitmap.close(); // (moved to the worker, which closes it: here a no-op; the main-thread engine has drawn it)
+  }
+  await gpu.call({ cmd: 'asciiSources', table: T, times, ...base }).catch(() => {});
 }
 
 // Sound-driven controls (plan neofx-plan-submodes.md §6): the sound table and the frame times to the
@@ -730,34 +753,12 @@ function sendSound() {
   if (settings.mode !== 'ascii' && document.querySelector('details[data-name="sound"]')) inspector.build(settings, limits());
 }
 
-// The ASCII canvas: CSS size from the preview, pixels = CSS size x the device ratio (long side up
-// to 1920: the grid is in columns, so the size changes the sharpness, never the picture).
-function sizeAscii() {
-  const cv = $('asciiView');
-  const r = cv.getBoundingClientRect();
-  if (r.width < 2 || r.height < 2) return cv;
-  let w = r.width * Math.min(2, window.devicePixelRatio || 1), h = r.height * Math.min(2, window.devicePixelRatio || 1);
-  const k = Math.min(1, 1920 / Math.max(w, h));
-  w = Math.max(16, Math.round(w * k));
-  h = Math.max(16, Math.round(h * k));
-  if (cv.width !== w || cv.height !== h) {
-    cv.width = w;
-    cv.height = h;
-  }
-  return cv;
-}
 
 // Draw frame index (default: the frame on the canvas) in ASCII mode. pic: its small picture.
-function paintAscii(index = asciiIndex, pic = null) {
-  if (settings.mode !== 'ascii' || !player || !player.info || index < 0) return false;
-  const p = pic || samples.get(index);
-  if (p) ascii.setPicture(p);
-  asciiIndex = index;
-  const T = player.info.times;
-  const t = (T[Math.min(index, T.length - 1)] - T[0]) / 1e6;
-  const r = ascii.paint(sizeAscii(), t);
-  if (zoom) zoom.thumb(true);
-  return r;
+function paintAscii() {
+  if (!gpu || !player || !player.info) return false;
+  quiet(gpu.call({ cmd: 'settings', settings: clone(settings) })); // (the engine draws its last frame again)
+  return true;
 }
 
 // A setting of ASCII mode changed (an undo step and the save are done in change()).
@@ -769,8 +770,6 @@ function asciiChanged(final) {
   paintAscii();
 }
 
-// The export of ASCII mode: each frame drawn at the export size on a canvas of its own (the same
-// frame time as the preview: the same picture, the grid is in columns).
 // Save picture (plan neofx-plan-ui-rework.md §6): the ASCII frame at the playhead as a PNG, at the
 // size of the source (long side at most 3840). Returns a Blob.
 function savePicture(width = 0, height = 0) {
@@ -785,28 +784,6 @@ function savePicture(width = 0, height = 0) {
   return new Promise((res, rej) => cv.toBlob((b) => (b ? res(b) : rej(new Error('The picture could not be made.'))), 'image/png'));
 }
 
-function asciiExportFrame() {
-  const one = new FrameSamples(1);
-  const cv = document.createElement('canvas');
-  return (frame, t, us, durUs, width, height) => {
-    let pic = stillSrc && !currentFile ? stillSrc.canvas : null;
-    if (frame) {
-      try {
-        pic = one.put(0, frame);
-      } finally {
-        frame.close();
-      }
-    }
-    if (pic) ascii.setPicture(pic);
-    if (cv.width !== width || cv.height !== height) {
-      cv.width = width;
-      cv.height = height;
-    }
-    const T = player.info.times;
-    ascii.paint(cv, (T[t] - T[0]) / 1e6);
-    return new VideoFrame(cv, { timestamp: us, duration: durUs });
-  };
-}
 
 // The PRESETS tab of ASCII mode: neoascii's looks, Surprise me and Reset (each one undo step).
 const asciiApp = {
@@ -834,7 +811,7 @@ async function exportVideo(opts, onProgress = () => {}) {
   clearTimeout(analysisTimer);
   if (exporter) throw new Error('Nothing to export.');
   const view = settings.view;
-  const asciiOnly = settings.mode === 'ascii'; // (no engine store: the preview's stays as it is)
+  const asciiOnly = settings.mode === 'ascii'; // (no slit history to keep)
   // The history of the line stays on the page over the export (it makes a new store): no new pass after it.
   let saved = null;
   if (!asciiOnly && analysis.doneKey && analysis.doneKey === slitKey()) {
@@ -851,7 +828,6 @@ async function exportVideo(opts, onProgress = () => {}) {
     gpu, decodeSrc: currentFile ? DECODE_WORKER : CLOCK_WORKER, encodeSrc: ENCODE_WORKER, settings,
     file: () => currentFile || { name: player.info.name, durationUs: player.info.durationUs, fps: player.info.fps, width: player.info.width, height: player.info.height },
     info: () => player.info,
-    asciiFrame: asciiOnly ? asciiExportFrame() : null,
     // A separate audio file: the export's sound (AAC copied from an M4A, else encoded). The video's own
     // sound when it is not AAC (Opus in an MP4): decoded and encoded to AAC (never Opus in the export).
     audioTrack: audioSrc ? (start, dur, cancelled) => exportAudio(audioSrc, start, dur, { cancelled, encoder: opts.aacEncoder })
@@ -861,7 +837,8 @@ async function exportVideo(opts, onProgress = () => {}) {
       } : null,
     configure: async (w, h) => {
       await gpu.call({ cmd: 'settings', settings: clone(settings) });
-      const r = await gpu.call({ cmd: 'configure', width: w, height: h, rotation: player.info.rotation, budget: store.usedBudget || store.budget || defaultBudget(navigator.userAgent, navigator.maxTouchPoints), frames: player.frameCount });
+      const clock = !currentFile;
+      const r = await gpu.call({ cmd: 'configure', width: w, height: h, rotation: player.info.rotation || 0, budget: clock ? 1 : store.usedBudget || store.budget || defaultBudget(navigator.userAgent, navigator.maxTouchPoints), frames: player.frameCount, clock });
       await gpu.call({ cmd: 'settings', settings: clone(settings) });
       return r;
     },
@@ -895,10 +872,8 @@ async function exportVideo(opts, onProgress = () => {}) {
     // The preview again (the engine store is new; the delay cap of the preview loop). After a GPU
     // reset, the restart does it.
     if (!exportLost) {
-      if (!asciiOnly) {
-        await configureStore(saved);
-        await syncWrap(true);
-      }
+      await configureStore(saved);
+      if (currentFile) await syncWrap(true);
       await player.seek(Math.max(0, player.current));
     }
   }
@@ -1403,7 +1378,7 @@ function makeGpu(canvas) {
   const forceMain = /[?&]gpu=main\b/.test(location.search) || isIOS(navigator.userAgent, navigator.maxTouchPoints);
   const g = new GpuClient(canvas, GPU_WORKER, platform.offscreen && !forceMain, kernels);
   g.onLost = () => restartGpu();
-  g.onDrawn = () => zoom && settings.mode !== 'ascii' && zoom.thumb(!(player && player.playing));
+  g.onDrawn = () => zoom && zoom.thumb(!(player && player.playing));
   return g;
 }
 
@@ -1540,14 +1515,12 @@ async function start() {
   }
   if (p.notes.length) showMessage(p.notes.join(' '));
   preview = new Preview($('view'), $('preview'));
-  preview.extra = [$('asciiView')];
   zoom = initZoom(preview, {
     // The canvas the bubble copies; draw the frame again (the main-thread engine cannot be read later).
-    source: () => $(settings.mode === 'ascii' ? 'asciiView' : 'view'),
+    source: () => $('view'),
     readLater: () => !!(gpu && gpu.mode === 'worker'),
     redraw: () => {
-      if (settings.mode === 'ascii') paintAscii();
-      else if (gpu && player && player.info && !player.playing && !player.busy && player.vcur >= 0) quiet(gpu.call({ cmd: 'render', index: player.vcur }));
+      if (gpu && player && player.info && !player.playing && !player.busy && player.vcur >= 0) quiet(gpu.call({ cmd: 'render', index: player.vcur }));
     },
   });
   // The WebAssembly codec of the mosh, compiled once (the workers get it); null: JavaScript.
@@ -1562,14 +1535,10 @@ async function start() {
   }
   player = new Player(DECODE_WORKER, {
     consume: (index, frame, show) => {
-      if (!frame) return Promise.resolve(show && paintAscii(index)); // (a clock: no video frames)
-      if (settings.mode !== 'ascii') return gpu.call({ cmd: 'upload', index, frame, show }, [frame]);
-      const cv = samples.put(index, frame);
-      if (show) paintAscii(index, cv);
-      return gpu.call({ cmd: 'upload', index, frame, show: false }, [frame]);
+      if (!frame) return show ? gpu.call({ cmd: 'render', index }) : Promise.resolve(); // (a clock: no video frames)
+      return gpu.call({ cmd: 'upload', index, frame, show }, [frame]);
     },
-    render: (index) => (settings.mode === 'ascii' ? Promise.resolve(paintAscii(index)) : gpu.call({ cmd: 'render', index })),
-    needsFrame: (v) => settings.mode === 'ascii' && !!currentFile && !samples.has(v),
+    render: (index) => gpu.call({ cmd: 'render', index }),
     onState: () => {
       timeline.update();
     },
@@ -1621,6 +1590,7 @@ async function start() {
     change, openMap, info: () => mapInfo,
     moshPass: () => moshPass,
     hasSound: () => !!ascii.hasAudio,
+    hasFile: () => !!currentFile,
     smearReady: () => !!(moshPass && player && player.info && currentFile && moshPass.doneKey === moshKey()),
     moshDefault: () => {
       // One undo step: the encoder look back to the neomosh defaults.
@@ -1741,7 +1711,7 @@ async function start() {
       $('benchClose').disabled = false;
     }
   });
-  Object.assign(window.neofx, { openFiles, savePicture, ascii, samples, paintAscii, sources: () => ({ video: currentFile, audio: audioSrc, still: stillSrc }), sound, setMuted, moshPass, scheduleMosh, cleanExportStorage, restartGpu, benchmark, undo, redo, history, randomize, resetSettings, pickPreset, locks, toggleLock, openPresets, savePreset, loadPreset, PRESETS, setView, playReverse, stopAll, exportVideo, exportDialog, cancelExport: () => exporter && exporter.cancel(), player, preview, timeline, gpu, store, settings, inspector, openFile, configureStore, change, applySettings, loadMapFile, updateThumbs, analysis, handles, slitKey, importPass });
+  Object.assign(window.neofx, { openFiles, savePicture, ascii, paintAscii, sources: () => ({ video: currentFile, audio: audioSrc, still: stillSrc }), sound, setMuted, moshPass, scheduleMosh, cleanExportStorage, restartGpu, benchmark, undo, redo, history, randomize, resetSettings, pickPreset, locks, toggleLock, openPresets, savePreset, loadPreset, PRESETS, setView, playReverse, stopAll, exportVideo, exportDialog, cancelExport: () => exporter && exporter.cancel(), player, preview, timeline, gpu, store, settings, inspector, openFile, configureStore, change, applySettings, loadMapFile, updateThumbs, analysis, handles, slitKey, importPass });
   for (const id of ['fileInput', 'photoInput', 'mapFileInput']) watchPicker($(id));
   $('mapFileInput').addEventListener('change', (e) => loadMapFile(e.target.files[0], e.target.dataset.kind));
   $('resSelect').addEventListener('change', async (e) => {

@@ -149,8 +149,8 @@ export class Exporter {
     const frameSample = info.frameSamples; // frame index -> sample index
     const pts = clock ? (t) => Math.round((info.times[t] * 9) / 100) : (t) => ptsOf[frameSample[t]];
     const durOf = (t) => (clock ? Math.round(90000 / info.fps) : d.samples[frameSample[t]].duration);
-    // ASCII mode draws on the main thread: no engine store, no history, no analysis.
-    const ascii = !!A.asciiFrame;
+    // ASCII mode draws in the engine like the others (no history of its own, no analysis).
+    const ascii = false;
     // 2. The engine at the export size; Mode 2: the analysis pass at that size.
     await A.gpu.call({ cmd: 'exporting', on: true });
     try {
@@ -246,10 +246,8 @@ export class Exporter {
               const index = history ? t : t + wrapL;
               const us = Math.round(((pts(t) - pts(a)) * 1e6) / ts);
               const durUs = Math.round(((t + 1 < info.times.length ? pts(t + 1) - pts(t) : durOf(t)) * 1e6) / ts);
-              // ASCII mode: the frame is drawn on the main thread (A.asciiFrame closes the source frame).
-              const r = show && A.asciiFrame
-                ? { frame: A.asciiFrame(m.frame, t, us, durUs, width, height) }
-                : await A.gpu.call({ cmd: 'upload', index, frame: m.frame, show, grab: show ? { timestamp: us, duration: durUs } : undefined }, [m.frame]);
+              // (A clock, ASCII mode: no video frame; the engine draws the frame from its time.)
+              const r = await A.gpu.call({ cmd: 'upload', index, frame: m.frame || null, show, grab: show ? { timestamp: us, duration: durUs } : undefined }, m.frame ? [m.frame] : []);
               if (show) {
                 frames.add(us, t);
                 const key = us - lastKey >= opts.keyint * 1e6;

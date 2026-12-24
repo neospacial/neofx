@@ -1,6 +1,6 @@
 # neofx — Sub-modes: Echo, Motion smear, Difference, RGB time split, Sound, more maps (plan, draft 1)
 
-Status: **agreed** (answers in §10). Built: the panel changes, Echo, Difference, RGB time split, Motion smear, Sound links (Time Map and Slit Scan), the 10 new maps, 20 new presets (a new FX group). Next: ASCII on the GPU (then Echo and Motion smear in ASCII).
+Status: **agreed** (answers in §10). Built: the panel changes, Echo, Difference, RGB time split, Motion smear, Sound links (Time Map and Slit Scan), the 10 new maps, 20 new presets (a new FX group). ASCII in the GPU worker, with Echo and Motion smear (§11).
 
 ## 1. Goal
 
@@ -253,3 +253,28 @@ centred; a short second row of tabs is centred; the time and frame number are bo
 3. **Sound targets** (§6): is the list right? Should Max delay be one (it changes which frames the
    store must hold, within the current limit)?
 4. **New maps** (§7): the list of 10 — any to drop or add?
+
+## 11. ASCII in the GPU worker (as built)
+
+Measured before the change (1080p clip, 1280×720 preview): a still or a paused video drew nothing (0
+paints in 3 s); playback drew once per frame. neoascii already draws with WebGL2 (GLPaint: a glyph
+pass, the glow, a mix pass); its CPU part (the grid) is 0.1–2.5 ms a frame. The cost was on the main
+thread: it was blocked 515–619 ms of each second during ASCII playback (the browser's WebGL work for
+the ASCII canvas, and the draw of each decoded frame into a 2D canvas), against 0 in Time Map.
+
+So ASCII was not rebuilt; it moved:
+- neoascii's frame build and its painter run in the GPU worker (`gpu/asciifx.js`), on the engine's
+  own WebGL context. Changes to `neoascii.js`: canvases from `newCanvas()` (an OffscreenCanvas in a
+  worker) and `GLPaint.setOutput(fb)` (the last pass draws into the engine's target).
+- The picture of a frame: the stored frame, drawn at most 480 wide and read back for Asciify (once
+  per frame). A still comes as an ImageBitmap. An audio file or a still (a clock) configures the
+  engine with a store of one frame.
+- One canvas for all modes (the ASCII canvas is gone); the Preview resolution sets ASCII's size.
+- The export draws ASCII through the engine like the other modes.
+- The main thread keeps an ASCII instance for the panel, the sound analysis and Save picture.
+- ASCII has no Original, Split or Map view (the engine draws its picture in each).
+- The FX stage runs on ASCII: Echo, and Motion smear with a video (it starts the mosh analysis).
+  Difference and RGB split stay off in ASCII.
+
+After (same clip; software GPU in the test browser): the main thread is blocked 0 ms a second;
+ASCII plays as fast as Time Map at each preview size (720p: 13.7 frames/s against 9.5 before).

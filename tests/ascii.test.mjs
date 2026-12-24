@@ -41,18 +41,16 @@ async function withPage(file, fn) {
         const k = () => (f() ? res() : performance.now() - t0 > ms ? rej(new Error('timeout')) : setTimeout(k, 40));
         k();
       });
-      // A hash of the ASCII frame on the preview (the levels of every cell).
+      // A hash of the ASCII frame on the preview (its pixels: the engine draws ASCII).
       window.__frame = async (t) => {
         for (let i = 0; i < 10 && (N.player.current !== t || N.player.busy); i++) {
           await N.player.seek(t);
           await new Promise((r) => setTimeout(r, 30));
         }
         await window.__wait(() => !N.player.busy);
-        const cv = document.getElementById('asciiView');
-        const T = N.player.info.times;
-        const r = N.ascii.build((T[t] - T[0]) / 1e6, cv.width, cv.height);
+        const { pixels } = await N.gpu.call({ cmd: 'read' });
         let h = 0x811c9dc5;
-        for (const a of [r.lv.lev, r.lv.shade]) for (let i = 0; i < a.length; i++) h = Math.imul(h ^ Math.round(a[i] * 1000), 16777619);
+        for (let i = 0; i < pixels.length; i += 7) h = Math.imul(h ^ pixels[i], 16777619);
         return h >>> 0;
       };
     });
@@ -184,10 +182,11 @@ export const tests = [
           await new Promise((res) => setTimeout(res, 1500));
           const ok = N.ascii.styles().filter((s) => s.ok).map((s) => s.id);
           const h = await window.__frame(20);
-          return { ok, h, hidden: document.getElementById('view').hidden, shown: !document.getElementById('asciiView').hidden };
+          const st = await N.gpu.call({ cmd: 'asciiStats' });
+          return { ok, h, shown: !document.getElementById('view').hidden, st };
         });
         assert(r.ok.join(',') === 'asciify', `styles: ${r.ok}`);
-        assert(r.hidden && r.shown, 'the ASCII canvas is on the preview');
+        assert(r.shown && r.st.paints > 0 && r.st.pictures > 0, `the engine draws ASCII on the preview: ${JSON.stringify(r.st)}`);
       });
     },
   },

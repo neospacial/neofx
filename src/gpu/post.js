@@ -28,7 +28,7 @@ export function echoRunIn(s, max = RUN_IN_MAX) {
 
 // The FX stage is on (the Result view).
 export function postOn(s) {
-  return !!s && s.mode !== 'ascii' && (feedback(s) || (s.diff && s.diff.on));
+  return !!s && (feedback(s) || (s.mode !== 'ascii' && s.diff && s.diff.on)); // (ASCII: Echo and Motion smear only)
 }
 
 // Motion smear: the motion of each block (px a frame at the working size, y down) of frame f, from the
@@ -234,7 +234,7 @@ export class Post {
     gl.uniform1i(p.u.u_t, t);
     gl.uniform2f(p.u.u_size, e.w, e.h);
     const D = s.diff || {};
-    gl.uniform1i(p.u.u_diff, !copy && D.on ? (D.style === 'glow' ? 2 : 1) : 0);
+    gl.uniform1i(p.u.u_diff, !copy && D.on && s.mode !== 'ascii' ? (D.style === 'glow' ? 2 : 1) : 0);
     gl.uniform1f(p.u.u_gain, D.gain ?? 2);
     gl.uniform1i(p.u.u_diffColor, D.color === false ? 0 : 1);
     const Sm = s.smear || {};

@@ -130,7 +130,7 @@ body.drag #addBtn{outline:2px solid var(--accent);outline-offset:6px}
 /* the preview: the full width; its height follows the shape of the video (no zoom, no bars) */
 #preview{position:relative;width:100%;height:calc(100vw * var(--ar) * var(--pz,1));min-height:60px;
   overflow:hidden;background:#000;touch-action:pan-y}
-#view,#asciiView{position:absolute;transform-origin:0 0}
+#view{position:absolute;transform-origin:0 0}
 #view{image-rendering:auto}
 #splitLine{position:absolute;top:0;bottom:0;width:24px;margin-left:-12px;z-index:2;cursor:ew-resize;touch-action:none}
 #splitLine span{position:absolute;left:11px;top:0;bottom:0;width:2px;background:#fff;box-shadow:0 0 2px #000}

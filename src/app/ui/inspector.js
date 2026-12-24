@@ -101,6 +101,8 @@ export class Inspector {
         d.append(body);
         this.app.asciiRender(body, tb.items);
       }
+      // Echo and Motion smear (plan neofx-plan-submodes.md §2), in its FX tab (Smear needs a video).
+      if (tabs.some((tb) => tb.id === 'fx')) this.fxSections(S, sec, add, num, bool, this.app.hasFile && this.app.hasFile() ? ['echo', 'smear'] : ['echo']);
       this.tabBar(tabs.map((tb) => [tb.id, tb.name]));
       return;
     }
@@ -319,14 +321,15 @@ export class Inspector {
   }
 
   // The sub-modes (plan neofx-plan-submodes.md): Echo, Difference, RGB time split (FX tab, after Mosh).
-  fxSections(S, sec, add, num, bool) {
+  fxSections(S, sec, add, num, bool, only = null) {
+    const want = (k) => !only || only.includes(k);
     const p = (text) => Object.assign(document.createElement('p'), { className: 'note', textContent: text });
     const on = (key) => (v) => this.app.change(key, v);
     const seg = (parent, key, label, options) => add(parent, segmented({ key, label, options, value: getPath(S, key), onChange: on(key) }));
     const E = S.echo;
-    const ec = sec('echo', 'Echo');
-    bool(ec, 'echo.on', 'Echo');
-    if (E.on) {
+    const ec = want('echo') ? sec('echo', 'Echo') : null;
+    if (ec) bool(ec, 'echo.on', 'Echo');
+    if (ec && E.on) {
       seg(ec, 'echo.blend', 'Blend', ECHO_BLENDS);
       num(ec, 'echo.amount', 'Amount', 0, 0.97, 0.01, 0.6);
       num(ec, 'echo.zoom', 'Zoom', 0.8, 1.25, 0.001, 1.02, '×');
@@ -335,6 +338,15 @@ export class Inspector {
       num(ec, 'echo.y', 'Move y', -20, 20, 0.1, 0, 'px');
       ec.append(p('Each frame mixes in the last output, zoomed, turned and moved. Mix: tunnels and feedback. Lighten with zoom 1: light trails (bright things leave streaks). Darken: dark trails.'));
     }
+    if (only && !want('diff')) {
+      if (want('smear')) this.smearSection(S, sec, num, bool, p);
+      return;
+    }
+    this.smearSection(S, sec, num, bool, p);
+    this.otherFx(S, sec, add, num, bool, p, seg);
+  }
+
+  smearSection(S, sec, num, bool, p) {
     const Sm = S.smear;
     const sm = sec('smear', 'Motion smear');
     bool(sm, 'smear.on', 'Motion smear');
@@ -346,6 +358,9 @@ export class Inspector {
         ? 'The motion of the video comes from the mosh analysis, which runs now (the bar on the preview); the smear starts when it is done.'
         : 'The picture is dragged along the motion of the video: moving things stretch and streak. Length: how far (× the motion of one frame). Amount: how long the smear stays.'));
     }
+  }
+
+  otherFx(S, sec, add, num, bool, p, seg) {
     const D = S.diff;
     const df = sec('diff', 'Difference');
     bool(df, 'diff.on', 'Difference');
