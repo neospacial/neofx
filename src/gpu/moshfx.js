@@ -502,7 +502,7 @@ export class MoshFx {
   }
 
   status() {
-    return { key: this.key, count: this.pkts.length, w: this.w, h: this.h, lastT: this.lastT, parsed: this.parsed.size, parsedBytes: this.parsedBytes, delays: this.delays ? [...new Set(this.delays)].slice(0, 12) : [], ...this.stats,
+    return { key: this.key, count: this.pkts.length, complete: !!this.complete, w: this.w, h: this.h, lastT: this.lastT, parsed: this.parsed.size, parsedBytes: this.parsedBytes, delays: this.delays ? [...new Set(this.delays)].slice(0, 12) : [], ...this.stats,
       exact: this.exact, cps: [...this.cps.keys()].sort((a, b) => a - b), cpBytes: this.cpBytes, cpEvery: this.cpEvery, cpLimit: this.cpLimit };
   }
 

@@ -52,8 +52,8 @@ export class Inspector {
     const on = (key) => (v) => this.app.change(key, v);
     // The tab of each section (plan neofx-plan-ui-rework.md §4.4). The sections of a tab are open.
     const TABS = S.mode === 'slitscan'
-      ? { presets: 'presets', source: 'line', time2: 'time', warp: 'shape', composite: 'mix', look: 'mix', mosh: 'fx', echo: 'fx', diff: 'fx', rgb: 'fx' }
-      : { presets: 'presets', map: 'map', adjust: 'map', anim: 'map', time: 'time', composite: 'mix', look: 'mix', mosh: 'fx', echo: 'fx', diff: 'fx', rgb: 'fx' };
+      ? { presets: 'presets', source: 'line', time2: 'time', warp: 'shape', composite: 'mix', look: 'mix', mosh: 'fx', echo: 'fx', smear: 'fx', diff: 'fx', rgb: 'fx' }
+      : { presets: 'presets', map: 'map', adjust: 'map', anim: 'map', time: 'time', composite: 'mix', look: 'mix', mosh: 'fx', echo: 'fx', smear: 'fx', diff: 'fx', rgb: 'fx' };
     const sec = (name, title) => {
       const d = section(title, true);
       d.dataset.name = name;
@@ -332,6 +332,17 @@ export class Inspector {
       num(ec, 'echo.x', 'Move x', -20, 20, 0.1, 0, 'px');
       num(ec, 'echo.y', 'Move y', -20, 20, 0.1, 0, 'px');
       ec.append(p('Each frame mixes in the last output, zoomed, turned and moved. Mix: tunnels and feedback. Lighten with zoom 1: light trails (bright things leave streaks). Darken: dark trails.'));
+    }
+    const Sm = S.smear;
+    const sm = sec('smear', 'Motion smear');
+    bool(sm, 'smear.on', 'Motion smear');
+    if (Sm.on) {
+      num(sm, 'smear.length', 'Length', 0, 8, 0.1, 2, '×');
+      num(sm, 'smear.amount', 'Amount', 0, 0.97, 0.01, 0.7);
+      num(sm, 'smear.smooth', 'Smoothing', 0, 3, 1, 1, 'blocks');
+      sm.append(p(this.app.smearReady && !this.app.smearReady()
+        ? 'The motion of the video comes from the mosh analysis, which runs now (the bar on the preview); the smear starts when it is done.'
+        : 'The picture is dragged along the motion of the video: moving things stretch and streak. Length: how far (× the motion of one frame). Amount: how long the smear stays.'));
     }
     const D = S.diff;
     const df = sec('diff', 'Difference');

@@ -129,11 +129,12 @@ Old saved settings and preset files of the removed Datamosh mode open as the Tim
 
 The subject cutout (and with it the Subject edge source, the Subject mask and Subject distance maps, and the Mask view) was removed. Old settings and preset files load without it: a subject map becomes Radial, the Mask view the Result, the edge source the line.
 
-## FX: Echo, Difference, RGB time split (Time Map and Slit Scan)
+## FX: Echo, Motion smear, Difference, RGB time split (Time Map and Slit Scan)
 
-The **FX** tab holds Mosh and these sub-modes. They work together, in this order: the mode (with RGB split), then Difference, then Echo.
+The **FX** tab holds Mosh and these sub-modes. They work together, in this order: the mode (with RGB split), then Difference, then Motion smear, then Echo.
 
 - **Echo**: each frame mixes in the last output, zoomed, turned and moved (Zoom, Rotate, Move x / y, each frame). **Mix** gives tunnels and video feedback; **Lighten** with zoom 1 gives light trails (bright moving things leave streaks; still areas stay sharp); **Darken** gives dark trails. **Amount**: how much of the last output stays (up to 0.97). Echo depends on the frames before: a seek (or a new setting) runs in from the frames before, as many as make the older frames add less than 1/512 (Amount 0.6: 13 frames; 0.8: 28), so the picture is the one of playing in order. The preview runs in at most 60 frames (Amount over 0.9 is close, not exact, after a seek); playback and the export are exact.
+- **Motion smear**: the picture is dragged along the motion of the video: moving things stretch and streak. **Length**: how far (× the motion of one frame); **Amount**: how long the smear stays; **Smoothing**: the motion is measured in 16 × 16 blocks (the motion vectors of the mosh analysis), averaged over this many blocks so the smear is soft. The first use on a video starts the mosh analysis (also with Mosh off; the bar on the preview); the smear starts when it is done. A seek runs in like Echo.
 - **Difference**: the result against the frame of now. **Grey**: still areas are flat grey, changes lighter or darker; **Glow**: still areas black, changes bright. In Time Map this is motion extraction, with the delays of the map; in Slit Scan only the parts the scan changed show. **Gain**, **Colour** (off: luma only).
 - **RGB time split**: red, green and blue from different times. **Add**: red delay + Frames, blue delay − Frames; **Scale**: red delay × (1 + Amount), blue × (1 − Amount) (each within 0 – Max delay; in Slit Scan on the age of the trail). Off while Mosh is on.
 

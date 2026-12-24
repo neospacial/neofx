@@ -57,6 +57,9 @@ export const DEFAULTS = {
   // RGB time split: red, green and blue from different times. mode 'add': red delay + spread, blue
   // delay − spread (frames); 'scale': red delay × (1 + scale), blue × (1 − scale). Not with Mosh.
   rgbSplit: { on: false, mode: 'add', spread: 4, scale: 0.2 },
+  // Motion smear: the last output read back along the motion of the video (the motion vectors of the
+  // mosh analysis, smoothed over smooth blocks); length: × the motion of one frame.
+  smear: { on: false, length: 2, amount: 0.7, smooth: 1 },
   composite: {
     mode: 'replace', // effect composite: 'replace' | 'blend' (§10.1)
     blend: 'normal', // gpu/blend.js BLEND_MODES

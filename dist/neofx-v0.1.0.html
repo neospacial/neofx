@@ -5300,7 +5300,7 @@ class MoshFx {
   }
 
   status() {
-    return { key: this.key, count: this.pkts.length, w: this.w, h: this.h, lastT: this.lastT, parsed: this.parsed.size, parsedBytes: this.parsedBytes, delays: this.delays ? [...new Set(this.delays)].slice(0, 12) : [], ...this.stats,
+    return { key: this.key, count: this.pkts.length, complete: !!this.complete, w: this.w, h: this.h, lastT: this.lastT, parsed: this.parsed.size, parsedBytes: this.parsedBytes, delays: this.delays ? [...new Set(this.delays)].slice(0, 12) : [], ...this.stats,
       exact: this.exact, cps: [...this.cps.keys()].sort((a, b) => a - b), cpBytes: this.cpBytes, cpEvery: this.cpEvery, cpLimit: this.cpLimit };
   }
 
@@ -5343,25 +5343,64 @@ return { PREROLL, CP_EVERY, MoshFx };
 
 const QUAD_VERT = "#version 300 es\n// One triangle that covers the target. v_uv: 0..1, v = 0 at the first row (image top, in texture space).\nout vec2 v_uv;\nvoid main() {\n  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n  v_uv = p;\n  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n";
 const STORE_GLSL = "// Read the frame store (plan §6.3): Y and CbCr layers -> RGB (BT.709 full range).\nuniform highp sampler2DArray u_storeY;\nuniform highp sampler2DArray u_storeC;\nuniform highp isampler2D u_layers; // N x 1: the frame index in each store layer\nuniform int u_n;\n\nvec3 storeRgb(vec2 uv, float layer) {\n  float y = texture(u_storeY, vec3(uv, layer)).r;\n  vec2 c = texture(u_storeC, vec3(uv, layer)).rg - 0.5;\n  return clamp(vec3(y + 1.5748 * c.y, y - 0.187324 * c.x - 0.468124 * c.y, y + 1.8556 * c.x), 0.0, 1.0);\n}\n\n// The layer of frame k, or -1 when frame k is not in the store (or k < 0).\nint layerOf(int k) {\n  if (k < 0 || u_n < 1) return -1;\n  int l = k % u_n;\n  return texelFetch(u_layers, ivec2(l, 0), 0).r == k ? l : -1;\n}\n\n// The colour of frame k at uv, and a = 1 when frame k is in the store (else black, a = 0).\nvec4 frameAt(int k, vec2 uv) {\n  int l = layerOf(k);\n  return l < 0 ? vec4(0.0) : vec4(storeRgb(uv, float(l)), 1.0);\n}\n\n// The luma of frame k at uv (0 when not in the store).\nfloat lumaAt(int k, vec2 uv) {\n  int l = layerOf(k);\n  return l < 0 ? 0.0 : texture(u_storeY, vec3(uv, float(l))).r;\n}\n";
-const POST_FRAG = "// The FX stage (plan neofx-plan-submodes.md §2): after the mode, before the canvas. u_res: the result\n// of the mode (drawn like the canvas: first row at the bottom). Difference compares it with the current\n// frame (§5.1); Echo mixes in the last output (u_prev), zoomed, turned and moved (§3).\nuniform highp sampler2D u_res;\nuniform highp sampler2D u_prev;\nuniform int u_t;\nuniform int u_diff;      // 0 off, 1 grey (signed), 2 glow (absolute)\nuniform float u_gain;\nuniform bool u_diffColor;\nuniform int u_echo;      // 0 off (or no last output), 1 mix, 2 lighten, 3 darken\nuniform float u_amount;\nuniform mat2 u_echoM;    // the last output at a pixel p (px from the centre): u_echoM * p − u_echoOff\nuniform vec2 u_echoOff;\nuniform vec2 u_size;     // the working size (px)\nin vec2 v_uv;\nout vec4 o;\n\nvoid main() {\n  vec3 c = texture(u_res, v_uv).rgb;\n  if (u_diff > 0) {\n    vec3 now = frameAt(u_t, vec2(v_uv.x, 1.0 - v_uv.y)).rgb;\n    vec3 d = now - c;\n    if (!u_diffColor) d = vec3(dot(d, vec3(0.2126, 0.7152, 0.0722)));\n    c = u_diff == 1 ? clamp(0.5 + 0.5 * u_gain * d, 0.0, 1.0) : clamp(abs(d) * u_gain, 0.0, 1.0);\n  }\n  if (u_echo > 0) {\n    vec2 q = (u_echoM * ((v_uv - 0.5) * u_size) - u_echoOff) / u_size + 0.5;\n    bool inside = all(greaterThanEqual(q, vec2(0.0))) && all(lessThanEqual(q, vec2(1.0)));\n    // Outside the last output: no effect (black for Mix and Lighten, white for Darken).\n    vec3 p = inside ? texture(u_prev, q).rgb : vec3(u_echo == 3 ? 1.0 : 0.0);\n    if (u_echo == 1) c = mix(c, p, u_amount);\n    else if (u_echo == 2) c = max(c, p * u_amount);\n    else c = min(c, 1.0 - (1.0 - p) * u_amount);\n  }\n  o = vec4(c, 1.0);\n}\n";
+const POST_FRAG = "// The FX stage (plan neofx-plan-submodes.md §2): after the mode, before the canvas. u_res: the result\n// of the mode (drawn like the canvas: first row at the bottom). Difference compares it with the current\n// frame (§5.1); Echo mixes in the last output (u_prev), zoomed, turned and moved (§3).\nuniform highp sampler2D u_res;\nuniform highp sampler2D u_prev;\nuniform int u_t;\nuniform int u_diff;      // 0 off, 1 grey (signed), 2 glow (absolute)\nuniform float u_gain;\nuniform bool u_diffColor;\nuniform int u_echo;      // 0 off (or no last output), 1 mix, 2 lighten, 3 darken\nuniform float u_amount;\nuniform mat2 u_echoM;    // the last output at a pixel p (px from the centre): u_echoM * p − u_echoOff\nuniform vec2 u_echoOff;\nuniform vec2 u_size;     // the working size (px)\n// Motion smear (§4): the last output read back along the motion of the video (u_vec: px a frame, the\n// first row at the top, one texel for each 16 x 16 block of the mosh analysis, smoothed).\nuniform bool u_smear;\nuniform highp sampler2D u_vec;\nuniform float u_smearLen;\nuniform float u_smearAmt;\nin vec2 v_uv;\nout vec4 o;\n\nvoid main() {\n  vec3 c = texture(u_res, v_uv).rgb;\n  if (u_diff > 0) {\n    vec3 now = frameAt(u_t, vec2(v_uv.x, 1.0 - v_uv.y)).rgb;\n    vec3 d = now - c;\n    if (!u_diffColor) d = vec3(dot(d, vec3(0.2126, 0.7152, 0.0722)));\n    c = u_diff == 1 ? clamp(0.5 + 0.5 * u_gain * d, 0.0, 1.0) : clamp(abs(d) * u_gain, 0.0, 1.0);\n  }\n  if (u_smear) {\n    vec2 m = texture(u_vec, vec2(v_uv.x, 1.0 - v_uv.y)).rg; // (y down)\n    vec2 q = v_uv - u_smearLen * vec2(m.x, -m.y) / u_size;\n    c = mix(c, texture(u_prev, clamp(q, vec2(0.0), vec2(1.0))).rgb, u_smearAmt);\n  }\n  if (u_echo > 0) {\n    vec2 q = (u_echoM * ((v_uv - 0.5) * u_size) - u_echoOff) / u_size + 0.5;\n    bool inside = all(greaterThanEqual(q, vec2(0.0))) && all(lessThanEqual(q, vec2(1.0)));\n    // Outside the last output: no effect (black for Mix and Lighten, white for Darken).\n    vec3 p = inside ? texture(u_prev, q).rgb : vec3(u_echo == 3 ? 1.0 : 0.0);\n    if (u_echo == 1) c = mix(c, p, u_amount);\n    else if (u_echo == 2) c = max(c, p * u_amount);\n    else c = min(c, 1.0 - (1.0 - p) * u_amount);\n  }\n  o = vec4(c, 1.0);\n}\n";
 const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
 const ECHO_BLENDS = [['mix', 'Mix'], ['lighten', 'Lighten'], ['darken', 'Darken']];
 const ECHO_INDEX = { mix: 1, lighten: 2, darken: 3 };
 // The preview runs in at most this many frames (playback and the export are exact).
 const RUN_IN_MAX = 60;
 
-// The frames that a seek runs in for Echo: amount^k < 1/512.
+// Echo and Motion smear keep the last output (feedback).
+const feedback = (s) => !!s && ((s.echo && s.echo.on) || (s.smear && s.smear.on));
+
+// The frames that a seek runs in for Echo and Motion smear: amount^k < 1/512 (the larger amount).
 function echoRunIn(s, max = RUN_IN_MAX) {
-  const e = s && s.echo;
-  if (!e || !e.on) return 0;
-  const a = Math.min(0.999, Math.max(0, e.amount));
+  if (!feedback(s)) return 0;
+  const a = Math.min(0.999, Math.max(s.echo && s.echo.on ? s.echo.amount : 0, s.smear && s.smear.on ? s.smear.amount : 0, 0));
   if (a <= 0) return 0;
   return Math.min(max, Math.ceil(Math.log(1 / 512) / Math.log(a)));
 }
 
 // The FX stage is on (the Result view).
 function postOn(s) {
-  return !!s && s.mode !== 'ascii' && ((s.echo && s.echo.on) || (s.diff && s.diff.on));
+  return !!s && s.mode !== 'ascii' && (feedback(s) || (s.diff && s.diff.on));
+}
+
+// Motion smear: the motion of each block (px a frame at the working size, y down) of frame f, from the
+// P-frame of the mosh analysis (its motion vectors: quarter px, where the block came from), smoothed
+// over r blocks. null when there is no P-frame for f.
+function motionField(rec, mbW, mbH, sx, sy, r) {
+  if (!rec) return null;
+  const n = mbW * mbH;
+  let a = new Float32Array(2 * n);
+  for (let i = 0; i < n; i++) {
+    a[2 * i] = (-rec.mvx[i] / 4) * sx;
+    a[2 * i + 1] = (-rec.mvy[i] / 4) * sy;
+  }
+  r = Math.round(r);
+  if (r > 0) {
+    // A box blur, rows then columns.
+    let b = new Float32Array(2 * n);
+    for (const [len, count, stride, step] of [[mbW, mbH, mbW, 1], [mbH, mbW, 1, mbW]]) {
+      for (let k = 0; k < count; k++) {
+        const base = k * stride;
+        for (let i = 0; i < len; i++) {
+          let x = 0, y = 0, c = 0;
+          for (let j = Math.max(0, i - r); j <= Math.min(len - 1, i + r); j++) {
+            const o = 2 * (base + j * step);
+            x += a[o];
+            y += a[o + 1];
+            c++;
+          }
+          const o = 2 * (base + i * step);
+          b[o] = x / c;
+          b[o + 1] = y / c;
+        }
+      }
+      [a, b] = [b, a]; // (b: the next source)
+    }
+  }
+  return a;
 }
 
 class Post {
@@ -5374,10 +5413,47 @@ class Post {
     this.out = [null, null]; // Echo: { tex, f (the frame held), key }
     this.size = '';
     this.stats = { steps: 0, runIns: 0, runInFrames: 0 };
+    this.vec = null; // Motion smear: the field texture (RG16F, one texel for each block)
+    this.vecSize = '';
+    this.zero = null;
+  }
+
+  // Motion smear can run: the mosh analysis has the packet of every frame.
+  smearReady() {
+    const s = this.e.settings, mf = this.e.mosh;
+    return !!(s && s.smear && s.smear.on && mf && mf.ready() && mf.pkts.length >= (this.e.frameCount || 1));
+  }
+
+  // The motion field of frame f into this.vec (false: none, a frame with no P-frame).
+  field(f) {
+    const gl = this.gl, e = this.e, mf = e.mosh, s = e.settings;
+    const key = `${mf.mbW}x${mf.mbH}`;
+    if (key !== this.vecSize) {
+      if (this.vec) gl.deleteTexture(this.vec);
+      this.vec = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, this.vec);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RG16F, mf.mbW, mf.mbH);
+      texParams(gl, gl.TEXTURE_2D);
+      this.vecSize = key;
+    }
+    let rec = null;
+    try {
+      rec = f > 0 ? mf.recs(f) : null;
+    } catch {
+      rec = null;
+    }
+    const a = motionField(rec, mf.mbW, mf.mbH, e.w / mf.w, e.h / mf.h, s.smear.smooth || 0);
+    if (!a) return false;
+    gl.bindTexture(gl.TEXTURE_2D, this.vec);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, mf.mbW, mf.mbH, gl.RG, gl.FLOAT, a);
+    return true;
   }
 
   free() {
     const gl = this.gl;
+    if (this.vec) gl.deleteTexture(this.vec);
+    this.vec = null;
+    this.vecSize = '';
     for (const t of [this.res, ...this.out.map((o) => o && o.tex)]) if (t) gl.deleteTexture(t);
     this.res = null;
     this.out = [null, null];
@@ -5424,13 +5500,14 @@ class Post {
       this.keyV = JSON.stringify(rest);
     }
     const e = this.e;
-    return `${this.keyV}|${e.n}|${e.w}x${e.h}|${e.depthCap}|${JSON.stringify(e.loop)}`;
+    const smear = this.smearReady() ? e.mosh.key : '-';
+    return `${this.keyV}|${e.n}|${e.w}x${e.h}|${e.depthCap}|${JSON.stringify(e.loop)}|${smear}`;
   }
 
   // The first frame that the draw of frame t runs in from (t: one step, or no Echo).
   runInFrom(t) {
     const s = this.e.settings;
-    if (!s || !s.echo || !s.echo.on) return t;
+    if (!feedback(s)) return t;
     const key = this.keyOf(s);
     if (this.out.some((o) => o && o.key === key && o.f === t - 1)) return t;
     let a = Math.max(0, t - echoRunIn(s));
@@ -5445,8 +5522,7 @@ class Post {
   frame(t, draw) {
     this.alloc();
     const s = this.e.settings;
-    const echo = !!(s.echo && s.echo.on);
-    if (!echo) {
+    if (!feedback(s)) {
       draw(t, () => this.bind(this.res));
       this.pass(t, this.res, null, null);
       return;
@@ -5492,6 +5568,14 @@ class Post {
     gl.uniform1i(p.u.u_diff, !copy && D.on ? (D.style === 'glow' ? 2 : 1) : 0);
     gl.uniform1f(p.u.u_gain, D.gain ?? 2);
     gl.uniform1i(p.u.u_diffColor, D.color === false ? 0 : 1);
+    const Sm = s.smear || {};
+    const smear = !copy && !!prev && this.smearReady() && this.field(t);
+    gl.uniform1i(p.u.u_smear, smear ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE13);
+    gl.bindTexture(gl.TEXTURE_2D, smear ? this.vec : src);
+    gl.uniform1i(p.u.u_vec, 13);
+    gl.uniform1f(p.u.u_smearLen, Sm.length ?? 2);
+    gl.uniform1f(p.u.u_smearAmt, Sm.amount ?? 0.7);
     const E = s.echo || {};
     gl.uniform1i(p.u.u_echo, !copy && prev && E.on ? ECHO_INDEX[E.blend] || 1 : 0);
     gl.uniform1f(p.u.u_amount, E.amount ?? 0.6);
@@ -5506,7 +5590,7 @@ class Post {
   }
 }
 
-return { ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, Post };
+return { ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, motionField, Post };
 },
 // ---- gpu/engine.js
 "gpu/engine.js": () => {
@@ -6666,6 +6750,9 @@ const DEFAULTS = {
   // RGB time split: red, green and blue from different times. mode 'add': red delay + spread, blue
   // delay − spread (frames); 'scale': red delay × (1 + scale), blue × (1 − scale). Not with Mosh.
   rgbSplit: { on: false, mode: 'add', spread: 4, scale: 0.2 },
+  // Motion smear: the last output read back along the motion of the video (the motion vectors of the
+  // mosh analysis, smoothed over smooth blocks); length: × the motion of one frame.
+  smear: { on: false, length: 2, amount: 0.7, smooth: 1 },
   composite: {
     mode: 'replace', // effect composite: 'replace' | 'blend' (§10.1)
     blend: 'normal', // gpu/blend.js BLEND_MODES
@@ -8218,8 +8305,8 @@ class Inspector {
     const on = (key) => (v) => this.app.change(key, v);
     // The tab of each section (plan neofx-plan-ui-rework.md §4.4). The sections of a tab are open.
     const TABS = S.mode === 'slitscan'
-      ? { presets: 'presets', source: 'line', time2: 'time', warp: 'shape', composite: 'mix', look: 'mix', mosh: 'fx', echo: 'fx', diff: 'fx', rgb: 'fx' }
-      : { presets: 'presets', map: 'map', adjust: 'map', anim: 'map', time: 'time', composite: 'mix', look: 'mix', mosh: 'fx', echo: 'fx', diff: 'fx', rgb: 'fx' };
+      ? { presets: 'presets', source: 'line', time2: 'time', warp: 'shape', composite: 'mix', look: 'mix', mosh: 'fx', echo: 'fx', smear: 'fx', diff: 'fx', rgb: 'fx' }
+      : { presets: 'presets', map: 'map', adjust: 'map', anim: 'map', time: 'time', composite: 'mix', look: 'mix', mosh: 'fx', echo: 'fx', smear: 'fx', diff: 'fx', rgb: 'fx' };
     const sec = (name, title) => {
       const d = section(title, true);
       d.dataset.name = name;
@@ -8498,6 +8585,17 @@ class Inspector {
       num(ec, 'echo.x', 'Move x', -20, 20, 0.1, 0, 'px');
       num(ec, 'echo.y', 'Move y', -20, 20, 0.1, 0, 'px');
       ec.append(p('Each frame mixes in the last output, zoomed, turned and moved. Mix: tunnels and feedback. Lighten with zoom 1: light trails (bright things leave streaks). Darken: dark trails.'));
+    }
+    const Sm = S.smear;
+    const sm = sec('smear', 'Motion smear');
+    bool(sm, 'smear.on', 'Motion smear');
+    if (Sm.on) {
+      num(sm, 'smear.length', 'Length', 0, 8, 0.1, 2, '×');
+      num(sm, 'smear.amount', 'Amount', 0, 0.97, 0.01, 0.7);
+      num(sm, 'smear.smooth', 'Smoothing', 0, 3, 1, 1, 'blocks');
+      sm.append(p(this.app.smearReady && !this.app.smearReady()
+        ? 'The motion of the video comes from the mosh analysis, which runs now (the bar on the preview); the smear starts when it is done.'
+        : 'The picture is dragged along the motion of the video: moving things stretch and streak. Length: how far (× the motion of one frame). Amount: how long the smear stays.'));
     }
     const D = S.diff;
     const df = sec('diff', 'Difference');
@@ -16680,7 +16778,7 @@ return { kindOf, loadAudio, mixMono, loadStill, esdsBox, exportAudio };
 const $ = (id) => document.getElementById(id);
 const VERSION = '0.1.0';
 const DECODE_WORKER = __W([["io/demux.js","demuxMp4, turnedCrop"],["io/timeline.js","decoderConfig, displaySize, buildTimeline, keyBefore, planSegments, frameAtUs, thumbIndices, isCleanStart"],["io/decode-worker.js",""]]);
-const GPU_WORKER = __W([["maps/builtin.js","MAPS, MAP_INDEX, defaultParams, paramArray, isDynamic, videoMapFrame"],["maps/curve.js","CURVE_PRESETS, monotoneCurve, curveTable"],["modes/slit.js","RATE_TYPES, MAX_HISTORY, rateAt, distanceTable, ageAt, lineGeometry, historyRows"],["gpu/store.js","MAX_STORE_LAYERS, BUDGET_DESKTOP, BUDGET_ANDROID, BUDGET_IOS, workingSize, frameBytes, isIOS, defaultBudget, layerCount, bufferText"],["gpu/gl.js","createContext, program, texParams, drawQuad"],["gpu/blend.js","BLEND_MODES, BLEND_INDEX, DECAYS, DECAY_INDEX, hexRgb, splitUniforms"],["gpu/mapgen.js","MapGen"],["gpu/slit.js","Slit"],["mosh/codec/bitio.js","BitWriter, extractBits, BitReader, ueBits, seBits, rbspToEbsp, ebspToRbsp"],["mosh/codec/tables.js","ZIGZAG4x4, CBP_INTER_FROM_CODE, CBP_INTER_TO_CODE, CHROMA_QP, POS_CLASS, QUANT_MF, DEQUANT_V, COEFF_TOKEN_LEN, COEFF_TOKEN_BITS, CHROMA_DC_COEFF_TOKEN_LEN, CHROMA_DC_COEFF_TOKEN_BITS, TOTAL_ZEROS_LEN, TOTAL_ZEROS_BITS, CHROMA_DC_TOTAL_ZEROS_LEN, CHROMA_DC_TOTAL_ZEROS_BITS, RUN_BEFORE_LEN, RUN_BEFORE_BITS, makeVlcDecoder, COEFF_TOKEN_DEC, CHROMA_DC_COEFF_TOKEN_DEC, TOTAL_ZEROS_DEC, CHROMA_DC_TOTAL_ZEROS_DEC, RUN_BEFORE_DEC"],["mosh/codec/transform.js","forward4x4, quant4x4, dequant4x4, idct4x4Add, hadamard2x2, quantChromaDC, dequantChromaDC, MbResidual, reconInterMB"],["mosh/codec/inter.js","LUMA_PAD, CHROMA_PAD, makeRef, allocRef, buildRef, buildHalf, predLuma, sadLuma, predChroma"],["mosh/codec/mvpred.js","MB_SKIP, MB_INTER, MB_PCM, MB_INTRA, makeMbInfo, allocMbInfo, mvPred16x16, mvSkip, lumaNC, chromaNC"],["mosh/codec/cavlc.js","writeResidualBlock, readResidualBlock"],["mosh/codec/intra.js","I16_V, I16_H, I16_DC, I16_PLANE, IC_DC, IC_H, IC_V, IC_PLANE, predIntra16, predIntraChroma, dequantLumaDC, IntraResidual, reconIntra16, intraResidual, sadBlock, dcScan, acScan"],["mosh/codec/headers.js","NAL_SLICE, NAL_IDR, NAL_SPS, NAL_PPS, chooseLevel, align16, streamParams, spsNal, ppsNal, writeSliceHeader, headerForFrame, sliceHeaderBits, sliceNal, frameSelector, keptFrames, annexB, splitAnnexB, parseNal"],["mosh/codec/color.js","rgbaToYuv420, padPlane, yuv420ToRgba"],["mosh/codec/wasm-none.js","KERNELS_WASM"],["mosh/codec/wasm.js","setWasmEnabled, compileKernels, setKernelsModule, Kernels"],["mosh/codec/decoder.js","Decoder, cropPicture"],["mosh/splice.js","REC_SKIP, REC_INTER, REC_PCM, parsePacket, recordBuffers, compose"],["gpu/moshfx.js","PREROLL, CP_EVERY, MoshFx"],["gpu/post.js","ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, Post"],["gpu/engine.js","Engine"],["gpu/gpu-worker.js",""]]);
+const GPU_WORKER = __W([["maps/builtin.js","MAPS, MAP_INDEX, defaultParams, paramArray, isDynamic, videoMapFrame"],["maps/curve.js","CURVE_PRESETS, monotoneCurve, curveTable"],["modes/slit.js","RATE_TYPES, MAX_HISTORY, rateAt, distanceTable, ageAt, lineGeometry, historyRows"],["gpu/store.js","MAX_STORE_LAYERS, BUDGET_DESKTOP, BUDGET_ANDROID, BUDGET_IOS, workingSize, frameBytes, isIOS, defaultBudget, layerCount, bufferText"],["gpu/gl.js","createContext, program, texParams, drawQuad"],["gpu/blend.js","BLEND_MODES, BLEND_INDEX, DECAYS, DECAY_INDEX, hexRgb, splitUniforms"],["gpu/mapgen.js","MapGen"],["gpu/slit.js","Slit"],["mosh/codec/bitio.js","BitWriter, extractBits, BitReader, ueBits, seBits, rbspToEbsp, ebspToRbsp"],["mosh/codec/tables.js","ZIGZAG4x4, CBP_INTER_FROM_CODE, CBP_INTER_TO_CODE, CHROMA_QP, POS_CLASS, QUANT_MF, DEQUANT_V, COEFF_TOKEN_LEN, COEFF_TOKEN_BITS, CHROMA_DC_COEFF_TOKEN_LEN, CHROMA_DC_COEFF_TOKEN_BITS, TOTAL_ZEROS_LEN, TOTAL_ZEROS_BITS, CHROMA_DC_TOTAL_ZEROS_LEN, CHROMA_DC_TOTAL_ZEROS_BITS, RUN_BEFORE_LEN, RUN_BEFORE_BITS, makeVlcDecoder, COEFF_TOKEN_DEC, CHROMA_DC_COEFF_TOKEN_DEC, TOTAL_ZEROS_DEC, CHROMA_DC_TOTAL_ZEROS_DEC, RUN_BEFORE_DEC"],["mosh/codec/transform.js","forward4x4, quant4x4, dequant4x4, idct4x4Add, hadamard2x2, quantChromaDC, dequantChromaDC, MbResidual, reconInterMB"],["mosh/codec/inter.js","LUMA_PAD, CHROMA_PAD, makeRef, allocRef, buildRef, buildHalf, predLuma, sadLuma, predChroma"],["mosh/codec/mvpred.js","MB_SKIP, MB_INTER, MB_PCM, MB_INTRA, makeMbInfo, allocMbInfo, mvPred16x16, mvSkip, lumaNC, chromaNC"],["mosh/codec/cavlc.js","writeResidualBlock, readResidualBlock"],["mosh/codec/intra.js","I16_V, I16_H, I16_DC, I16_PLANE, IC_DC, IC_H, IC_V, IC_PLANE, predIntra16, predIntraChroma, dequantLumaDC, IntraResidual, reconIntra16, intraResidual, sadBlock, dcScan, acScan"],["mosh/codec/headers.js","NAL_SLICE, NAL_IDR, NAL_SPS, NAL_PPS, chooseLevel, align16, streamParams, spsNal, ppsNal, writeSliceHeader, headerForFrame, sliceHeaderBits, sliceNal, frameSelector, keptFrames, annexB, splitAnnexB, parseNal"],["mosh/codec/color.js","rgbaToYuv420, padPlane, yuv420ToRgba"],["mosh/codec/wasm-none.js","KERNELS_WASM"],["mosh/codec/wasm.js","setWasmEnabled, compileKernels, setKernelsModule, Kernels"],["mosh/codec/decoder.js","Decoder, cropPicture"],["mosh/splice.js","REC_SKIP, REC_INTER, REC_PCM, parsePacket, recordBuffers, compose"],["gpu/moshfx.js","PREROLL, CP_EVERY, MoshFx"],["gpu/post.js","ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, motionField, Post"],["gpu/engine.js","Engine"],["gpu/gpu-worker.js",""]]);
 const ENCODE_WORKER = __W([["io/encode-worker.js",""]]);
 // The clock of a source with no video frames (an audio file or a still): ASCII mode only.
 const CLOCK_WORKER = __W([["io/clock-worker.js",""]]);
@@ -16799,6 +16897,9 @@ function setMode(m) {
 
 // ---- Mosh (Time Map and Slit Scan): the analysis pass encodes the video once at the mosh size.
 const moshOn = () => (settings.mode === 'timemap' && !!settings.timemap.mosh) || (settings.mode === 'slitscan' && !!settings.slitscan.mosh && !!settings.slitscan.time);
+// The mosh analysis runs for Mosh, and for Motion smear (its motion vectors).
+const smearOn = () => settings.mode !== 'ascii' && !!(settings.smear && settings.smear.on);
+const analysisOn = () => moshOn() || smearOn();
 const moshDims = () => moshSize(player.info.width, player.info.height, Number(settings.mosh.size));
 const moshKey = () => {
   const d = moshDims();
@@ -16807,11 +16908,11 @@ const moshKey = () => {
 let moshTimer = 0;
 function scheduleMosh() {
   clearTimeout(moshTimer);
-  if (!moshOn() || !player || !player.info || !currentFile) return;
+  if (!analysisOn() || !player || !player.info || !currentFile) return;
   const key = moshKey();
   if (key === moshPass.doneKey || key === moshPass.key) return;
   moshTimer = setTimeout(() => {
-    if (!moshOn() || moshKey() !== key) return;
+    if (!analysisOn() || moshKey() !== key) return;
     const d = moshDims();
     quiet(gpu.call({ cmd: 'moshClear' }));
     // An encode of this look that was made before: no new pass.
@@ -17056,8 +17157,8 @@ function change(path, value, final) {
   if (path.startsWith('ascii.')) return asciiChanged(final);
   if (path === 'timemap.mosh') clampDelay();
   if (path === 'mode') modeChanged();
-  if (path === 'mode' || path === 'loopPixels' || path.startsWith('mosh.') || path.endsWith('.mosh') || path === 'slitscan.time') scheduleMosh();
-  const rebuild = ['timemap.mosh', 'slitscan.mosh', 'map.source', 'map.type', 'mode', 'composite.mode', 'composite.decay', 'look.tint', 'slitscan.time', 'slitscan.rateType', 'echo.on', 'diff.on', 'rgbSplit.on', 'rgbSplit.mode'];
+  if (path === 'mode' || path === 'loopPixels' || path.startsWith('mosh.') || path.endsWith('.mosh') || path === 'slitscan.time' || path === 'smear.on') scheduleMosh();
+  const rebuild = ['timemap.mosh', 'slitscan.mosh', 'map.source', 'map.type', 'mode', 'composite.mode', 'composite.decay', 'look.tint', 'slitscan.time', 'slitscan.rateType', 'echo.on', 'smear.on', 'diff.on', 'rgbSplit.on', 'rgbSplit.mode'];
   if (rebuild.includes(path) || (path === 'look.offset' && (value > 0) !== !!document.querySelector('[data-key="look.offsetAngle"]'))) {
     inspector.build(settings, limits());
     updateThumbs();
@@ -18211,6 +18312,8 @@ async function start() {
     },
     onDone: () => {
       redrawPaused();
+      // Motion smear waited for the motion of the video: its note changes.
+      if (smearOn() && document.querySelector('details[data-name="smear"]')) inspector.build(settings, limits());
     },
     onError: (msg) => {
       if (!restarting) showMessage(`The mosh analysis stopped: ${msg}`);
@@ -18236,6 +18339,7 @@ async function start() {
   inspector = new Inspector($('inspector'), {
     change, openMap, info: () => mapInfo,
     moshPass: () => moshPass,
+    smearReady: () => !!(moshPass && player && player.info && currentFile && moshPass.doneKey === moshKey()),
     moshDefault: () => {
       // One undo step: the encoder look back to the neomosh defaults.
       history.record(JSON.stringify(settings), 'moshDefault');
@@ -19981,7 +20085,7 @@ const { setWasmEnabled, compileKernels, setKernelsModule, Kernels } = __M["mosh/
 const { Decoder, cropPicture } = __M["mosh/codec/decoder.js"]();
 const { REC_SKIP, REC_INTER, REC_PCM, parsePacket, recordBuffers, compose } = __M["mosh/splice.js"]();
 const { PREROLL, CP_EVERY, MoshFx } = __M["gpu/moshfx.js"]();
-const { ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, Post } = __M["gpu/post.js"]();
+const { ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, motionField, Post } = __M["gpu/post.js"]();
 const { Engine } = __M["gpu/engine.js"]();
 const { PreviewAudio } = __M["app/audio.js"]();
 const { MOSH_SIZES, MOSH_LOOK, MOSH_DEFAULTS, moshSize, lookOf } = __M["mosh/look.js"]();

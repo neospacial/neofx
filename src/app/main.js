@@ -162,6 +162,9 @@ function setMode(m) {
 
 // ---- Mosh (Time Map and Slit Scan): the analysis pass encodes the video once at the mosh size.
 const moshOn = () => (settings.mode === 'timemap' && !!settings.timemap.mosh) || (settings.mode === 'slitscan' && !!settings.slitscan.mosh && !!settings.slitscan.time);
+// The mosh analysis runs for Mosh, and for Motion smear (its motion vectors).
+const smearOn = () => settings.mode !== 'ascii' && !!(settings.smear && settings.smear.on);
+const analysisOn = () => moshOn() || smearOn();
 const moshDims = () => moshSize(player.info.width, player.info.height, Number(settings.mosh.size));
 const moshKey = () => {
   const d = moshDims();
@@ -170,11 +173,11 @@ const moshKey = () => {
 let moshTimer = 0;
 function scheduleMosh() {
   clearTimeout(moshTimer);
-  if (!moshOn() || !player || !player.info || !currentFile) return;
+  if (!analysisOn() || !player || !player.info || !currentFile) return;
   const key = moshKey();
   if (key === moshPass.doneKey || key === moshPass.key) return;
   moshTimer = setTimeout(() => {
-    if (!moshOn() || moshKey() !== key) return;
+    if (!analysisOn() || moshKey() !== key) return;
     const d = moshDims();
     quiet(gpu.call({ cmd: 'moshClear' }));
     // An encode of this look that was made before: no new pass.
@@ -419,8 +422,8 @@ function change(path, value, final) {
   if (path.startsWith('ascii.')) return asciiChanged(final);
   if (path === 'timemap.mosh') clampDelay();
   if (path === 'mode') modeChanged();
-  if (path === 'mode' || path === 'loopPixels' || path.startsWith('mosh.') || path.endsWith('.mosh') || path === 'slitscan.time') scheduleMosh();
-  const rebuild = ['timemap.mosh', 'slitscan.mosh', 'map.source', 'map.type', 'mode', 'composite.mode', 'composite.decay', 'look.tint', 'slitscan.time', 'slitscan.rateType', 'echo.on', 'diff.on', 'rgbSplit.on', 'rgbSplit.mode'];
+  if (path === 'mode' || path === 'loopPixels' || path.startsWith('mosh.') || path.endsWith('.mosh') || path === 'slitscan.time' || path === 'smear.on') scheduleMosh();
+  const rebuild = ['timemap.mosh', 'slitscan.mosh', 'map.source', 'map.type', 'mode', 'composite.mode', 'composite.decay', 'look.tint', 'slitscan.time', 'slitscan.rateType', 'echo.on', 'smear.on', 'diff.on', 'rgbSplit.on', 'rgbSplit.mode'];
   if (rebuild.includes(path) || (path === 'look.offset' && (value > 0) !== !!document.querySelector('[data-key="look.offsetAngle"]'))) {
     inspector.build(settings, limits());
     updateThumbs();
@@ -1574,6 +1577,8 @@ async function start() {
     },
     onDone: () => {
       redrawPaused();
+      // Motion smear waited for the motion of the video: its note changes.
+      if (smearOn() && document.querySelector('details[data-name="smear"]')) inspector.build(settings, limits());
     },
     onError: (msg) => {
       if (!restarting) showMessage(`The mosh analysis stopped: ${msg}`);
@@ -1599,6 +1604,7 @@ async function start() {
   inspector = new Inspector($('inspector'), {
     change, openMap, info: () => mapInfo,
     moshPass: () => moshPass,
+    smearReady: () => !!(moshPass && player && player.info && currentFile && moshPass.doneKey === moshKey()),
     moshDefault: () => {
       // One undo step: the encoder look back to the neomosh defaults.
       history.record(JSON.stringify(settings), 'moshDefault');

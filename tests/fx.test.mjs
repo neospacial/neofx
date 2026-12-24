@@ -6,7 +6,7 @@ import { assert, hasFfmpeg } from './lib/util.mjs';
 import { makeFixtures } from '../tools/make-fixtures.mjs';
 import { FIX_DIR } from './fixtures.test.mjs';
 import { launch, open } from './playback.test.mjs';
-import { echoRunIn } from '../src/gpu/post.js';
+import { echoRunIn, motionField } from '../src/gpu/post.js';
 import { DEFAULTS, clone } from '../src/app/settings.js';
 
 let chromium = null;
@@ -156,7 +156,48 @@ export const tests = [
     },
   },
   {
-    name: 'the FX tab: Mosh, Echo, Difference, RGB split; a switch shows its controls; RGB split is off with Mosh',
+    name: 'Motion smear: the motion field (Node): the motion of a block is minus its vector, scaled; smoothing averages the blocks',
+    fn() {
+      const rec = { mvx: Int16Array.from([8, 0, 0, 0]), mvy: Int16Array.from([-4, 0, 0, 0]) };
+      const a = motionField(rec, 2, 2, 2, 1, 0);
+      assert(a[0] === -4 && a[1] === 1 && a[2] === 0, `scaled ${Array.from(a)}`);
+      const b = motionField(rec, 2, 2, 2, 1, 1);
+      assert(Math.abs(b[0] + 1) < 1e-6 && Math.abs(b[6] + 1) < 1e-6, `smoothed ${Array.from(b)}`);
+      assert(motionField(null, 2, 2, 1, 1, 0) === null, 'no P-frame: none');
+    },
+  },
+  {
+    name: 'Motion smear: it waits for the mosh analysis (also with Mosh off), then drags the picture; a seek = playing in order',
+    timeout: 180000,
+    async fn() {
+      if (!ok()) return;
+      await withVideo('color.mp4', async (page) => {
+        const r = await page.evaluate(async () => {
+          const N = window.neofx;
+          await window.__set({ mode: 'timemap', 'timemap.maxDelay': 0 });
+          await N.player.seek(60);
+          const plain = await window.__px();
+          await window.__set({ 'smear.on': true, 'smear.amount': 0.85, 'smear.length': 3 });
+          const waiting = /analysis/.test(document.querySelector('details[data-name="smear"]').textContent);
+          const n = N.player.frameCount;
+          await new Promise((res) => { const k = async () => ((await N.gpu.call({ cmd: 'moshStatus' })).count >= n ? res() : setTimeout(k, 200)); setTimeout(k, 300); });
+          for (let t = 20; t <= 60; t++) await N.player.seek(t);
+          const inOrder = await window.__px();
+          await N.player.seek(4);
+          await N.player.seek(60);
+          const seek = await window.__px();
+          let moved = 0;
+          for (let i = 0; i < plain.length; i++) if (Math.abs(plain[i] - inOrder[i]) > 8) moved++;
+          return { waiting, moved: moved / plain.length, seek: window.__maxDiff(inOrder, seek), mosh: N.settings.timemap.mosh };
+        });
+        assert(r.waiting && r.mosh === false, `waits for the analysis, Mosh off: ${JSON.stringify(r)}`);
+        assert(r.moved > 0.02, `the smear changes the picture: ${r.moved}`);
+        assert(r.seek <= 1, `a seek = playing in order: ${r.seek}`);
+      });
+    },
+  },
+  {
+    name: 'the FX tab: Mosh, Echo, Motion smear, Difference, RGB split; a switch shows its controls; RGB split is off with Mosh',
     timeout: 120000,
     async fn() {
       if (!ok()) return;
@@ -164,7 +205,7 @@ export const tests = [
         await page.evaluate(() => window.neofx.change('mode', 'timemap', true));
         await page.click('.tabBar button[data-tab="fx"]');
         const vis = await page.evaluate(() => [...document.querySelectorAll('#inspector details')].filter((d) => d.offsetParent !== null).map((d) => d.dataset.name));
-        assert(vis.join() === 'mosh,echo,diff,rgb', `the FX tab: ${vis}`);
+        assert(vis.join() === 'mosh,echo,smear,diff,rgb', `the FX tab: ${vis}`);
         await page.click('[data-key="echo.on"] button[data-value="true"]');
         await page.waitForSelector('[data-key="echo.amount"]');
         await page.evaluate(() => window.neofx.change('timemap.mosh', true));
