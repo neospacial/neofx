@@ -100,15 +100,13 @@
   </section>
 
   <div id="bottomBar">
+    <label class="res" title="Preview resolution (the export has its own size)"><span>Preview</span> <select id="resSelect" aria-label="Preview resolution">
+      <option value="360">360p</option><option value="540" selected>540p</option><option value="720">720p</option><option value="1080">1080p</option><option value="0">Source</option>
+    </select></label>
     <button id="openBtn" class="pill" type="button">OPEN</button>
     <button id="undoBtn" class="round" type="button" disabled aria-label="Undo" title="Undo (Ctrl+Z)">↶</button>
     <button id="redoBtn" class="round" type="button" disabled aria-label="Redo" title="Redo (Shift+Ctrl+Z)">↷</button>
     <button id="exportBtn" class="pill solid" type="button" disabled>EXPORT</button>
-  </div>
-  <div id="resHome" hidden>
-    <label class="res">Preview <select id="resSelect">
-      <option value="360">360p</option><option value="540" selected>540p</option><option value="720">720p</option><option value="1080">1080p</option><option value="0">Source</option>
-    </select></label>
   </div>
 </div>
 <div id="camera" role="dialog" aria-modal="true" aria-label="Camera" hidden>

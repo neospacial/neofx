@@ -261,9 +261,9 @@ export const tests = [
         assert(JSON.stringify(await S(page)) === JSON.stringify(before), 'undo returns the last look');
         await page.evaluate(() => window.neofx.randomize(undefined, 1234));
         assert(JSON.stringify(await S(page)) === JSON.stringify(r1), 'the same seed, the same look');
-        // The dice of one section (the Look tab).
+        // The dice of one section (the Look section, in the Mix tab).
         await page.evaluate(() => window.neofx.toggleLock('time'));
-        await page.click('.tabBar button[data-tab="look"]');
+        await page.click('.tabBar button[data-tab="mix"]');
         const t0 = await S(page);
         await page.click('[data-dice="look"]');
         const t1 = await S(page);
@@ -519,12 +519,23 @@ export const tests = [
         // Tabs: one group at a time; two rows of them on a phone.
         await page.click('.tabBar button[data-tab="mix"]');
         const vis = await page.evaluate(() => [...document.querySelectorAll('#inspector details')].filter((d) => d.offsetParent !== null).map((d) => d.dataset.name));
-        assert(vis.join() === 'composite', `the Mix tab: ${vis}`);
+        assert(vis.join() === 'composite,look', `the Mix tab: ${vis}`);
+        // Time Map: 5 tabs, FX the last (the Mosh section in it); no Look tab.
+        const tabs = await page.evaluate(() => [...document.querySelectorAll('.tabBar button')].map((b) => b.dataset.tab));
+        assert(tabs.join() === 'presets,map,time,mix,fx', `the tabs ${tabs}`);
         await page.click('.tabBar button[data-tab="map"]');
         const vis2 = await page.evaluate(() => [...document.querySelectorAll('#inspector details')].filter((d) => d.offsetParent !== null).map((d) => d.dataset.name));
         assert(vis2.includes('map') && !vis2.includes('composite'), `the Map tab: ${vis2}`);
         const rows = await page.evaluate(() => new Set([...document.querySelectorAll('.tabBar button')].map((b) => Math.round(b.getBoundingClientRect().top))).size);
         assert(rows === 2, `two rows of tabs: ${rows}`);
+        // The short second row is centred (5 tabs: 3 + 2).
+        const centre = await page.evaluate(() => {
+          const b = [...document.querySelectorAll('.tabBar button')].map((x) => x.getBoundingClientRect());
+          const bar = document.querySelector('.tabBar').getBoundingClientRect();
+          const row2 = b.slice(3);
+          return [Math.round(row2[0].left - bar.left), Math.round(bar.right - row2[row2.length - 1].right)];
+        });
+        assert(Math.abs(centre[0] - centre[1]) <= 2, `the second row is centred: ${centre}`);
         // The transport: SVG icons (the media symbols are emoji on iOS).
         const icons = await page.evaluate(() => [...document.querySelectorAll('#transport .controls button')].filter((b) => b.offsetParent !== null && /^(first|prev|play|next|last)$/.test(b.dataset.act)).map((b) => !!b.querySelector('svg') && !b.textContent.trim()));
         assert(icons.length >= 1 && icons.every(Boolean), `transport icons ${icons}`);

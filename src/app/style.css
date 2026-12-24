@@ -153,10 +153,10 @@ body.drag #addBtn{outline:2px solid var(--accent);outline-offset:6px}
   box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 -2px 3px rgba(0,0,0,.45),0 2px 4px rgba(0,0,0,.7)}
 #transport [data-act="play"]:active{background:radial-gradient(circle at 50% 70%,#5a6068 0%,#3c4047 55%,#24272b 100%);box-shadow:inset 0 2px 4px rgba(0,0,0,.6)}
 #transport [data-act="play"] svg{filter:drop-shadow(0 1px 1px rgba(0,0,0,.6))}
-#transport .time,#transport .frame{font-variant-numeric:tabular-nums;color:var(--dim);font-size:11px;white-space:nowrap;flex:none}
-#transport .frame{min-width:46px}
+#transport .time,#transport .frame{font-variant-numeric:tabular-nums;color:#d6dbe1;font-size:12px;font-weight:700;white-space:nowrap;flex:none}
+#transport .frame{min-width:52px}
 /* the time changes each frame: its box stays the same size (no layout of the row) */
-#transport .time{min-width:126px;contain:layout paint}
+#transport .time{min-width:142px;contain:layout paint}
 #transport .frame{contain:layout paint}
 #transport .strip{flex:1 1 120px;min-width:80px;height:40px;border:1px solid #fff;border-radius:6px;touch-action:none;cursor:pointer}
 #viewBar{display:flex;gap:2px;flex:none;background:#000;border-radius:7px;padding:2px;border:1px solid var(--line)}
@@ -217,31 +217,40 @@ body.noVideo #viewBar{display:none}
 #modeDots i.off{opacity:.3}
 
 /* the controls of the tab: sections in columns, the tabs at the bottom (a tongue pointing down) */
-#inspector{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr));gap:0 22px;
-  padding:6px 16px 0;align-content:start;border-top:1px solid rgba(0,0,0,.5);box-shadow:inset 0 1px 0 rgba(255,255,255,.10)}
-#inspector details[data-tab]{display:none;min-width:0}
+/* the sections of a tab: columns of 340–440 px, the rows centred (no empty space on the right) */
+#inspector{display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-start;gap:0 22px;
+  padding:6px 16px 0;border-top:1px solid rgba(0,0,0,.5);box-shadow:inset 0 1px 0 rgba(255,255,255,.10)}
+#inspector details[data-tab]{display:none;min-width:0;flex:1 1 min(340px,100%);max-width:440px}
 #inspector details.shown{display:block}
 #inspector details > summary{list-style:none;display:flex;align-items:center;height:30px;margin:9px 0 1px;
   font-size:9px;letter-spacing:.24em;font-weight:800;color:#f0f4f8;text-transform:uppercase;text-shadow:0 1px 1px rgba(0,0,0,.6);
   border-top:1px solid rgba(0,0,0,.45);box-shadow:inset 0 1px 0 rgba(255,255,255,.10);pointer-events:none}
 #inspector details > summary::-webkit-details-marker{display:none}
 #inspector details > summary .secTools{pointer-events:auto;margin-left:auto}
-.tabBar{grid-column:1 / -1;display:grid;gap:2px;grid-template-columns:repeat(var(--n,6),1fr);
+.tabBar{flex:0 0 calc(100% + 32px);display:flex;flex-wrap:wrap;justify-content:center;gap:2px;
   margin:14px -16px 0;padding:0 10px 8px;background:linear-gradient(180deg,#34383e,#2c2f34);
   border-top:1px solid rgba(0,0,0,.5);box-shadow:0 -1px 0 rgba(255,255,255,.10),0 -8px 14px rgba(0,0,0,.35);border-radius:0 0 9px 9px}
 .tabBar button{min-width:0;border:0;cursor:pointer;font-size:9.5px;letter-spacing:.13em;font-weight:700;padding:8px 4px 9px;
   min-height:38px;border-radius:0 0 6px 6px;color:#c2c8d0;background:rgba(0,0,0,.14);text-shadow:0 1px 1px rgba(0,0,0,.55);
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-shadow:none;text-transform:uppercase}
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-shadow:none;text-transform:uppercase;flex:1 1 0}
 .tabBar button.on{color:#f4f8fc;background:linear-gradient(0deg,#282c32,#3a3f47);box-shadow:inset 0 -2px 4px rgba(0,0,0,.7),0 -1px 0 rgba(255,255,255,.12)}
-@media (max-width:719px){.tabBar{grid-template-columns:repeat(var(--n2,3),1fr)}}
+/* two rows on a narrow window: --n2 tabs a row; the shorter row centred */
+@media (max-width:719px){.tabBar button{flex:0 0 calc((100% - (var(--n2,3) - 1) * 2px) / var(--n2,3))}}
 
-/* the bottom bar: OPEN, undo, redo, EXPORT */
+/* the bottom bar: the Preview resolution, OPEN, undo, redo, EXPORT */
 #bottomBar{display:flex;align-items:center;gap:12px;width:min(760px,calc(100% - 24px));margin:24px auto calc(28px + env(safe-area-inset-bottom))}
 .pill{flex:1 1 0;height:var(--unit);border-radius:calc(var(--unit) / 2);font-size:13px;letter-spacing:.34em;text-indent:.34em;font-weight:700;
   border:2px solid #fff;background:transparent;color:#fff;box-shadow:none}
 .pill.solid{background:var(--w);color:var(--b);border:0}
 .round{flex:none;width:48px;height:48px;border-radius:50%;padding:0;font-size:18px;background:transparent;border:1px solid rgba(255,255,255,.45);box-shadow:none}
 .pill:not([disabled]):active,.round:not([disabled]):active{transform:scale(.975)}
+/* the Preview resolution (of the preview only, not the export): a small dark pill at the left */
+#bottomBar label.res{flex:none;display:flex;flex-direction:column;align-items:center;gap:3px}
+#bottomBar label.res span{font-size:8px;letter-spacing:.22em;font-weight:700;color:var(--dim);text-transform:uppercase;line-height:1}
+#bottomBar label.res select{height:34px;min-height:0;width:76px;padding:0 8px;border-radius:17px;font-size:12px;font-weight:700;
+  color:#fff;background:#000;border:1px solid rgba(255,255,255,.45);text-align:center}
+@media (max-width:719px){#bottomBar{gap:8px}#bottomBar .pill{min-width:0;padding:0;font-size:12px;letter-spacing:.18em;text-indent:.18em}#bottomBar .round{width:44px;height:44px}#bottomBar label.res span{display:none}#bottomBar label.res select{height:44px;border-radius:22px;width:66px;padding:0 4px}}
+@media (max-width:359px){#bottomBar{gap:5px}#bottomBar .pill{letter-spacing:.08em;text-indent:.08em}#bottomBar label.res select{width:58px}}
 
 /* ---------- the settings, in the metal ---------- */
 .section{border:0}
@@ -257,7 +266,7 @@ body.noVideo #viewBar{display:none}
   background:linear-gradient(180deg,#f4f6f9 0%,#ccd1d8 46%,#8d939b 100%);border:1px solid #202327;box-shadow:0 2px 3px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.9)}
 .setting input[type=range]::-moz-range-thumb,#zoomSlider::-moz-range-thumb,.asciiBody input[type=range]::-moz-range-thumb{width:17px;height:17px;border-radius:50%;
   background:linear-gradient(180deg,#f4f6f9 0%,#ccd1d8 46%,#8d939b 100%);border:1px solid #202327;box-shadow:0 2px 3px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.9)}
-.setting input[type=number],.setting select,.asciiBody select,.asciiBody input[type=text],.exportRow select,.exportRow input,#panel label.res select{
+.setting input[type=number],.setting select,.asciiBody select,.asciiBody input[type=text],.exportRow select,.exportRow input{
   width:100%;min-width:0;font:inherit;font-size:11px;font-weight:600;color:#e9edf2;padding:5px 6px;min-height:30px;
   border:1px solid var(--line);border-radius:5px;background:var(--well);box-shadow:inset 0 1px 2px rgba(0,0,0,.8),0 1px 0 rgba(255,255,255,.14)}
 .setting .unit{font-size:10px;color:var(--dim)}
@@ -302,8 +311,6 @@ body.noVideo #viewBar{display:none}
 .presetCard canvas{width:100%;aspect-ratio:16/9;border-radius:4px;background:#000}
 .presetCard span{font-size:10px;line-height:1.2;letter-spacing:.04em}
 .presetCard:hover{border-color:#fff}
-#panel label.res{display:grid;grid-template-columns:minmax(84px,34%) 1fr;align-items:center;gap:8px;padding:5px 0;
-  font-size:9.5px;letter-spacing:.14em;font-weight:700;text-transform:uppercase;color:#e6eaf0}
 @media (pointer:coarse){button,select{min-height:44px}.segs button{min-height:40px}.setting input[type=range]{min-height:32px}}
 
 /* the ASCII controls (neoascii's knobs) */

@@ -40,10 +40,6 @@ export class Inspector {
   build(settings, limits) {
     const S = settings;
     const r = this.root;
-    // The Preview resolution lives in the last tab: it goes back to its home over the rebuild.
-    const res = r.querySelector('label.res');
-    const home = document.getElementById('resHome');
-    if (res && home) home.append(res);
     r.textContent = '';
     this.rows = {};
     this.tiles = {};
@@ -55,8 +51,8 @@ export class Inspector {
     const on = (key) => (v) => this.app.change(key, v);
     // The tab of each section (plan neofx-plan-ui-rework.md §4.4). The sections of a tab are open.
     const TABS = S.mode === 'slitscan'
-      ? { presets: 'presets', source: 'line', time2: 'time', warp: 'shape', mosh: 'mosh', composite: 'mix', look: 'mix', preview: 'mix' }
-      : { presets: 'presets', map: 'map', adjust: 'map', anim: 'map', time: 'time', mosh: 'mosh', composite: 'mix', look: 'look', preview: 'look' };
+      ? { presets: 'presets', source: 'line', time2: 'time', warp: 'shape', composite: 'mix', look: 'mix', mosh: 'fx' }
+      : { presets: 'presets', map: 'map', adjust: 'map', anim: 'map', time: 'time', composite: 'mix', look: 'mix', mosh: 'fx' };
     const sec = (name, title) => {
       const d = section(title, true);
       d.dataset.name = name;
@@ -103,8 +99,6 @@ export class Inspector {
         d.append(body);
         this.app.asciiRender(body, tb.items);
       }
-      const last = tabs[tabs.length - 1].id;
-      this.previewSection(sec, last);
       this.tabBar(tabs.map((tb) => [tb.id, tb.name]));
       return;
     }
@@ -254,18 +248,10 @@ export class Inspector {
     if (S.mode === 'timemap') add(look, slider({ key: 'look.offset', label: 'Spatial offset', min: 0, max: 64, step: 0.5, value: L.offset, def: 0, unit: 'px', onChange: on('look.offset') }));
     if (S.mode === 'timemap' && L.offset > 0) add(look, slider({ key: 'look.offsetAngle', label: 'Offset angle', min: 0, max: 360, step: 1, value: L.offsetAngle, def: 0, unit: '°', onChange: on('look.offsetAngle') }));
 
-    this.previewSection(sec);
+    // FX (the sub-modes, plan neofx-plan-submodes.md §8): the last tab, as in ASCII.
     this.tabBar(S.mode === 'slitscan'
-      ? [['presets', 'Presets'], ['line', 'Line'], ['time', 'Time'], ['shape', 'Shape'], ['mosh', 'Mosh'], ['mix', 'Mix']]
-      : [['presets', 'Presets'], ['map', 'Map'], ['time', 'Time'], ['mosh', 'Mosh'], ['mix', 'Mix'], ['look', 'Look']]);
-  }
-
-  // The last tab: the Preview resolution (and the performance test).
-  previewSection(sec, tab) {
-    const d = sec('preview', 'Preview');
-    if (tab) d.dataset.tab = tab;
-    const res = document.querySelector('#resHome label.res');
-    if (res) d.append(res);
+      ? [['presets', 'Presets'], ['line', 'Line'], ['time', 'Time'], ['shape', 'Shape'], ['mix', 'Mix'], ['fx', 'FX']]
+      : [['presets', 'Presets'], ['map', 'Map'], ['time', 'Time'], ['mix', 'Mix'], ['fx', 'FX']]);
   }
 
   // The tabs at the bottom of the panel (plan neofx-plan-ui-rework.md §4.2).
