@@ -324,7 +324,7 @@ export const tests = [
         assert(g.length === PRESETS.length && g.length >= 50 && g.every((x) => x.drawn), `gallery ${JSON.stringify(g.filter((x) => !x.drawn))}`);
         // The groups: the mode in use first, a heading with the count.
         const heads = await page.evaluate(() => [...document.querySelectorAll('.presetGroup')].map((h) => h.dataset.group));
-        assert(heads.length === 3 && heads[0] === 'timemap', `groups ${heads}`);
+        assert(heads.length === 4 && heads[0] === 'timemap', `groups ${heads}`);
         // A Mosh preset: Mosh on and its Refresh; the encoder look stays.
         await page.click('.presetCard[data-preset="moshblocks"]');
         const dm = await S(page);
@@ -491,7 +491,7 @@ export const tests = [
         await page.setViewportSize({ width: 800, height: 844 });
         await page.click('#viewBar button[data-view="split"]');
         await page.setViewportSize(PHONE);
-        await page.waitForTimeout(100);
+        await page.waitForFunction(() => window.neofx.settings.view === 'result', null, { timeout: 3000 }).catch(() => {});
         assert((await page.evaluate(() => window.neofx.settings.view)) === 'result', 'a phone shows Result');
         // The carousel: the arrows, the title, the dots.
         assert((await S(page)).mode === 'timemap', 'the test opens in Time Map');

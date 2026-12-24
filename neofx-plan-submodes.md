@@ -1,6 +1,6 @@
 # neofx — Sub-modes: Echo, Motion smear, Difference, RGB time split, Sound, more maps (plan, draft 1)
 
-Status: **agreed** (answers in §10). Built: the panel changes, Echo, Difference, RGB time split, Motion smear (Time Map and Slit Scan), the 10 new maps.
+Status: **agreed** (answers in §10). Built: the panel changes, Echo, Difference, RGB time split, Motion smear, Sound links (Time Map and Slit Scan), the 10 new maps, 20 new presets (a new FX group). Next: ASCII on the GPU (then Echo and Motion smear in ASCII).
 
 ## 1. Goal
 
@@ -157,8 +157,13 @@ audio source, about 1.2 s for 3 minutes) drives the sliders of Time Map and Slit
   Amount (−1 to 1 of the slider's range), Smoothing (0–1).
 - The value of a target at frame t = its setting + amount × range × source(t). The source is
   looked up at the frame's time, so playback, seeks and the export give the same picture.
-- Each frame sends the changed values to the engine with the frame (not as a settings change: no
-  undo step, no save, no redraw of the panel).
+- As built: the main thread sends the sound table and the frame times to the engine once (a new
+  source, a new analysis, a GPU restart); the engine applies the links to its settings for each
+  frame it draws (`gpu/sound.js`), so there is no message per frame, no undo step, no redraw of the
+  panel. The frames the engine keeps (the Echo history, the mosh state) are keyed by the settings
+  without the links. The smoothing is a one-pole filter along the whole table (0–0.95): the value at
+  a row depends on the rows before it only. A link up to Max delay keeps the frames of the highest
+  value it can reach.
 - **Allowed targets:** only sliders that change the render, not the analysis:
   - Time Map: Max delay (within the store), Delay steps, the map's own sliders (phase, angle,
     position, scale ...), Map adjustments (black / white / gamma / contrast / offset), Opacity,
@@ -169,7 +174,8 @@ audio source, about 1.2 s for 3 minutes) drives the sliders of Time Map and Slit
     mosh size and look (a new mosh analysis).
 - Needs sound: the video's own track or a replacement audio file. With no sound, the section says
   so and the links do nothing.
-- A small meter beside each link shows the source moving.
+- A small meter beside each link shows the source moving. (Not built: it would need a redraw of the
+  panel during playback.)
 
 ## 7. More built-in maps
 

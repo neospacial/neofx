@@ -27,8 +27,12 @@ const ms = (slit, refresh, more = {}) => m2({ time: true, ...slit, mosh: true },
 const tint = (colors, amount = 1) => ({ look: { tint: true, tintColors: colors, tintAmount: amount } });
 
 // The group of a preset in the gallery.
-export const presetGroup = (p) => (p.s.timemap && p.s.timemap.mosh) || (p.s.slitscan && p.s.slitscan.mosh) ? 'mosh' : p.s.mode;
-export const PRESET_GROUPS = [['timemap', 'Time Map'], ['slitscan', 'Slit Scan'], ['mosh', 'Mosh']];
+const fxOn = (s) => !!((s.echo && s.echo.on) || (s.smear && s.smear.on) || (s.diff && s.diff.on) || (s.rgbSplit && s.rgbSplit.on) || (s.sound && s.sound.links && s.sound.links.length));
+export const presetGroup = (p) => (p.s.timemap && p.s.timemap.mosh) || (p.s.slitscan && p.s.slitscan.mosh) ? 'mosh' : fxOn(p.s) ? 'fx' : p.s.mode;
+export const PRESET_GROUPS = [['timemap', 'Time Map'], ['slitscan', 'Slit Scan'], ['mosh', 'Mosh'], ['fx', 'FX']];
+// The sub-modes (FX tab).
+const echo = (o) => ({ echo: { on: true, ...o } });
+const fx = (...parts) => parts.reduce((a, b) => merge(a, b), {});
 
 export const PRESETS = [
   { id: 'wave', name: 'Time wave', s: m1('linear', { angle: 90 }, { maxDelay: 30 }) },
@@ -86,6 +90,28 @@ export const PRESETS = [
   { id: 'moshtape', name: 'Lo-fi tape', s: mt('rows', { size: 24 }, { maxDelay: 16, blend: false }, 0.03, { look: { ageBrightness: 0.7 } }) },
   { id: 'moshtrail', name: 'Mosh trail', s: ms({ rate: 2, angle: 90, x: 0.4 }, 0.03) },
   { id: 'moshmelttrail', name: 'Melting trail', s: ms({ rate: 1, angle: 0, y: 0.45 }, 0.02, tint(['#ffffff', '#ff2bd6'], 0.4)) },
+  // The new maps.
+  { id: 'hextime', name: 'Hex time', s: m1('hexagons', { scale: 7 }, { maxDelay: 40, blend: false }, { map: { anim: { seedEvery: 40 } } }) },
+  { id: 'honeycomb', name: 'Honeycomb', s: m1('hexagons', { scale: 4, fill: 1 }, { maxDelay: 24 }) },
+  { id: 'maze', name: 'Truchet maze', s: m1('truchet', { cells: 8 }, { maxDelay: 30 }) },
+  { id: 'marble', name: 'Marble flow', s: m1('warp', { scale: 2.5, warp: 4 }, { maxDelay: 50 }, { map: { anim: { phaseSpeed: 0.01 } } }) },
+  { id: 'plasma', name: 'Plasma time', s: m1('plasma', { scale: 2, complexity: 4 }, { maxDelay: 40 }, { map: { anim: { phaseSpeed: 0.02 } } }) },
+  { id: 'flower', name: 'Time flower', s: m1('star', { points: 7, depth: 0.5, size: 0.8 }, { maxDelay: 45 }, { map: { anim: { rotSpeed: 1 } } }) },
+  { id: 'web', name: 'Spider web', s: m1('polar', { rings: 5, spokes: 16 }, { maxDelay: 20, blend: false }) },
+  { id: 'edgeecho', name: 'Edge echo', s: m1('edges', { strength: 6 }, { maxDelay: 30 }, tint(['#ffffff', '#00e5ff'], 0.6)) },
+  // FX: Echo, Motion smear, Difference, RGB time split, sound links.
+  { id: 'lighttrails', name: 'Light trails', s: m1('linear', { angle: 90 }, { maxDelay: 0 }, echo({ blend: 'lighten', amount: 0.9, zoom: 1 })) },
+  { id: 'feedback', name: 'Feedback tunnel', s: m1('radial', { radius: 0.9 }, { maxDelay: 20 }, echo({ blend: 'mix', amount: 0.75, zoom: 1.04, rotate: 1.5 })) },
+  { id: 'darktrails', name: 'Shadow trails', s: m1('linear', { angle: 90 }, { maxDelay: 0 }, echo({ blend: 'darken', amount: 0.85, zoom: 1 })) },
+  { id: 'extract', name: 'Motion extraction', s: m1('linear', { angle: 90, width: 4 }, { maxDelay: 4 }, { diff: { on: true, style: 'grey', gain: 3 } }) },
+  { id: 'glowtrails', name: 'Glowing motion', s: m1('linear', { angle: 90, width: 4 }, { maxDelay: 3 }, fx({ diff: { on: true, style: 'glow', gain: 4 } }, echo({ blend: 'lighten', amount: 0.85, zoom: 1 }))) },
+  { id: 'chroma', name: 'Chroma time', s: m1('radial', { radius: 0.9 }, { maxDelay: 30 }, { rgbSplit: { on: true, mode: 'add', spread: 6 } }) },
+  { id: 'chromascan', name: 'Chroma scan', s: m2({ time: true, rate: 1.5, angle: 90, x: 0.4 }, { rgbSplit: { on: true, mode: 'scale', scale: 0.3 } }) },
+  { id: 'echoscan', name: 'Echo scan', s: m2({ time: true, rate: 1, angle: 90, x: 0.5, warp: { twist: 60 } }, echo({ blend: 'mix', amount: 0.6, zoom: 1.01 })) },
+  { id: 'streaks', name: 'Motion streaks', s: m1('linear', { angle: 90 }, { maxDelay: 0 }, { smear: { on: true, length: 3, amount: 0.85, smooth: 1 } }) },
+  { id: 'beattunnel', name: 'Beat tunnel', s: m1('radial', { radius: 0.9 }, { maxDelay: 24 }, fx(echo({ blend: 'mix', amount: 0.7, zoom: 1.02 }), { sound: { links: [{ source: 'beat', target: 'echo.zoom', amount: 0.12, smooth: 0.3 }, { source: 'bass', target: 'echo.rotate', amount: 0.15, smooth: 0.6 }] } })) },
+  { id: 'bassdelay', name: 'Bass delay', s: m1('rings', { count: 4, softness: 1 }, { maxDelay: 10 }, { sound: { links: [{ source: 'bass', target: 'timemap.maxDelay', amount: 0.06, smooth: 0.5 }] } }) },
+  { id: 'beatscan', name: 'Beat twist', s: m2({ time: true, rate: 1.5, angle: 90, x: 0.5, y: 0.5 }, { sound: { links: [{ source: 'beat', target: 'slitscan.warp.twist', amount: 0.15, smooth: 0.4 }] } }) },
 ];
 
 // The settings of a preset: on the defaults, keeping the custom maps and the view of the user (a preset

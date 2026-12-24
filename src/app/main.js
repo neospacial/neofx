@@ -11,6 +11,7 @@ import { Inspector } from './ui/inspector.js';
 import { DEFAULTS, clone, setPath, migrateSettings } from './settings.js';
 import { MAPS } from '../maps/builtin.js';
 import { echoRunIn } from '../gpu/post.js';
+import { soundMax } from '../gpu/sound.js';
 import { loadImageMap, loadVideoMap } from '../maps/mapsource.js';
 import { THUMB_W, THUMB_H } from './ui/inspector.js';
 import { Analysis } from './analysis.js';
@@ -43,7 +44,7 @@ import { kindOf, loadAudio, loadStill, mixMono, exportAudio } from './sources.js
 const $ = (id) => document.getElementById(id);
 const VERSION = '@VERSION@';
 const DECODE_WORKER = "@WORKER:io/demux.js,io/timeline.js,io/decode-worker.js";
-const GPU_WORKER = "@WORKER:maps/builtin.js,maps/curve.js,modes/slit.js,gpu/store.js,gpu/gl.js,gpu/blend.js,gpu/mapgen.js,gpu/slit.js,mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-none.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/splice.js,gpu/moshfx.js,gpu/post.js,gpu/engine.js,gpu/gpu-worker.js";
+const GPU_WORKER = "@WORKER:maps/builtin.js,maps/curve.js,modes/slit.js,gpu/store.js,gpu/gl.js,gpu/blend.js,gpu/mapgen.js,gpu/slit.js,mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-none.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/splice.js,gpu/moshfx.js,gpu/post.js,gpu/sound.js,gpu/engine.js,gpu/gpu-worker.js";
 const ENCODE_WORKER = "@WORKER:io/encode-worker.js";
 // The clock of a source with no video frames (an audio file or a still): ASCII mode only.
 const CLOCK_WORKER = "@WORKER:io/clock-worker.js";
@@ -210,6 +211,7 @@ async function configureStore(saved = null) {
     if (st.key !== moshPass.data.key) moshPass.resend(moshPass.data.key);
   }
   player.setStore(r.n);
+  sendSound(); // (a new engine after a GPU restart has no table)
   preview.setSize(width, height);
   // The Max delay cannot be more than N - 1 (plan §6.4).
   clampDelay();
@@ -313,7 +315,7 @@ function effectDepth(hard = false) {
   if (settings.mode !== 'timemap') return 0;
   const m = settings.map;
   const motion = m.source === 'builtin' && m.type === 'motion' ? m.params.motion.frames + 1 : 0;
-  const need = Math.max(Math.min(settings.timemap.maxDelay, Math.max(0, store.n - 1)), motion);
+  const need = Math.max(Math.min(Math.ceil(soundMax(settings, 'timemap.maxDelay')), Math.max(0, store.n - 1)), motion);
   return pre ? Math.min(need + pre, Math.max(need, store.n - 1)) : need;
 }
 
@@ -423,7 +425,7 @@ function change(path, value, final) {
   if (path === 'timemap.mosh') clampDelay();
   if (path === 'mode') modeChanged();
   if (path === 'mode' || path === 'loopPixels' || path.startsWith('mosh.') || path.endsWith('.mosh') || path === 'slitscan.time' || path === 'smear.on') scheduleMosh();
-  const rebuild = ['timemap.mosh', 'slitscan.mosh', 'map.source', 'map.type', 'mode', 'composite.mode', 'composite.decay', 'look.tint', 'slitscan.time', 'slitscan.rateType', 'echo.on', 'smear.on', 'diff.on', 'rgbSplit.on', 'rgbSplit.mode'];
+  const rebuild = ['timemap.mosh', 'slitscan.mosh', 'map.source', 'map.type', 'mode', 'composite.mode', 'composite.decay', 'look.tint', 'slitscan.time', 'slitscan.rateType', 'echo.on', 'smear.on', 'diff.on', 'rgbSplit.on', 'rgbSplit.mode', 'sound.links'];
   if (rebuild.includes(path) || (path === 'look.offset' && (value > 0) !== !!document.querySelector('[data-key="look.offsetAngle"]'))) {
     inspector.build(settings, limits());
     updateThumbs();
@@ -678,6 +680,7 @@ async function asciiSources(soundReady = null) {
   if (stillSrc) ascii.setPicture(stillSrc.canvas);
   const cached = audioSrc && audioSrc.table;
   ascii.setSources({ table: cached ? audioSrc.table : null, ...base, peaks: cached ? audioSrc.peaks : null });
+  sendSound();
   settings.ascii = ascii.state();
   if (settings.mode === 'ascii') {
     inspector.build(settings, limits());
@@ -704,6 +707,7 @@ async function asciiSources(soundReady = null) {
     if (player.info) timeline.setPeaks(peaks, mono.length / rate, videoSeconds(player.info));
     // (The video's length leads: the table of the sound keeps its own time, from frame 0.)
     ascii.setSources({ table, ...base, peaks });
+    sendSound();
     settings.ascii = ascii.state();
     if (settings.mode === 'ascii') {
       inspector.build(settings, limits());
@@ -712,6 +716,18 @@ async function asciiSources(soundReady = null) {
   } catch (e) {
     console.warn('ASCII: no sound analysis', e);
   }
+}
+
+// Sound-driven controls (plan neofx-plan-submodes.md §6): the sound table and the frame times to the
+// engine, which moves the linked sliders for each frame (null: no sound).
+function sendSound() {
+  if (!gpu || !player || !player.info) return;
+  const T = ascii.hasAudio ? ascii.T : null;
+  const t0 = player.info.times[0] || 0;
+  const times = Array.from(player.info.times, (x) => (x - t0) / 1e6);
+  const table = T ? { rowsPerSec: T.rowsPerSec, rows: T.rows, level: T.level, bass: T.bass, mid: T.mid, high: T.high, beatEnv: T.beatEnv } : null;
+  quiet(gpu.call({ cmd: 'sound', table, times }));
+  if (settings.mode !== 'ascii' && document.querySelector('details[data-name="sound"]')) inspector.build(settings, limits());
 }
 
 // The ASCII canvas: CSS size from the preview, pixels = CSS size x the device ratio (long side up
@@ -1604,6 +1620,7 @@ async function start() {
   inspector = new Inspector($('inspector'), {
     change, openMap, info: () => mapInfo,
     moshPass: () => moshPass,
+    hasSound: () => !!ascii.hasAudio,
     smearReady: () => !!(moshPass && player && player.info && currentFile && moshPass.doneKey === moshKey()),
     moshDefault: () => {
       // One undo step: the encoder look back to the neomosh defaults.

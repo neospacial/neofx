@@ -197,6 +197,43 @@ export const tests = [
     },
   },
   {
+    name: 'Sound links: a link moves its slider with the sound (a test tone), per frame; the same frame the same picture after other playback; no sound: no change',
+    timeout: 180000,
+    async fn() {
+      if (!ok()) return;
+      await withVideo('code_aac.mp4', async (page) => {
+        await page.waitForFunction(() => window.neofx.ascii && window.neofx.ascii.hasAudio, null, { timeout: 30000 });
+        const r = await page.evaluate(async () => {
+          const N = window.neofx;
+          await window.__set({ mode: 'timemap', 'timemap.maxDelay': 10, 'map.type': 'radial' });
+          await N.player.seek(45);
+          const plain = await window.__px();
+          N.change('sound.links', [{ source: 'level', target: 'timemap.maxDelay', amount: 0.05, smooth: 0 }]);
+          await N.applySettings();
+          const at = (await N.gpu.call({ cmd: 'soundAt', index: 45 })).settings.timemap.maxDelay;
+          await N.player.seek(45);
+          const a = await window.__px();
+          for (const t of [80, 3, 60, 45]) await N.player.seek(t);
+          const b = await window.__px();
+          const panel = !!document.querySelector('details[data-name="sound"] [data-key="sound.links.0.amount"]');
+          return { at, changed: window.__maxDiff(plain, a) > 20, again: window.__maxDiff(a, b), base: N.settings.timemap.maxDelay, panel };
+        });
+        assert(r.base === 10 && r.at > 30 && r.at <= 40, `the tone moves Max delay: ${r.at}`);
+        assert(r.changed && r.again === 0, `the picture: ${JSON.stringify(r)}`);
+        assert(r.panel, 'the link is in the Sound section');
+      });
+      await withVideo('color.mp4', async (page) => {
+        const at = await page.evaluate(async () => {
+          const N = window.neofx;
+          N.change('sound.links', [{ source: 'level', target: 'timemap.maxDelay', amount: 0.5, smooth: 0 }]);
+          await N.applySettings();
+          return (await N.gpu.call({ cmd: 'soundAt', index: 30 })).settings.timemap.maxDelay;
+        });
+        assert(at === 30, `no sound: no change (${at})`);
+      });
+    },
+  },
+  {
     name: 'the FX tab: Mosh, Echo, Motion smear, Difference, RGB split; a switch shows its controls; RGB split is off with Mosh',
     timeout: 120000,
     async fn() {
@@ -205,7 +242,7 @@ export const tests = [
         await page.evaluate(() => window.neofx.change('mode', 'timemap', true));
         await page.click('.tabBar button[data-tab="fx"]');
         const vis = await page.evaluate(() => [...document.querySelectorAll('#inspector details')].filter((d) => d.offsetParent !== null).map((d) => d.dataset.name));
-        assert(vis.join() === 'mosh,echo,smear,diff,rgb', `the FX tab: ${vis}`);
+        assert(vis.join() === 'mosh,echo,smear,diff,rgb,sound', `the FX tab: ${vis}`);
         await page.click('[data-key="echo.on"] button[data-value="true"]');
         await page.waitForSelector('[data-key="echo.amount"]');
         await page.evaluate(() => window.neofx.change('timemap.mosh', true));

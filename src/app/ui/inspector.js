@@ -10,6 +10,7 @@ import { curveEditor } from './curve.js';
 import { RANDOM_SECTIONS } from '../random.js';
 import { MOSH_SIZES, MOSH_LOOK, MOSH_DEFAULTS } from '../../mosh/look.js';
 import { ECHO_BLENDS } from '../../gpu/post.js';
+import { SOUND_SOURCES, SOUND_LINKS, soundTargets } from '../../gpu/sound.js';
 
 // The section tools: grey line icons (not emoji, which are in colour and differ between systems).
 const ICON = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
@@ -52,8 +53,8 @@ export class Inspector {
     const on = (key) => (v) => this.app.change(key, v);
     // The tab of each section (plan neofx-plan-ui-rework.md §4.4). The sections of a tab are open.
     const TABS = S.mode === 'slitscan'
-      ? { presets: 'presets', source: 'line', time2: 'time', warp: 'shape', composite: 'mix', look: 'mix', mosh: 'fx', echo: 'fx', smear: 'fx', diff: 'fx', rgb: 'fx' }
-      : { presets: 'presets', map: 'map', adjust: 'map', anim: 'map', time: 'time', composite: 'mix', look: 'mix', mosh: 'fx', echo: 'fx', smear: 'fx', diff: 'fx', rgb: 'fx' };
+      ? { presets: 'presets', source: 'line', time2: 'time', warp: 'shape', composite: 'mix', look: 'mix', mosh: 'fx', echo: 'fx', smear: 'fx', diff: 'fx', rgb: 'fx', sound: 'fx' }
+      : { presets: 'presets', map: 'map', adjust: 'map', anim: 'map', time: 'time', composite: 'mix', look: 'mix', mosh: 'fx', echo: 'fx', smear: 'fx', diff: 'fx', rgb: 'fx', sound: 'fx' };
     const sec = (name, title) => {
       const d = section(title, true);
       d.dataset.name = name;
@@ -251,6 +252,7 @@ export class Inspector {
 
     // FX (the sub-modes, plan neofx-plan-submodes.md §8): the last tab, as in ASCII.
     this.fxSections(S, sec, add, num, bool);
+    this.soundSection(S, sec, add);
     this.tabBar(S.mode === 'slitscan'
       ? [['presets', 'Presets'], ['line', 'Line'], ['time', 'Time'], ['shape', 'Shape'], ['mix', 'Mix'], ['fx', 'FX']]
       : [['presets', 'Presets'], ['map', 'Map'], ['time', 'Time'], ['mix', 'Mix'], ['fx', 'FX']]);
@@ -368,6 +370,45 @@ export class Inspector {
         ? 'Red, green and blue come from different delays: red older, blue newer.'
         : 'Red, green and blue come from different ages of the trail: red older, blue newer.'));
     }
+  }
+
+  // Sound-driven controls (plan neofx-plan-submodes.md §6): up to 4 links, source -> slider.
+  soundSection(S, sec, add) {
+    const p = (text) => Object.assign(document.createElement('p'), { className: 'note', textContent: text });
+    const so = sec('sound', 'Sound');
+    const links = (S.sound && S.sound.links) || [];
+    const targets = soundTargets(S);
+    const hasSound = !this.app.hasSound || this.app.hasSound();
+    if (!hasSound) so.append(p('No sound: open a video with a sound track, or an audio file, and the links move with it.'));
+    links.forEach((L, i) => {
+      const box = document.createElement('div');
+      box.className = 'soundLink';
+      box.dataset.link = String(i);
+      const k = `sound.links.${i}`;
+      const known = targets.some((t) => t[0] === L.target);
+      add(box, select({ key: `${k}.source`, label: `Link ${i + 1}: sound`, options: SOUND_SOURCES, value: L.source, onChange: (v) => this.app.change(`${k}.source`, v) }));
+      add(box, select({ key: `${k}.target`, label: 'Moves', options: known ? targets.map((t) => [t[0], t[1]]) : [[L.target, `${L.target} (not in this mode)`], ...targets.map((t) => [t[0], t[1]])], value: L.target, onChange: (v) => this.app.change(`${k}.target`, v) }));
+      add(box, slider({ key: `${k}.amount`, label: 'Amount', min: -1, max: 1, step: 0.01, value: L.amount, def: 0.5, onChange: (v) => this.app.change(`${k}.amount`, v) }));
+      add(box, slider({ key: `${k}.smooth`, label: 'Smoothing', min: 0, max: 0.95, step: 0.01, value: L.smooth, def: 0.5, onChange: (v) => this.app.change(`${k}.smooth`, v) }));
+      const rm = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Remove link' });
+      rm.dataset.act = 'soundRemove';
+      rm.addEventListener('click', () => this.app.change('sound.links', links.filter((_, j) => j !== i)));
+      const row = Object.assign(document.createElement('div'), { className: 'toolRow' });
+      row.append(rm);
+      box.append(row);
+      so.append(box);
+    });
+    if (links.length < SOUND_LINKS) {
+      const b = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Add link' });
+      b.dataset.act = 'soundAdd';
+      const used = new Set(links.map((l) => l.target));
+      const next = (targets.find((t) => !used.has(t[0]) && /echo\.zoom|maxDelay|twist/.test(t[0])) || targets.find((t) => !used.has(t[0])) || targets[0])[0];
+      b.addEventListener('click', () => this.app.change('sound.links', [...links, { source: links.length ? 'beat' : 'bass', target: next, amount: 0.5, smooth: 0.5 }]));
+      const row = Object.assign(document.createElement('div'), { className: 'toolRow' });
+      row.append(b);
+      so.append(row);
+    }
+    so.append(p('Each link moves a slider with the sound: its value + Amount × the slider\'s range × the sound (0..1). Smoothing: slower changes. The same frame always gets the same value (playback, seeks, the export).'));
   }
 
   // Show the Presets section (the Presets button): its tab, open, in view.

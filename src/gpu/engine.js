@@ -33,6 +33,7 @@ import { BLEND_INDEX, DECAY_INDEX, hexRgb, splitUniforms } from './blend.js';
 import { Slit } from './slit.js';
 import { MoshFx, PREROLL } from './moshfx.js';
 import { Post, postOn } from './post.js';
+import { Sound, soundMax } from './sound.js';
 
 const QUAD_VERT = "@GLSL:gpu/glsl/quad.vert";
 const UPLOAD_FRAG = "@GLSL:gpu/glsl/upload.frag";
@@ -65,6 +66,8 @@ export class Engine {
     this.slit = new Slit(this);
     this.mosh = new MoshFx(this);
     this.post = new Post(this);
+    this.sound = new Sound();
+    this.baseSettings = null; // while a frame is drawn with the sound links: the settings without them
     this.mapTex = null;
     this.mapKey = '';
     this.layersTex = null;
@@ -151,7 +154,7 @@ export class Engine {
     if (!s || s.mode !== 'timemap') return 0;
     const M = s.map;
     const motion = M.source === 'builtin' && M.type === 'motion' ? M.params.motion.frames + 1 : 0;
-    return Math.max(Math.min(s.timemap.maxDelay, Math.max(0, this.n - 1), this.depthCap), motion);
+    return Math.max(Math.min(Math.ceil(soundMax(s, 'timemap.maxDelay')), Math.max(0, this.n - 1), this.depthCap), motion);
   }
 
   handle(m) {
@@ -242,6 +245,15 @@ export class Engine {
     if (m.cmd === 'moshClear') return (m.forget ? this.mosh.forget() : this.mosh.clear(), { cmd: 'mosh' });
     if (m.cmd === 'moshStatus') return { cmd: 'mosh', ...this.mosh.status() };
     if (m.cmd === 'postStats') return { cmd: 'post', ...this.post.stats };
+    if (m.cmd === 'sound') {
+      // The sound table (sound-driven controls) and the time of each frame; null: no sound.
+      this.sound.set(m);
+      return this.rerender({ cmd: 'sound', on: !!this.sound.T });
+    }
+    if (m.cmd === 'soundAt') {
+      // Tests: the settings of frame m.index with the sound links.
+      return { cmd: 'soundAt', settings: this.sound.apply(this.settings, m.index) };
+    }
     if (m.cmd === 'moshHash') return { cmd: 'mosh', ...this.mosh.hash() };
     if (m.cmd === 'moshConfig') {
       // Tests: the checkpoint limit (bytes).
@@ -527,10 +539,25 @@ export class Engine {
       this.post.frame(index, (f, bind) => this.drawMode(f, bind));
       return;
     }
-    this.drawMode(index, () => {
+    this.atFrame(index, () => this.drawMode(index, () => {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, this.w, this.h);
-    });
+    }));
+  }
+
+  // Run fn with the settings of frame f (the sound links applied; plan neofx-plan-submodes.md §6).
+  atFrame(f, fn) {
+    const base = this.settings;
+    const eff = this.sound.apply(base, f);
+    if (eff === base) return fn();
+    this.baseSettings = base;
+    this.settings = eff;
+    try {
+      return fn();
+    } finally {
+      this.settings = base;
+      this.baseSettings = null;
+    }
   }
 
   // The mode's picture of frame index; bind() binds the target (after the mosh, which draws into its
@@ -601,7 +628,7 @@ export class Engine {
 
   // The settings that change the moshed Time Map picture (not the view, the composite or the look).
   moshKeyTimemap() {
-    const s = this.settings;
+    const s = this.baseSettings || this.settings; // (the sound links move values each frame: not a new state)
     const M = s.mosh || {};
     return JSON.stringify([s.map, s.timemap.maxDelay, s.timemap.steps, s.timemap.blend, s.look.offset, s.look.offsetAngle, M.refresh, this.n, this.w, this.h]);
   }
@@ -649,7 +676,8 @@ export class Engine {
     const sl = s.slitscan;
     const mf = this.mosh;
     const refresh = (s.mosh && s.mosh.refresh) || 0;
-    const key = JSON.stringify([sl.x, sl.y, sl.angle, sl.flip, sl.width, sl.rateType, sl.rate, sl.rateEnd, sl.curve, sl.maxAge, sl.sampling, sl.warp, refresh, this.n, this.w, this.h]);
+    const b = (this.baseSettings || s).slitscan; // (the sound links move values each frame: not a new state)
+    const key = JSON.stringify([b.x, b.y, b.angle, b.flip, b.width, b.rateType, b.rate, b.rateEnd, b.curve, b.maxAge, b.sampling, b.warp, refresh, this.n, this.w, this.h]);
     return mf.ensure(index, {
       key,
       need: 0,

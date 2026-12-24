@@ -28,7 +28,7 @@ The app uses only browser APIs (WebCodecs, WebGL2, Web Audio, Workers, WebAssemb
 
 **Views** (transport; not on phones, which show the result): **Result**, **Original**, **Split** (drag the divider: the original on the left, the result on the right), **Map** (the Time Map in grey, or the age of Slit Scan as heat colours).
 
-**Presets** (the Presets tab of each mode): **Randomize all**, **Reset to defaults**, 50 built-in looks for Time Map and Slit Scan (28 Time Map, 14 Slit Scan, 8 Mosh; the group of the mode in use comes first) and neoascii's looks for ASCII, **Save preset** and **Load preset**. Save writes a `.neofx.json` file (with an image map in it); Load reads one. A video map is stored by its file name: the app asks you to open the file. The last settings also stay in the browser. The **Performance test** is at the bottom of the tab.
+**Presets** (the Presets tab of each mode): **Randomize all**, **Reset to defaults**, 70 built-in looks for Time Map and Slit Scan (36 Time Map, 14 Slit Scan, 8 Mosh, 12 FX; the group of the mode in use comes first) and neoascii's looks for ASCII, **Save preset** and **Load preset**. Save writes a `.neofx.json` file (with an image map in it); Load reads one. A video map is stored by its file name: the app asks you to open the file. The last settings also stay in the browser. The **Performance test** is at the bottom of the tab.
 
 **Randomize all** sets safe random values in the sections of the mode; the lock of a section keeps it, the dice of a section changes only that section. Each look has a number (its seed). **Reset to defaults** sets every setting back to its default (the view and the loaded map files stay); it is one undo step. **Undo** / **Redo** (↶ ↷ at the bottom, Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z) go back and forward through the setting changes; a slider drag is one change.
 
@@ -139,6 +139,8 @@ The **FX** tab holds Mosh and these sub-modes. They work together, in this order
 - **RGB time split**: red, green and blue from different times. **Add**: red delay + Frames, blue delay − Frames; **Scale**: red delay × (1 + Amount), blue × (1 − Amount) (each within 0 – Max delay; in Slit Scan on the age of the trail). Off while Mosh is on.
 
 Randomize switches these on only now and then.
+
+**Sound** (the last section of FX): up to 4 links. Each moves a slider with the sound of the source (the video's own track or an audio file; the same analysis as ASCII): **Sound** (Level, Bass, Mid, High, Beat) → **Moves** (a slider of the mode: Max delay, Delay steps, the map's own sliders and adjustments, Spatial offset; in Slit Scan the warp, Max age and Age brightness; the Echo, Smear, Difference and RGB split sliders; Opacity) × **Amount** (−1 to 1 of the slider's range), **Smoothing**. The value of a frame depends on its time only, so playback, seeks and the export agree. Not the Slit Scan line or the mosh look (they need a new analysis). With no sound the links do nothing. The presets of the **FX** group use the sub-modes (Light trails, Feedback tunnel, Motion extraction, Chroma time, Motion streaks, Beat tunnel …).
 
 ## Composite and Look
 

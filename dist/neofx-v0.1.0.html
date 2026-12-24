@@ -5501,7 +5501,7 @@ class Post {
     }
     const e = this.e;
     const smear = this.smearReady() ? e.mosh.key : '-';
-    return `${this.keyV}|${e.n}|${e.w}x${e.h}|${e.depthCap}|${JSON.stringify(e.loop)}|${smear}`;
+    return `${this.keyV}|${e.n}|${e.w}x${e.h}|${e.depthCap}|${JSON.stringify(e.loop)}|${smear}|${e.sound.id}`;
   }
 
   // The first frame that the draw of frame t runs in from (t: one step, or no Echo).
@@ -5523,8 +5523,10 @@ class Post {
     this.alloc();
     const s = this.e.settings;
     if (!feedback(s)) {
-      draw(t, () => this.bind(this.res));
-      this.pass(t, this.res, null, null);
+      this.e.atFrame(t, () => {
+        draw(t, () => this.bind(this.res));
+        this.pass(t, this.res, null, null);
+      });
       return;
     }
     const key = this.keyOf(s);
@@ -5536,8 +5538,10 @@ class Post {
     let prev = a < t ? null : this.out.find((o) => o.key === key && o.f === t - 1) || null;
     for (let f = a; f <= t; f++) {
       const dst = this.out[0] === prev ? this.out[1] : this.out[0];
-      draw(f, () => this.bind(this.res));
-      this.pass(f, this.res, prev, dst.tex);
+      this.e.atFrame(f, () => {
+        draw(f, () => this.bind(this.res));
+        this.pass(f, this.res, prev, dst.tex);
+      });
       dst.f = f;
       dst.key = key;
       prev = dst;
@@ -5592,6 +5596,156 @@ class Post {
 
 return { ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, motionField, Post };
 },
+// ---- gpu/sound.js
+"gpu/sound.js": () => {
+// Sound-driven controls (plan neofx-plan-submodes.md §6): the sound analysis of the source (the table of
+// ASCII mode: level, bass, mid, high, the beat envelope) moves sliders of Time Map and Slit Scan. Up to 4
+// links: source -> target × amount (of the slider's range), smoothed. A frame's values depend on its
+// time only (the table at the frame's time), so playback, seeks and the export agree. The engine
+// applies them for each frame it draws; the keys of the frames it keeps (Echo, the mosh) are of the
+// settings without them.
+
+
+
+const SOUND_SOURCES = [['level', 'Level'], ['bass', 'Bass'], ['mid', 'Mid'], ['high', 'High'], ['beat', 'Beat']];
+const SOUND_LINKS = 4;
+
+// The sliders a link can move in this mode: [path, label, min, max, integer]. Only sliders that change
+// the render (not the analysis: not the Slit Scan line, not the mosh look).
+function soundTargets(s) {
+  const fx = [
+    ['echo.amount', 'Echo amount', 0, 0.97], ['echo.zoom', 'Echo zoom', 0.8, 1.25], ['echo.rotate', 'Echo rotate', -10, 10],
+    ['echo.x', 'Echo move x', -20, 20], ['echo.y', 'Echo move y', -20, 20],
+    ['smear.length', 'Smear length', 0, 8], ['smear.amount', 'Smear amount', 0, 0.97],
+    ['diff.gain', 'Difference gain', 1, 8], ['rgbSplit.spread', 'RGB split frames', 0, 60, true], ['rgbSplit.scale', 'RGB split amount', 0, 1],
+    ['composite.opacity', 'Opacity', 0, 1],
+  ];
+  if (s.mode === 'slitscan') {
+    return [
+      ['slitscan.warp.twist', 'Twist', -720, 720], ['slitscan.warp.drift', 'Drift', -2, 2], ['slitscan.warp.spread', 'Spread', -1, 4],
+      ['slitscan.warp.wave', 'Wave', 0, 200], ['slitscan.maxAge', 'Max age', 1, 600, true], ['look.ageBrightness', 'Age brightness', 0, 2],
+      ...fx,
+    ];
+  }
+  const M = s.map;
+  const spec = M.source === 'builtin' ? MAPS.find((m) => m.id === M.type) : null;
+  const own = spec ? spec.params.map(([k, label, min, max, step]) => [`map.params.${M.type}.${k}`, `Map: ${label}`, min, max, step >= 1]) : [];
+  return [
+    ['timemap.maxDelay', 'Max delay', 0, 600, true], ['timemap.steps', 'Delay steps', 1, 64, true],
+    ...own,
+    ['map.adjust.black', 'Map black', 0, 1], ['map.adjust.white', 'Map white', 0, 1], ['map.adjust.gamma', 'Map gamma', 0.2, 5],
+    ['map.adjust.contrast', 'Map contrast', -1, 1], ['map.adjust.offsetX', 'Map offset x', -1, 1], ['map.adjust.offsetY', 'Map offset y', -1, 1],
+    ['look.offset', 'Spatial offset', 0, 64],
+    ...fx,
+  ];
+}
+
+const get = (o, path) => path.split('.').reduce((x, k) => (x == null ? x : x[k]), o);
+
+// A copy of s with the value at path (the objects along the path are copied, the rest shared).
+function setCopy(s, path, v) {
+  const keys = path.split('.');
+  const out = { ...s };
+  let o = out;
+  for (let i = 0; i < keys.length - 1; i++) {
+    o[keys[i]] = Array.isArray(o[keys[i]]) ? [...o[keys[i]]] : { ...o[keys[i]] };
+    o = o[keys[i]];
+  }
+  o[keys[keys.length - 1]] = v;
+  return out;
+}
+
+// The highest value the links can give the slider at path (the frames of history a link to Max delay
+// needs: the player keeps them).
+function soundMax(s, path) {
+  const base = Number(get(s, path));
+  const L = s && s.sound && s.sound.links;
+  if (!L || !L.length) return base;
+  const tg = soundTargets(s).find((x) => x[0] === path);
+  if (!tg) return base;
+  let up = 0;
+  for (const l of L) if (l.target === path && l.amount > 0) up += l.amount * (tg[3] - tg[2]);
+  return Math.min(tg[3], base + up);
+}
+
+class Sound {
+  constructor() {
+    this.T = null; // { rowsPerSec, rows, level, bass, mid, high, beat } (each 0..1)
+    this.times = null; // the time (s) of each frame, from frame 0
+    this.id = 0;
+    this.smoothed = new Map(); // `${source}|${smooth}` -> Float32Array
+  }
+
+  // The table of a new source (null: no sound).
+  set(m) {
+    this.id++;
+    this.smoothed.clear();
+    this.times = m && m.times ? Float64Array.from(m.times) : null;
+    if (!m || !m.table) {
+      this.T = null;
+      return;
+    }
+    const t = m.table;
+    const norm = (a) => {
+      let mx = 0;
+      for (let i = 0; i < a.length; i++) if (a[i] > mx) mx = a[i];
+      const out = new Float32Array(a.length);
+      if (mx > 1e-6) for (let i = 0; i < a.length; i++) out[i] = Math.min(1, Math.max(0, a[i] / mx));
+      return out;
+    };
+    this.T = { rowsPerSec: t.rowsPerSec, rows: t.rows, level: norm(t.level), bass: norm(t.bass), mid: norm(t.mid), high: norm(t.high), beat: norm(t.beatEnv) };
+  }
+
+  // The source smoothed (a one-pole filter along the whole table: the value of a row depends on the
+  // rows before it only, the same for every playback).
+  series(source, smooth) {
+    const k = `${source}|${smooth}`;
+    let a = this.smoothed.get(k);
+    if (a) return a;
+    const x = this.T[source] || this.T.level;
+    a = new Float32Array(x.length);
+    const g = 1 - Math.min(0.99, Math.max(0, smooth));
+    let y = 0;
+    for (let i = 0; i < x.length; i++) a[i] = y += (x[i] - y) * g;
+    this.smoothed.set(k, a);
+    return a;
+  }
+
+  // The source value at frame f (0 past the end of the sound).
+  value(source, smooth, f) {
+    const T = this.T;
+    if (!T || !this.times || f < 0) return 0;
+    const t = this.times[Math.min(f, this.times.length - 1)];
+    const r = t * T.rowsPerSec;
+    const i = Math.floor(r);
+    if (i < 0 || i >= T.rows) return 0;
+    const a = this.series(source, smooth);
+    return i + 1 < T.rows ? a[i] + (a[i + 1] - a[i]) * (r - i) : a[i];
+  }
+
+  // The settings of frame f: s with the links applied (s itself when none apply).
+  apply(s, f) {
+    const L = s && s.sound && s.sound.links;
+    if (!this.T || !L || !L.length || s.mode === 'ascii') return s;
+    const targets = soundTargets(s);
+    let out = s;
+    for (const link of L) {
+      const tg = targets.find((x) => x[0] === link.target);
+      if (!tg || !link.amount) continue;
+      const [path, , min, max, int] = tg;
+      const base = Number(get(out, path));
+      if (!Number.isFinite(base)) continue;
+      let v = base + link.amount * (max - min) * this.value(link.source, link.smooth || 0, f);
+      v = Math.min(max, Math.max(min, v));
+      if (int) v = Math.round(v);
+      out = setCopy(out, path, v);
+    }
+    return out;
+  }
+}
+
+return { SOUND_SOURCES, SOUND_LINKS, soundTargets, soundMax, Sound };
+},
 // ---- gpu/engine.js
 "gpu/engine.js": () => {
 // The GPU engine (plan §5.1, §6.3, §6.4). It owns the WebGL2 context of the preview canvas and the
@@ -5619,6 +5773,7 @@ return { ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, motionField, Post };
 //                                          -> { cmd: 'slit', filled, rows, done, complete }
 //   { cmd: 'slitStatus' }                                                                   -> { cmd: 'slit', filled, rows }
 //   { cmd: 'caps' }                                                                         -> { cmd: 'caps', ... }
+
 
 
 
@@ -5661,6 +5816,8 @@ class Engine {
     this.slit = new Slit(this);
     this.mosh = new MoshFx(this);
     this.post = new Post(this);
+    this.sound = new Sound();
+    this.baseSettings = null; // while a frame is drawn with the sound links: the settings without them
     this.mapTex = null;
     this.mapKey = '';
     this.layersTex = null;
@@ -5747,7 +5904,7 @@ class Engine {
     if (!s || s.mode !== 'timemap') return 0;
     const M = s.map;
     const motion = M.source === 'builtin' && M.type === 'motion' ? M.params.motion.frames + 1 : 0;
-    return Math.max(Math.min(s.timemap.maxDelay, Math.max(0, this.n - 1), this.depthCap), motion);
+    return Math.max(Math.min(Math.ceil(soundMax(s, 'timemap.maxDelay')), Math.max(0, this.n - 1), this.depthCap), motion);
   }
 
   handle(m) {
@@ -5838,6 +5995,15 @@ class Engine {
     if (m.cmd === 'moshClear') return (m.forget ? this.mosh.forget() : this.mosh.clear(), { cmd: 'mosh' });
     if (m.cmd === 'moshStatus') return { cmd: 'mosh', ...this.mosh.status() };
     if (m.cmd === 'postStats') return { cmd: 'post', ...this.post.stats };
+    if (m.cmd === 'sound') {
+      // The sound table (sound-driven controls) and the time of each frame; null: no sound.
+      this.sound.set(m);
+      return this.rerender({ cmd: 'sound', on: !!this.sound.T });
+    }
+    if (m.cmd === 'soundAt') {
+      // Tests: the settings of frame m.index with the sound links.
+      return { cmd: 'soundAt', settings: this.sound.apply(this.settings, m.index) };
+    }
     if (m.cmd === 'moshHash') return { cmd: 'mosh', ...this.mosh.hash() };
     if (m.cmd === 'moshConfig') {
       // Tests: the checkpoint limit (bytes).
@@ -6123,10 +6289,25 @@ class Engine {
       this.post.frame(index, (f, bind) => this.drawMode(f, bind));
       return;
     }
-    this.drawMode(index, () => {
+    this.atFrame(index, () => this.drawMode(index, () => {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, this.w, this.h);
-    });
+    }));
+  }
+
+  // Run fn with the settings of frame f (the sound links applied; plan neofx-plan-submodes.md §6).
+  atFrame(f, fn) {
+    const base = this.settings;
+    const eff = this.sound.apply(base, f);
+    if (eff === base) return fn();
+    this.baseSettings = base;
+    this.settings = eff;
+    try {
+      return fn();
+    } finally {
+      this.settings = base;
+      this.baseSettings = null;
+    }
   }
 
   // The mode's picture of frame index; bind() binds the target (after the mosh, which draws into its
@@ -6197,7 +6378,7 @@ class Engine {
 
   // The settings that change the moshed Time Map picture (not the view, the composite or the look).
   moshKeyTimemap() {
-    const s = this.settings;
+    const s = this.baseSettings || this.settings; // (the sound links move values each frame: not a new state)
     const M = s.mosh || {};
     return JSON.stringify([s.map, s.timemap.maxDelay, s.timemap.steps, s.timemap.blend, s.look.offset, s.look.offsetAngle, M.refresh, this.n, this.w, this.h]);
   }
@@ -6245,7 +6426,8 @@ class Engine {
     const sl = s.slitscan;
     const mf = this.mosh;
     const refresh = (s.mosh && s.mosh.refresh) || 0;
-    const key = JSON.stringify([sl.x, sl.y, sl.angle, sl.flip, sl.width, sl.rateType, sl.rate, sl.rateEnd, sl.curve, sl.maxAge, sl.sampling, sl.warp, refresh, this.n, this.w, this.h]);
+    const b = (this.baseSettings || s).slitscan; // (the sound links move values each frame: not a new state)
+    const key = JSON.stringify([b.x, b.y, b.angle, b.flip, b.width, b.rateType, b.rate, b.rateEnd, b.curve, b.maxAge, b.sampling, b.warp, refresh, this.n, this.w, this.h]);
     return mf.ensure(index, {
       key,
       need: 0,
@@ -6753,6 +6935,9 @@ const DEFAULTS = {
   // Motion smear: the last output read back along the motion of the video (the motion vectors of the
   // mosh analysis, smoothed over smooth blocks); length: × the motion of one frame.
   smear: { on: false, length: 2, amount: 0.7, smooth: 1 },
+  // Sound-driven controls (gpu/sound.js): up to 4 links { source, target (a slider path), amount (−1..1 of
+  // the slider's range), smooth (0..0.95) }.
+  sound: { links: [] },
   composite: {
     mode: 'replace', // effect composite: 'replace' | 'blend' (§10.1)
     blend: 'normal', // gpu/blend.js BLEND_MODES
@@ -8264,6 +8449,7 @@ return { rng, RANDOM_SECTIONS, randomizeSection };
 
 
 
+
 // The section tools: grey line icons (not emoji, which are in colour and differ between systems).
 const ICON = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const DICE = ICON('<rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><circle cx="8.5" cy="8.5" r="1.9" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.9" fill="currentColor" stroke="none"/>');
@@ -8305,8 +8491,8 @@ class Inspector {
     const on = (key) => (v) => this.app.change(key, v);
     // The tab of each section (plan neofx-plan-ui-rework.md §4.4). The sections of a tab are open.
     const TABS = S.mode === 'slitscan'
-      ? { presets: 'presets', source: 'line', time2: 'time', warp: 'shape', composite: 'mix', look: 'mix', mosh: 'fx', echo: 'fx', smear: 'fx', diff: 'fx', rgb: 'fx' }
-      : { presets: 'presets', map: 'map', adjust: 'map', anim: 'map', time: 'time', composite: 'mix', look: 'mix', mosh: 'fx', echo: 'fx', smear: 'fx', diff: 'fx', rgb: 'fx' };
+      ? { presets: 'presets', source: 'line', time2: 'time', warp: 'shape', composite: 'mix', look: 'mix', mosh: 'fx', echo: 'fx', smear: 'fx', diff: 'fx', rgb: 'fx', sound: 'fx' }
+      : { presets: 'presets', map: 'map', adjust: 'map', anim: 'map', time: 'time', composite: 'mix', look: 'mix', mosh: 'fx', echo: 'fx', smear: 'fx', diff: 'fx', rgb: 'fx', sound: 'fx' };
     const sec = (name, title) => {
       const d = section(title, true);
       d.dataset.name = name;
@@ -8504,6 +8690,7 @@ class Inspector {
 
     // FX (the sub-modes, plan neofx-plan-submodes.md §8): the last tab, as in ASCII.
     this.fxSections(S, sec, add, num, bool);
+    this.soundSection(S, sec, add);
     this.tabBar(S.mode === 'slitscan'
       ? [['presets', 'Presets'], ['line', 'Line'], ['time', 'Time'], ['shape', 'Shape'], ['mix', 'Mix'], ['fx', 'FX']]
       : [['presets', 'Presets'], ['map', 'Map'], ['time', 'Time'], ['mix', 'Mix'], ['fx', 'FX']]);
@@ -8621,6 +8808,45 @@ class Inspector {
         ? 'Red, green and blue come from different delays: red older, blue newer.'
         : 'Red, green and blue come from different ages of the trail: red older, blue newer.'));
     }
+  }
+
+  // Sound-driven controls (plan neofx-plan-submodes.md §6): up to 4 links, source -> slider.
+  soundSection(S, sec, add) {
+    const p = (text) => Object.assign(document.createElement('p'), { className: 'note', textContent: text });
+    const so = sec('sound', 'Sound');
+    const links = (S.sound && S.sound.links) || [];
+    const targets = soundTargets(S);
+    const hasSound = !this.app.hasSound || this.app.hasSound();
+    if (!hasSound) so.append(p('No sound: open a video with a sound track, or an audio file, and the links move with it.'));
+    links.forEach((L, i) => {
+      const box = document.createElement('div');
+      box.className = 'soundLink';
+      box.dataset.link = String(i);
+      const k = `sound.links.${i}`;
+      const known = targets.some((t) => t[0] === L.target);
+      add(box, select({ key: `${k}.source`, label: `Link ${i + 1}: sound`, options: SOUND_SOURCES, value: L.source, onChange: (v) => this.app.change(`${k}.source`, v) }));
+      add(box, select({ key: `${k}.target`, label: 'Moves', options: known ? targets.map((t) => [t[0], t[1]]) : [[L.target, `${L.target} (not in this mode)`], ...targets.map((t) => [t[0], t[1]])], value: L.target, onChange: (v) => this.app.change(`${k}.target`, v) }));
+      add(box, slider({ key: `${k}.amount`, label: 'Amount', min: -1, max: 1, step: 0.01, value: L.amount, def: 0.5, onChange: (v) => this.app.change(`${k}.amount`, v) }));
+      add(box, slider({ key: `${k}.smooth`, label: 'Smoothing', min: 0, max: 0.95, step: 0.01, value: L.smooth, def: 0.5, onChange: (v) => this.app.change(`${k}.smooth`, v) }));
+      const rm = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Remove link' });
+      rm.dataset.act = 'soundRemove';
+      rm.addEventListener('click', () => this.app.change('sound.links', links.filter((_, j) => j !== i)));
+      const row = Object.assign(document.createElement('div'), { className: 'toolRow' });
+      row.append(rm);
+      box.append(row);
+      so.append(box);
+    });
+    if (links.length < SOUND_LINKS) {
+      const b = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Add link' });
+      b.dataset.act = 'soundAdd';
+      const used = new Set(links.map((l) => l.target));
+      const next = (targets.find((t) => !used.has(t[0]) && /echo\.zoom|maxDelay|twist/.test(t[0])) || targets.find((t) => !used.has(t[0])) || targets[0])[0];
+      b.addEventListener('click', () => this.app.change('sound.links', [...links, { source: links.length ? 'beat' : 'bass', target: next, amount: 0.5, smooth: 0.5 }]));
+      const row = Object.assign(document.createElement('div'), { className: 'toolRow' });
+      row.append(b);
+      so.append(row);
+    }
+    so.append(p('Each link moves a slider with the sound: its value + Amount × the slider\'s range × the sound (0..1). Smoothing: slower changes. The same frame always gets the same value (playback, seeks, the export).'));
   }
 
   // Show the Presets section (the Presets button): its tab, open, in view.
@@ -9532,8 +9758,12 @@ const ms = (slit, refresh, more = {}) => m2({ time: true, ...slit, mosh: true },
 const tint = (colors, amount = 1) => ({ look: { tint: true, tintColors: colors, tintAmount: amount } });
 
 // The group of a preset in the gallery.
-const presetGroup = (p) => (p.s.timemap && p.s.timemap.mosh) || (p.s.slitscan && p.s.slitscan.mosh) ? 'mosh' : p.s.mode;
-const PRESET_GROUPS = [['timemap', 'Time Map'], ['slitscan', 'Slit Scan'], ['mosh', 'Mosh']];
+const fxOn = (s) => !!((s.echo && s.echo.on) || (s.smear && s.smear.on) || (s.diff && s.diff.on) || (s.rgbSplit && s.rgbSplit.on) || (s.sound && s.sound.links && s.sound.links.length));
+const presetGroup = (p) => (p.s.timemap && p.s.timemap.mosh) || (p.s.slitscan && p.s.slitscan.mosh) ? 'mosh' : fxOn(p.s) ? 'fx' : p.s.mode;
+const PRESET_GROUPS = [['timemap', 'Time Map'], ['slitscan', 'Slit Scan'], ['mosh', 'Mosh'], ['fx', 'FX']];
+// The sub-modes (FX tab).
+const echo = (o) => ({ echo: { on: true, ...o } });
+const fx = (...parts) => parts.reduce((a, b) => merge(a, b), {});
 
 const PRESETS = [
   { id: 'wave', name: 'Time wave', s: m1('linear', { angle: 90 }, { maxDelay: 30 }) },
@@ -9591,6 +9821,28 @@ const PRESETS = [
   { id: 'moshtape', name: 'Lo-fi tape', s: mt('rows', { size: 24 }, { maxDelay: 16, blend: false }, 0.03, { look: { ageBrightness: 0.7 } }) },
   { id: 'moshtrail', name: 'Mosh trail', s: ms({ rate: 2, angle: 90, x: 0.4 }, 0.03) },
   { id: 'moshmelttrail', name: 'Melting trail', s: ms({ rate: 1, angle: 0, y: 0.45 }, 0.02, tint(['#ffffff', '#ff2bd6'], 0.4)) },
+  // The new maps.
+  { id: 'hextime', name: 'Hex time', s: m1('hexagons', { scale: 7 }, { maxDelay: 40, blend: false }, { map: { anim: { seedEvery: 40 } } }) },
+  { id: 'honeycomb', name: 'Honeycomb', s: m1('hexagons', { scale: 4, fill: 1 }, { maxDelay: 24 }) },
+  { id: 'maze', name: 'Truchet maze', s: m1('truchet', { cells: 8 }, { maxDelay: 30 }) },
+  { id: 'marble', name: 'Marble flow', s: m1('warp', { scale: 2.5, warp: 4 }, { maxDelay: 50 }, { map: { anim: { phaseSpeed: 0.01 } } }) },
+  { id: 'plasma', name: 'Plasma time', s: m1('plasma', { scale: 2, complexity: 4 }, { maxDelay: 40 }, { map: { anim: { phaseSpeed: 0.02 } } }) },
+  { id: 'flower', name: 'Time flower', s: m1('star', { points: 7, depth: 0.5, size: 0.8 }, { maxDelay: 45 }, { map: { anim: { rotSpeed: 1 } } }) },
+  { id: 'web', name: 'Spider web', s: m1('polar', { rings: 5, spokes: 16 }, { maxDelay: 20, blend: false }) },
+  { id: 'edgeecho', name: 'Edge echo', s: m1('edges', { strength: 6 }, { maxDelay: 30 }, tint(['#ffffff', '#00e5ff'], 0.6)) },
+  // FX: Echo, Motion smear, Difference, RGB time split, sound links.
+  { id: 'lighttrails', name: 'Light trails', s: m1('linear', { angle: 90 }, { maxDelay: 0 }, echo({ blend: 'lighten', amount: 0.9, zoom: 1 })) },
+  { id: 'feedback', name: 'Feedback tunnel', s: m1('radial', { radius: 0.9 }, { maxDelay: 20 }, echo({ blend: 'mix', amount: 0.75, zoom: 1.04, rotate: 1.5 })) },
+  { id: 'darktrails', name: 'Shadow trails', s: m1('linear', { angle: 90 }, { maxDelay: 0 }, echo({ blend: 'darken', amount: 0.85, zoom: 1 })) },
+  { id: 'extract', name: 'Motion extraction', s: m1('linear', { angle: 90, width: 4 }, { maxDelay: 4 }, { diff: { on: true, style: 'grey', gain: 3 } }) },
+  { id: 'glowtrails', name: 'Glowing motion', s: m1('linear', { angle: 90, width: 4 }, { maxDelay: 3 }, fx({ diff: { on: true, style: 'glow', gain: 4 } }, echo({ blend: 'lighten', amount: 0.85, zoom: 1 }))) },
+  { id: 'chroma', name: 'Chroma time', s: m1('radial', { radius: 0.9 }, { maxDelay: 30 }, { rgbSplit: { on: true, mode: 'add', spread: 6 } }) },
+  { id: 'chromascan', name: 'Chroma scan', s: m2({ time: true, rate: 1.5, angle: 90, x: 0.4 }, { rgbSplit: { on: true, mode: 'scale', scale: 0.3 } }) },
+  { id: 'echoscan', name: 'Echo scan', s: m2({ time: true, rate: 1, angle: 90, x: 0.5, warp: { twist: 60 } }, echo({ blend: 'mix', amount: 0.6, zoom: 1.01 })) },
+  { id: 'streaks', name: 'Motion streaks', s: m1('linear', { angle: 90 }, { maxDelay: 0 }, { smear: { on: true, length: 3, amount: 0.85, smooth: 1 } }) },
+  { id: 'beattunnel', name: 'Beat tunnel', s: m1('radial', { radius: 0.9 }, { maxDelay: 24 }, fx(echo({ blend: 'mix', amount: 0.7, zoom: 1.02 }), { sound: { links: [{ source: 'beat', target: 'echo.zoom', amount: 0.12, smooth: 0.3 }, { source: 'bass', target: 'echo.rotate', amount: 0.15, smooth: 0.6 }] } })) },
+  { id: 'bassdelay', name: 'Bass delay', s: m1('rings', { count: 4, softness: 1 }, { maxDelay: 10 }, { sound: { links: [{ source: 'bass', target: 'timemap.maxDelay', amount: 0.06, smooth: 0.5 }] } }) },
+  { id: 'beatscan', name: 'Beat twist', s: m2({ time: true, rate: 1.5, angle: 90, x: 0.5, y: 0.5 }, { sound: { links: [{ source: 'beat', target: 'slitscan.warp.twist', amount: 0.15, smooth: 0.4 }] } }) },
 ];
 
 // The settings of a preset: on the defaults, keeping the custom maps and the view of the user (a preset
@@ -16775,10 +17027,11 @@ return { kindOf, loadAudio, mixMono, loadStill, esdsBox, exportAudio };
 
 
 
+
 const $ = (id) => document.getElementById(id);
 const VERSION = '0.1.0';
 const DECODE_WORKER = __W([["io/demux.js","demuxMp4, turnedCrop"],["io/timeline.js","decoderConfig, displaySize, buildTimeline, keyBefore, planSegments, frameAtUs, thumbIndices, isCleanStart"],["io/decode-worker.js",""]]);
-const GPU_WORKER = __W([["maps/builtin.js","MAPS, MAP_INDEX, defaultParams, paramArray, isDynamic, videoMapFrame"],["maps/curve.js","CURVE_PRESETS, monotoneCurve, curveTable"],["modes/slit.js","RATE_TYPES, MAX_HISTORY, rateAt, distanceTable, ageAt, lineGeometry, historyRows"],["gpu/store.js","MAX_STORE_LAYERS, BUDGET_DESKTOP, BUDGET_ANDROID, BUDGET_IOS, workingSize, frameBytes, isIOS, defaultBudget, layerCount, bufferText"],["gpu/gl.js","createContext, program, texParams, drawQuad"],["gpu/blend.js","BLEND_MODES, BLEND_INDEX, DECAYS, DECAY_INDEX, hexRgb, splitUniforms"],["gpu/mapgen.js","MapGen"],["gpu/slit.js","Slit"],["mosh/codec/bitio.js","BitWriter, extractBits, BitReader, ueBits, seBits, rbspToEbsp, ebspToRbsp"],["mosh/codec/tables.js","ZIGZAG4x4, CBP_INTER_FROM_CODE, CBP_INTER_TO_CODE, CHROMA_QP, POS_CLASS, QUANT_MF, DEQUANT_V, COEFF_TOKEN_LEN, COEFF_TOKEN_BITS, CHROMA_DC_COEFF_TOKEN_LEN, CHROMA_DC_COEFF_TOKEN_BITS, TOTAL_ZEROS_LEN, TOTAL_ZEROS_BITS, CHROMA_DC_TOTAL_ZEROS_LEN, CHROMA_DC_TOTAL_ZEROS_BITS, RUN_BEFORE_LEN, RUN_BEFORE_BITS, makeVlcDecoder, COEFF_TOKEN_DEC, CHROMA_DC_COEFF_TOKEN_DEC, TOTAL_ZEROS_DEC, CHROMA_DC_TOTAL_ZEROS_DEC, RUN_BEFORE_DEC"],["mosh/codec/transform.js","forward4x4, quant4x4, dequant4x4, idct4x4Add, hadamard2x2, quantChromaDC, dequantChromaDC, MbResidual, reconInterMB"],["mosh/codec/inter.js","LUMA_PAD, CHROMA_PAD, makeRef, allocRef, buildRef, buildHalf, predLuma, sadLuma, predChroma"],["mosh/codec/mvpred.js","MB_SKIP, MB_INTER, MB_PCM, MB_INTRA, makeMbInfo, allocMbInfo, mvPred16x16, mvSkip, lumaNC, chromaNC"],["mosh/codec/cavlc.js","writeResidualBlock, readResidualBlock"],["mosh/codec/intra.js","I16_V, I16_H, I16_DC, I16_PLANE, IC_DC, IC_H, IC_V, IC_PLANE, predIntra16, predIntraChroma, dequantLumaDC, IntraResidual, reconIntra16, intraResidual, sadBlock, dcScan, acScan"],["mosh/codec/headers.js","NAL_SLICE, NAL_IDR, NAL_SPS, NAL_PPS, chooseLevel, align16, streamParams, spsNal, ppsNal, writeSliceHeader, headerForFrame, sliceHeaderBits, sliceNal, frameSelector, keptFrames, annexB, splitAnnexB, parseNal"],["mosh/codec/color.js","rgbaToYuv420, padPlane, yuv420ToRgba"],["mosh/codec/wasm-none.js","KERNELS_WASM"],["mosh/codec/wasm.js","setWasmEnabled, compileKernels, setKernelsModule, Kernels"],["mosh/codec/decoder.js","Decoder, cropPicture"],["mosh/splice.js","REC_SKIP, REC_INTER, REC_PCM, parsePacket, recordBuffers, compose"],["gpu/moshfx.js","PREROLL, CP_EVERY, MoshFx"],["gpu/post.js","ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, motionField, Post"],["gpu/engine.js","Engine"],["gpu/gpu-worker.js",""]]);
+const GPU_WORKER = __W([["maps/builtin.js","MAPS, MAP_INDEX, defaultParams, paramArray, isDynamic, videoMapFrame"],["maps/curve.js","CURVE_PRESETS, monotoneCurve, curveTable"],["modes/slit.js","RATE_TYPES, MAX_HISTORY, rateAt, distanceTable, ageAt, lineGeometry, historyRows"],["gpu/store.js","MAX_STORE_LAYERS, BUDGET_DESKTOP, BUDGET_ANDROID, BUDGET_IOS, workingSize, frameBytes, isIOS, defaultBudget, layerCount, bufferText"],["gpu/gl.js","createContext, program, texParams, drawQuad"],["gpu/blend.js","BLEND_MODES, BLEND_INDEX, DECAYS, DECAY_INDEX, hexRgb, splitUniforms"],["gpu/mapgen.js","MapGen"],["gpu/slit.js","Slit"],["mosh/codec/bitio.js","BitWriter, extractBits, BitReader, ueBits, seBits, rbspToEbsp, ebspToRbsp"],["mosh/codec/tables.js","ZIGZAG4x4, CBP_INTER_FROM_CODE, CBP_INTER_TO_CODE, CHROMA_QP, POS_CLASS, QUANT_MF, DEQUANT_V, COEFF_TOKEN_LEN, COEFF_TOKEN_BITS, CHROMA_DC_COEFF_TOKEN_LEN, CHROMA_DC_COEFF_TOKEN_BITS, TOTAL_ZEROS_LEN, TOTAL_ZEROS_BITS, CHROMA_DC_TOTAL_ZEROS_LEN, CHROMA_DC_TOTAL_ZEROS_BITS, RUN_BEFORE_LEN, RUN_BEFORE_BITS, makeVlcDecoder, COEFF_TOKEN_DEC, CHROMA_DC_COEFF_TOKEN_DEC, TOTAL_ZEROS_DEC, CHROMA_DC_TOTAL_ZEROS_DEC, RUN_BEFORE_DEC"],["mosh/codec/transform.js","forward4x4, quant4x4, dequant4x4, idct4x4Add, hadamard2x2, quantChromaDC, dequantChromaDC, MbResidual, reconInterMB"],["mosh/codec/inter.js","LUMA_PAD, CHROMA_PAD, makeRef, allocRef, buildRef, buildHalf, predLuma, sadLuma, predChroma"],["mosh/codec/mvpred.js","MB_SKIP, MB_INTER, MB_PCM, MB_INTRA, makeMbInfo, allocMbInfo, mvPred16x16, mvSkip, lumaNC, chromaNC"],["mosh/codec/cavlc.js","writeResidualBlock, readResidualBlock"],["mosh/codec/intra.js","I16_V, I16_H, I16_DC, I16_PLANE, IC_DC, IC_H, IC_V, IC_PLANE, predIntra16, predIntraChroma, dequantLumaDC, IntraResidual, reconIntra16, intraResidual, sadBlock, dcScan, acScan"],["mosh/codec/headers.js","NAL_SLICE, NAL_IDR, NAL_SPS, NAL_PPS, chooseLevel, align16, streamParams, spsNal, ppsNal, writeSliceHeader, headerForFrame, sliceHeaderBits, sliceNal, frameSelector, keptFrames, annexB, splitAnnexB, parseNal"],["mosh/codec/color.js","rgbaToYuv420, padPlane, yuv420ToRgba"],["mosh/codec/wasm-none.js","KERNELS_WASM"],["mosh/codec/wasm.js","setWasmEnabled, compileKernels, setKernelsModule, Kernels"],["mosh/codec/decoder.js","Decoder, cropPicture"],["mosh/splice.js","REC_SKIP, REC_INTER, REC_PCM, parsePacket, recordBuffers, compose"],["gpu/moshfx.js","PREROLL, CP_EVERY, MoshFx"],["gpu/post.js","ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, motionField, Post"],["gpu/sound.js","SOUND_SOURCES, SOUND_LINKS, soundTargets, soundMax, Sound"],["gpu/engine.js","Engine"],["gpu/gpu-worker.js",""]]);
 const ENCODE_WORKER = __W([["io/encode-worker.js",""]]);
 // The clock of a source with no video frames (an audio file or a still): ASCII mode only.
 const CLOCK_WORKER = __W([["io/clock-worker.js",""]]);
@@ -16945,6 +17198,7 @@ async function configureStore(saved = null) {
     if (st.key !== moshPass.data.key) moshPass.resend(moshPass.data.key);
   }
   player.setStore(r.n);
+  sendSound(); // (a new engine after a GPU restart has no table)
   preview.setSize(width, height);
   // The Max delay cannot be more than N - 1 (plan §6.4).
   clampDelay();
@@ -17048,7 +17302,7 @@ function effectDepth(hard = false) {
   if (settings.mode !== 'timemap') return 0;
   const m = settings.map;
   const motion = m.source === 'builtin' && m.type === 'motion' ? m.params.motion.frames + 1 : 0;
-  const need = Math.max(Math.min(settings.timemap.maxDelay, Math.max(0, store.n - 1)), motion);
+  const need = Math.max(Math.min(Math.ceil(soundMax(settings, 'timemap.maxDelay')), Math.max(0, store.n - 1)), motion);
   return pre ? Math.min(need + pre, Math.max(need, store.n - 1)) : need;
 }
 
@@ -17158,7 +17412,7 @@ function change(path, value, final) {
   if (path === 'timemap.mosh') clampDelay();
   if (path === 'mode') modeChanged();
   if (path === 'mode' || path === 'loopPixels' || path.startsWith('mosh.') || path.endsWith('.mosh') || path === 'slitscan.time' || path === 'smear.on') scheduleMosh();
-  const rebuild = ['timemap.mosh', 'slitscan.mosh', 'map.source', 'map.type', 'mode', 'composite.mode', 'composite.decay', 'look.tint', 'slitscan.time', 'slitscan.rateType', 'echo.on', 'smear.on', 'diff.on', 'rgbSplit.on', 'rgbSplit.mode'];
+  const rebuild = ['timemap.mosh', 'slitscan.mosh', 'map.source', 'map.type', 'mode', 'composite.mode', 'composite.decay', 'look.tint', 'slitscan.time', 'slitscan.rateType', 'echo.on', 'smear.on', 'diff.on', 'rgbSplit.on', 'rgbSplit.mode', 'sound.links'];
   if (rebuild.includes(path) || (path === 'look.offset' && (value > 0) !== !!document.querySelector('[data-key="look.offsetAngle"]'))) {
     inspector.build(settings, limits());
     updateThumbs();
@@ -17413,6 +17667,7 @@ async function asciiSources(soundReady = null) {
   if (stillSrc) ascii.setPicture(stillSrc.canvas);
   const cached = audioSrc && audioSrc.table;
   ascii.setSources({ table: cached ? audioSrc.table : null, ...base, peaks: cached ? audioSrc.peaks : null });
+  sendSound();
   settings.ascii = ascii.state();
   if (settings.mode === 'ascii') {
     inspector.build(settings, limits());
@@ -17439,6 +17694,7 @@ async function asciiSources(soundReady = null) {
     if (player.info) timeline.setPeaks(peaks, mono.length / rate, videoSeconds(player.info));
     // (The video's length leads: the table of the sound keeps its own time, from frame 0.)
     ascii.setSources({ table, ...base, peaks });
+    sendSound();
     settings.ascii = ascii.state();
     if (settings.mode === 'ascii') {
       inspector.build(settings, limits());
@@ -17447,6 +17703,18 @@ async function asciiSources(soundReady = null) {
   } catch (e) {
     console.warn('ASCII: no sound analysis', e);
   }
+}
+
+// Sound-driven controls (plan neofx-plan-submodes.md §6): the sound table and the frame times to the
+// engine, which moves the linked sliders for each frame (null: no sound).
+function sendSound() {
+  if (!gpu || !player || !player.info) return;
+  const T = ascii.hasAudio ? ascii.T : null;
+  const t0 = player.info.times[0] || 0;
+  const times = Array.from(player.info.times, (x) => (x - t0) / 1e6);
+  const table = T ? { rowsPerSec: T.rowsPerSec, rows: T.rows, level: T.level, bass: T.bass, mid: T.mid, high: T.high, beatEnv: T.beatEnv } : null;
+  quiet(gpu.call({ cmd: 'sound', table, times }));
+  if (settings.mode !== 'ascii' && document.querySelector('details[data-name="sound"]')) inspector.build(settings, limits());
 }
 
 // The ASCII canvas: CSS size from the preview, pixels = CSS size x the device ratio (long side up
@@ -18339,6 +18607,7 @@ async function start() {
   inspector = new Inspector($('inspector'), {
     change, openMap, info: () => mapInfo,
     moshPass: () => moshPass,
+    hasSound: () => !!ascii.hasAudio,
     smearReady: () => !!(moshPass && player && player.info && currentFile && moshPass.doneKey === moshKey()),
     moshDefault: () => {
       // One undo step: the encoder look back to the neomosh defaults.
@@ -20086,6 +20355,7 @@ const { Decoder, cropPicture } = __M["mosh/codec/decoder.js"]();
 const { REC_SKIP, REC_INTER, REC_PCM, parsePacket, recordBuffers, compose } = __M["mosh/splice.js"]();
 const { PREROLL, CP_EVERY, MoshFx } = __M["gpu/moshfx.js"]();
 const { ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, motionField, Post } = __M["gpu/post.js"]();
+const { SOUND_SOURCES, SOUND_LINKS, soundTargets, soundMax, Sound } = __M["gpu/sound.js"]();
 const { Engine } = __M["gpu/engine.js"]();
 const { PreviewAudio } = __M["app/audio.js"]();
 const { MOSH_SIZES, MOSH_LOOK, MOSH_DEFAULTS, moshSize, lookOf } = __M["mosh/look.js"]();

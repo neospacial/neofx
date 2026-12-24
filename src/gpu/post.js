@@ -166,7 +166,7 @@ export class Post {
     }
     const e = this.e;
     const smear = this.smearReady() ? e.mosh.key : '-';
-    return `${this.keyV}|${e.n}|${e.w}x${e.h}|${e.depthCap}|${JSON.stringify(e.loop)}|${smear}`;
+    return `${this.keyV}|${e.n}|${e.w}x${e.h}|${e.depthCap}|${JSON.stringify(e.loop)}|${smear}|${e.sound.id}`;
   }
 
   // The first frame that the draw of frame t runs in from (t: one step, or no Echo).
@@ -188,8 +188,10 @@ export class Post {
     this.alloc();
     const s = this.e.settings;
     if (!feedback(s)) {
-      draw(t, () => this.bind(this.res));
-      this.pass(t, this.res, null, null);
+      this.e.atFrame(t, () => {
+        draw(t, () => this.bind(this.res));
+        this.pass(t, this.res, null, null);
+      });
       return;
     }
     const key = this.keyOf(s);
@@ -201,8 +203,10 @@ export class Post {
     let prev = a < t ? null : this.out.find((o) => o.key === key && o.f === t - 1) || null;
     for (let f = a; f <= t; f++) {
       const dst = this.out[0] === prev ? this.out[1] : this.out[0];
-      draw(f, () => this.bind(this.res));
-      this.pass(f, this.res, prev, dst.tex);
+      this.e.atFrame(f, () => {
+        draw(f, () => this.bind(this.res));
+        this.pass(f, this.res, prev, dst.tex);
+      });
       dst.f = f;
       dst.key = key;
       prev = dst;
