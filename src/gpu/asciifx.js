@@ -43,6 +43,17 @@ export class AsciiDraw {
     bitmap.close();
     this.still = cv;
     this.mode.setPicture(cv);
+    this.storeStill();
+  }
+
+  // The still in layer 0 of the store, for the Original and Split views (the store of a still is one
+  // frame at its shape).
+  storeStill() {
+    const e = this.e;
+    this.stillStored = false;
+    if (!this.still || !e.n || !e.storeY || typeof VideoFrame === 'undefined') return;
+    e.putYuv(new VideoFrame(this.still, { timestamp: 0 }), e.storeY, e.storeC, 0);
+    this.stillStored = true;
   }
 
   load(a) {
@@ -116,6 +127,7 @@ export class AsciiDraw {
 
   free() {
     const gl = this.e.gl;
+    this.stillStored = false; // (a new store)
     if (this.pic) {
       gl.deleteTexture(this.pic.tex);
       gl.deleteFramebuffer(this.pic.fb);

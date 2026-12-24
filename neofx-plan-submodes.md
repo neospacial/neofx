@@ -272,7 +272,9 @@ So ASCII was not rebuilt; it moved:
 - One canvas for all modes (the ASCII canvas is gone); the Preview resolution sets ASCII's size.
 - The export draws ASCII through the engine like the other modes.
 - The main thread keeps an ASCII instance for the panel, the sound analysis and Save picture.
-- ASCII has no Original, Split or Map view (the engine draws its picture in each).
+- ASCII has the Original and Split views like the other modes: the source frame, or a still (put
+  in layer 0 of its one-frame store). An audio file alone has no view switch. Map is Time Map's: in
+  ASCII it shows the ASCII picture.
 - The FX stage runs on ASCII: Echo, and Motion smear with a video (it starts the mosh analysis).
   Difference and RGB split stay off in ASCII.
 

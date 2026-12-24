@@ -513,6 +513,13 @@ export class Engine {
     gl.uniform1i(prog.u.u_storeC, 2);
   }
 
+  // The store layer of the source picture of frame index (Original and Split views): a still (ASCII)
+  // is in layer 0; an audio file alone has none (-1: black).
+  originalLayer(index) {
+    if (this.clock) return this.ascii && this.ascii.still && this.ascii.stillStored ? 0 : -1;
+    return this.layerOf(index);
+  }
+
   asciiDraw() {
     if (!this.ascii) this.ascii = new AsciiDraw(this);
     return this.ascii;
@@ -521,8 +528,8 @@ export class Engine {
   // Render frame index to the canvas. delay (tests): show the stored frame index - delay.
   render(index, delay) {
     const gl = this.gl;
-    // ASCII mode has no Original, Split or Map view: always its picture.
-    if (delay === undefined && this.settings && this.settings.mode === 'ascii' && this.settings.view !== 'result') {
+    // The Map view is Time Map's: ASCII shows its picture there.
+    if (delay === undefined && this.settings && this.settings.mode === 'ascii' && this.settings.view === 'map') {
       const saved = this.settings;
       this.settings = { ...saved, view: 'result' };
       try {
@@ -547,7 +554,7 @@ export class Engine {
       gl.scissor(0, 0, x, this.h);
       gl.useProgram(this.show.prog);
       this.bindStore(this.show);
-      gl.uniform1f(this.show.u.u_layer, this.layerOf(index));
+      gl.uniform1f(this.show.u.u_layer, this.originalLayer(index));
       drawQuad(gl);
       gl.disable(gl.SCISSOR_TEST);
       return;
@@ -565,6 +572,14 @@ export class Engine {
       return;
     }
     const s = this.settings;
+    // ASCII, the Original view: the source frame (or the still).
+    if (s.mode === 'ascii' && s.view === 'original') {
+      gl.useProgram(this.show.prog);
+      this.bindStore(this.show);
+      gl.uniform1f(this.show.u.u_layer, this.originalLayer(index));
+      drawQuad(gl);
+      return;
+    }
     // The FX stage (Echo, Difference: plan neofx-plan-submodes.md §2), in the Result view.
     if (s.view !== 'original' && s.view !== 'map' && postOn(s)) {
       this.post.frame(index, (f, bind) => this.drawMode(f, bind));

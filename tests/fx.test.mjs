@@ -239,6 +239,35 @@ export const tests = [
     },
   },
   {
+    name: 'ASCII views: Original = the source frame (as in Time Map), Split = the original left and the ASCII picture right; Map shows the ASCII picture',
+    timeout: 120000,
+    async fn() {
+      if (!ok()) return;
+      await withVideo('color.mp4', async (page) => {
+        const r = await page.evaluate(async () => {
+          const N = window.neofx;
+          const at = async (o) => { await window.__set(o); await N.player.seek(30); return window.__px(); };
+          const tmOrig = await at({ mode: 'timemap', view: 'original' });
+          const asOrig = await at({ mode: 'ascii', view: 'original' });
+          const asRes = await at({ view: 'result' });
+          const asMap = await at({ view: 'map' });
+          const split = await at({ view: 'split', splitPos: 0.5 });
+          const { width: w, height: h } = await N.gpu.call({ cmd: 'read' });
+          let left = 0, right = 0;
+          for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+            const i = (y * w + x) * 4;
+            if (x < w * 0.45) left = Math.max(left, Math.abs(split[i] - asOrig[i]));
+            if (x > w * 0.55) right = Math.max(right, Math.abs(split[i] - asRes[i]));
+          }
+          return { orig: window.__maxDiff(tmOrig, asOrig), notAscii: window.__maxDiff(asOrig, asRes), map: window.__maxDiff(asMap, asRes), left, right };
+        });
+        assert(r.orig === 0 && r.notAscii > 50, `Original = the source: ${JSON.stringify(r)}`);
+        assert(r.left === 0 && r.right === 0, `Split: ${JSON.stringify(r)}`);
+        assert(r.map === 0, `Map in ASCII = its picture: ${r.map}`);
+      });
+    },
+  },
+  {
     name: 'Sound links: a link moves its slider with the sound (a test tone), per frame; the same frame the same picture after other playback; no sound: no change',
     timeout: 180000,
     async fn() {

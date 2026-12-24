@@ -101,6 +101,7 @@ export const tests = [
         assert(r.mode === 'ascii' && /Add a video/.test(r.msg), 'no Time Map without a video');
         assert(r.ok.length === 9 && !r.ok.includes('asciify'), `the audio styles only: ${r.ok}`);
         assert(r.n === 60 && r.view, `60 frames (2 s at 30 fps): ${r.n}`);
+        assert(await p.evaluate(() => getComputedStyle(document.getElementById('viewBar')).display === 'none'), 'an audio file alone: no view switch');
         for (const enc of ['builtin', 'auto']) {
           const e = await p.evaluate((enc) => window.__export({ range: [0, 59], aacEncoder: enc }), enc);
           const f = save(e, `audio-only-${enc}.mp4`);
@@ -182,6 +183,19 @@ export const tests = [
           return { mode: N.settings.mode, ok: N.ascii.styles().filter((s) => s.ok).map((s) => s.id), n: N.player.frameCount };
         });
         assert(a.mode === 'ascii' && a.ok.join(',') === 'asciify' && a.n === 300, JSON.stringify(a));
+        // The Original view shows the still (it has a view switch; an audio file alone has none).
+        const o = await p.evaluate(async () => {
+          const N = window.neofx;
+          const mean = async () => { const { pixels } = await N.gpu.call({ cmd: 'read' }); let s = 0; for (let i = 0; i < pixels.length; i += 4) s += pixels[i] + pixels[i + 1] + pixels[i + 2]; return s / (pixels.length / 4) / 3; };
+          const bar = getComputedStyle(document.getElementById('viewBar')).display !== 'none';
+          N.setView('original');
+          await N.player.seek(0);
+          const orig = await mean();
+          N.setView('result');
+          await N.player.seek(0);
+          return { bar, orig, res: await mean() };
+        });
+        assert(o.bar && o.orig > 20 && Math.abs(o.orig - o.res) > 5, `the still in the Original view: ${JSON.stringify(o)}`);
         const png = await p.evaluate(async () => {
           const b = await window.neofx.savePicture();
           const bmp = await createImageBitmap(b);

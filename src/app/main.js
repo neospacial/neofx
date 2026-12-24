@@ -142,7 +142,8 @@ function modeChanged() {
   const ok = !!player && !!player.info && platform.encoder;
   $('exportBtn').disabled = !ok;
   $('exportBtn').title = ok || !player || !player.info ? '' : 'This browser has no video encoder.';
-  document.body.classList.toggle('noVideo', open && !currentFile);
+  // (No picture to show as the original: an audio file alone. A still has one.)
+  document.body.classList.toggle('noVideo', open && !currentFile && !stillSrc);
   if (shell) shell.update(settings.mode);
 }
 

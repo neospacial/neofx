@@ -10406,6 +10406,17 @@ class AsciiDraw {
     bitmap.close();
     this.still = cv;
     this.mode.setPicture(cv);
+    this.storeStill();
+  }
+
+  // The still in layer 0 of the store, for the Original and Split views (the store of a still is one
+  // frame at its shape).
+  storeStill() {
+    const e = this.e;
+    this.stillStored = false;
+    if (!this.still || !e.n || !e.storeY || typeof VideoFrame === 'undefined') return;
+    e.putYuv(new VideoFrame(this.still, { timestamp: 0 }), e.storeY, e.storeC, 0);
+    this.stillStored = true;
   }
 
   load(a) {
@@ -10479,6 +10490,7 @@ class AsciiDraw {
 
   free() {
     const gl = this.e.gl;
+    this.stillStored = false; // (a new store)
     if (this.pic) {
       gl.deleteTexture(this.pic.tex);
       gl.deleteFramebuffer(this.pic.fb);
@@ -11007,6 +11019,13 @@ class Engine {
     gl.uniform1i(prog.u.u_storeC, 2);
   }
 
+  // The store layer of the source picture of frame index (Original and Split views): a still (ASCII)
+  // is in layer 0; an audio file alone has none (-1: black).
+  originalLayer(index) {
+    if (this.clock) return this.ascii && this.ascii.still && this.ascii.stillStored ? 0 : -1;
+    return this.layerOf(index);
+  }
+
   asciiDraw() {
     if (!this.ascii) this.ascii = new AsciiDraw(this);
     return this.ascii;
@@ -11015,8 +11034,8 @@ class Engine {
   // Render frame index to the canvas. delay (tests): show the stored frame index - delay.
   render(index, delay) {
     const gl = this.gl;
-    // ASCII mode has no Original, Split or Map view: always its picture.
-    if (delay === undefined && this.settings && this.settings.mode === 'ascii' && this.settings.view !== 'result') {
+    // The Map view is Time Map's: ASCII shows its picture there.
+    if (delay === undefined && this.settings && this.settings.mode === 'ascii' && this.settings.view === 'map') {
       const saved = this.settings;
       this.settings = { ...saved, view: 'result' };
       try {
@@ -11041,7 +11060,7 @@ class Engine {
       gl.scissor(0, 0, x, this.h);
       gl.useProgram(this.show.prog);
       this.bindStore(this.show);
-      gl.uniform1f(this.show.u.u_layer, this.layerOf(index));
+      gl.uniform1f(this.show.u.u_layer, this.originalLayer(index));
       drawQuad(gl);
       gl.disable(gl.SCISSOR_TEST);
       return;
@@ -11059,6 +11078,14 @@ class Engine {
       return;
     }
     const s = this.settings;
+    // ASCII, the Original view: the source frame (or the still).
+    if (s.mode === 'ascii' && s.view === 'original') {
+      gl.useProgram(this.show.prog);
+      this.bindStore(this.show);
+      gl.uniform1f(this.show.u.u_layer, this.originalLayer(index));
+      drawQuad(gl);
+      return;
+    }
     // The FX stage (Echo, Difference: plan neofx-plan-submodes.md §2), in the Result view.
     if (s.view !== 'original' && s.view !== 'map' && postOn(s)) {
       this.post.frame(index, (f, bind) => this.drawMode(f, bind));
@@ -17313,7 +17340,8 @@ function modeChanged() {
   const ok = !!player && !!player.info && platform.encoder;
   $('exportBtn').disabled = !ok;
   $('exportBtn').title = ok || !player || !player.info ? '' : 'This browser has no video encoder.';
-  document.body.classList.toggle('noVideo', open && !currentFile);
+  // (No picture to show as the original: an audio file alone. A still has one.)
+  document.body.classList.toggle('noVideo', open && !currentFile && !stillSrc);
   if (shell) shell.update(settings.mode);
 }
 
