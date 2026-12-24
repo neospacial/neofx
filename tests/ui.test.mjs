@@ -582,7 +582,7 @@ export const tests = [
     },
   },
   {
-    name: 'iOS picker: multiple (an Add button), the wait for the video shows from the picker on (touch), Cancel; the iPad budget; a GPU reset restarts the engine (main thread on iOS) and keeps the edit',
+    name: 'iOS picker: multiple (an Add button), the wait for the video (only the wheel) shows from the picker on (touch), a touch cancels; the iPad budget; a GPU reset restarts the engine (main thread on iOS) and keeps the edit',
     timeout: 120000,
     async fn() {
       await withApp(PHONE, async (page, f) => {
@@ -596,9 +596,12 @@ export const tests = [
         await page.click('#addBtn');
         assert(await page.isVisible('#optPhotos'), 'Photos on a touch screen');
         let [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#optFiles')]);
-        assert(await page.isVisible('#loading') && /Waiting for the video/.test(await page.textContent('#loadingText')) && await page.isVisible('#loadingCancel'), 'the wait shows with Cancel');
-        await page.click('#loadingCancel');
-        assert(!(await page.isVisible('#loading')), 'Cancel hides it');
+        // Only the wheel (no text, bar or button), under the orb; a touch on it cancels.
+        const w = await page.evaluate(() => { const l = document.getElementById('loading'), s = l.querySelector('.spinner').getBoundingClientRect(), o = document.getElementById('addBtn').getBoundingClientRect(); return { vis: !l.hidden, wait: l.classList.contains('wait'), text: l.querySelector('p').offsetParent !== null, bar: l.querySelector('.loadBar').offsetParent !== null, btn: document.getElementById('loadingCancel').offsetParent !== null, below: s.top > o.bottom }; });
+        assert(w.vis && w.wait && !w.text && !w.bar && !w.btn && w.below, `only the wheel under the orb ${JSON.stringify(w)}`);
+        await page.mouse.click(10, 10);
+        assert(!(await page.isVisible('#loading')), 'a touch cancels the wait');
+        assert((await page.evaluate(() => document.getElementById('addBtn').className)).includes('orbOn'), 'the orb is back');
         // Open, then a file: the indicator goes on to the open, then away.
         await page.click('#addBtn');
         [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#optPhotos')]);

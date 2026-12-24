@@ -161,12 +161,22 @@ const Idle = (function () {
   function visibility() {
     if (!on) return;
     if (document.hidden) { halt(); return; }
+    fresh();
     draw();
     run();
   }
 
+  /* the orb from its first look again (its colour cycle and turn restart): after the page was
+     hidden (a picker) or a picker closed */
+  function fresh() {
+    if (!on || !orb()) return;
+    orbBtn.classList.remove("orbOn", "orbOut");
+    void orbBtn.offsetWidth;
+    orbBtn.classList.add("orbOn");
+  }
+
   return {
-    start: start, stop: stop, resize: resize, visibility: visibility,
+    start: start, stop: stop, resize: resize, visibility: visibility, fresh: fresh,
     /* for the tests: is it drawing, what does it hold, where is the orb */
     state: function () {
       return {

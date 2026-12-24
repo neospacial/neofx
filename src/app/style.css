@@ -29,7 +29,7 @@ body:not([data-state="start"]) #startScreen{display:none}
 #idle{position:absolute;inset:0;margin:0;pointer-events:none;color:#6b6b6b;
   font-family:ui-monospace,Menlo,Consolas,"Courier New",monospace;font-kerning:none;font-variant-ligatures:none;
   white-space:pre;overflow:hidden;user-select:none;-webkit-user-select:none;contain:strict}
-#addBtn{position:absolute;left:50%;top:calc(var(--vh) * .45);width:var(--unit);height:var(--unit);margin:calc(var(--unit) / -2) 0 0 calc(var(--unit) / -2);
+#addBtn{position:absolute;left:50%;top:calc(var(--vh) * .47);width:var(--unit);height:var(--unit);margin:calc(var(--unit) / -2) 0 0 calc(var(--unit) / -2);
   border-radius:50%;border:0;padding:0;background:var(--w);color:var(--b);box-shadow:none;z-index:2;isolation:isolate}
 body.drag #addBtn{outline:2px solid var(--accent);outline-offset:6px}
 .plus::before,.plus::after{content:"";position:absolute;left:50%;top:50%;background:currentColor;border-radius:2px;z-index:1;transform:translate(-50%,-50%)}
@@ -368,6 +368,10 @@ a.button{display:inline-flex;align-items:center;text-decoration:none}
   background:rgba(0,0,0,.72);color:var(--text);font-size:14px;text-align:center;padding:16px}
 #loading[hidden]{display:none}
 #loading.full{position:fixed;z-index:30}
+/* the wait for a picker: only the wheel, no shade (on the start screen: under the orb) */
+#loading.wait{background:transparent}
+#loading.wait p,#loading.wait .loadBar,#loading.wait button{display:none}
+#loading.full.wait{justify-content:flex-start;padding-top:calc(var(--vh) * .47 + var(--unit) / 2 + 28px)}
 #loading p{margin:0;max-width:min(420px,90%);overflow-wrap:anywhere}
 #loading button[hidden]{display:none}
 #loading .spinner{width:36px;height:36px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--accent);animation:spin .8s linear infinite}

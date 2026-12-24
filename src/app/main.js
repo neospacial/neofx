@@ -442,8 +442,11 @@ function setProgress(f) {
 
 // The loading indicator (a file opens; it can take some seconds for a large file).
 // onCancel: a Cancel button (the wait for the iOS picker).
-function setLoading(text, onCancel = null) {
+// wait: only the wheel (no text, bar or button; a touch anywhere cancels), for the pickers.
+function setLoading(text, onCancel = null, wait = false) {
   const el = $('loading');
+  el.classList.toggle('wait', !!text && wait);
+  el.onclick = text && wait && onCancel ? onCancel : null;
   // On the start screen (the preview is not shown yet): over the whole window.
   const full = !!text && document.body.dataset.state !== 'open';
   el.classList.toggle('full', full);
@@ -468,15 +471,18 @@ function watchPicker(input) {
     if (!(navigator.maxTouchPoints > 0)) return;
     if (input === $('mapFileInput') && input.dataset.kind !== 'video') return;
     const job = (pickerWait = {});
-    setLoading('Waiting for the video… (iOS prepares a video from Photos before the page gets it: a long video takes a while.)', () => {
+    // (iOS prepares a video from Photos before the page gets it: a long video takes a while.)
+    setLoading('…', () => {
       if (pickerWait === job) pickerWait = null;
       setLoading(null);
-    });
+      Idle.fresh();
+    }, true);
   });
   const end = () => {
     if (!pickerWait) return;
     pickerWait = null;
     setLoading(null);
+    Idle.fresh(); // (back on the start screen: the orb as at the start)
   };
   input.addEventListener('cancel', end);
   // Before the handlers that open the file (they show their own text).
