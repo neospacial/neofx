@@ -30,6 +30,7 @@ async function runOne(id, msg) {
     let reply;
     if (msg.cmd === 'init') {
       setKernelsModule(msg.kernels || null);
+      if (msg.failInit) throw new Error('This browser has no WebGL2.'); // (tests: a worker that cannot draw)
       engine = new Engine(msg.canvas);
       engine.onLost = () => self.postMessage({ event: 'lost' });
       reply = { cmd: 'caps', ...engine.caps };

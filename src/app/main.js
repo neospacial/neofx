@@ -1,7 +1,7 @@
 // neofx app: open a file, the preview (GPU engine), seek, play, timeline, the inspector, Mode 1
 // (Time Map) and Mode 2 (Slit Scan, with its analysis pass and line handles).
 
-import { checkPlatform } from './platform.js';
+import { checkPlatform, gpuNotes } from './platform.js';
 import { Player } from './player.js';
 import { GpuClient } from './gpu-client.js';
 import { Preview } from './preview.js';
@@ -27,6 +27,7 @@ import { initLayout } from './ui/layout.js';
 import { initShell } from './ui/shell.js';
 import { initZoom } from './ui/zoom.js';
 import { Idle } from './ui/idle.js';
+import { early } from './boot.js';
 import { Camera } from './camera.js';
 import { runBench } from './bench.js';
 import { MoshPass } from './moshpass.js';
@@ -1377,7 +1378,8 @@ async function loadPreset(file) {
 // flashed there). ?gpu=main forces the main thread.
 function makeGpu(canvas) {
   const forceMain = /[?&]gpu=main\b/.test(location.search) || isIOS(navigator.userAgent, navigator.maxTouchPoints);
-  const g = new GpuClient(canvas, GPU_WORKER, platform.offscreen && !forceMain, kernels);
+  // (?gpuFailWorker: tests, a worker that cannot draw: the main thread then)
+  const g = new GpuClient(canvas, GPU_WORKER, platform.offscreen && !forceMain, kernels, /[?&]gpuFailWorker\b/.test(location.search));
   g.onLost = () => restartGpu();
   g.onDrawn = () => zoom && zoom.thumb(!(player && player.playing));
   return g;
@@ -1504,6 +1506,12 @@ function openBench() {
   d.showModal();
 }
 
+// Let a frame paint (the start screen moves while the app loads); at most 100 ms in a hidden tab.
+const nextFrame = () => new Promise((r) => {
+  requestAnimationFrame(() => setTimeout(r, 0));
+  setTimeout(r, 100);
+});
+
 async function start() {
   document.title = `neofx ${VERSION}`;
   const p = (platform = await checkPlatform());
@@ -1526,14 +1534,37 @@ async function start() {
   });
   // The WebAssembly codec of the mosh, compiled once (the workers get it); null: JavaScript.
   kernels = await compileKernels();
+  await nextFrame();
   gpu = makeGpu($('view'));
   document.addEventListener('visibilitychange', onVisibility);
   try {
     gpuCaps = await gpu.ready;
   } catch (e) {
-    showMessage(e.message);
-    return;
+    // The worker could not draw (an OffscreenCanvas without WebGL2): the engine on the main thread.
+    if (gpu.mode !== 'worker') {
+      setState('unsupported');
+      showMessage(e.message);
+      return;
+    }
+    gpu.dispose();
+    const old = $('view'), c = old.cloneNode(false);
+    old.replaceWith(c);
+    preview.canvas = c;
+    platform.offscreen = false;
+    try {
+      gpu = makeGpu(c);
+      gpuCaps = await gpu.ready;
+    } catch (e2) {
+      setState('unsupported');
+      showMessage(e2.message);
+      return;
+    }
   }
+  // (the WebGL2 details: from the engine, not a context on the page)
+  platform.gl = { renderer: gpuCaps.renderer, floatTargets: gpuCaps.floatTargets, maxLayers: gpuCaps.maxLayers, maxTexture: gpuCaps.maxTexture };
+  const gn = gpuNotes(gpuCaps);
+  if (gn.length) showMessage([...p.notes, ...gn].join(' '));
+  await nextFrame();
   player = new Player(DECODE_WORKER, {
     consume: (index, frame, show) => {
       if (!frame) return show ? gpu.call({ cmd: 'render', index }) : Promise.resolve(); // (a clock: no video frames)
@@ -1587,6 +1618,7 @@ async function start() {
       if (keepAll()) stored = storeKey();
     },
   });
+  await nextFrame();
   inspector = new Inspector($('inspector'), {
     change, openMap, info: () => mapInfo,
     moshPass: () => moshPass,
@@ -1626,6 +1658,7 @@ async function start() {
     },
   });
   camera = new Camera({ use: (f) => openFile(f), message: (t) => (camera.isOpen ? shell.bubble(t, 4000) : showMessage(t)) });
+  early.stop(); // (the shell has the plus now)
   shell = initShell({
     mode: () => settings.mode,
     setMode,
@@ -1633,6 +1666,8 @@ async function start() {
     camera: () => camera.open(),
     files: (list) => openFiles(list),
   });
+  if (early.open && document.body.dataset.state === 'start') shell.openSheet(); // (a click on the plus while the app loaded)
+
   modeChanged();
   // Phones have no view switch (the CSS hides it): the view is Result there, also when the window
   // becomes narrow.

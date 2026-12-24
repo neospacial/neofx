@@ -28,7 +28,7 @@ async function withPage(fn, viewport = { width: 1280, height: 800 }) {
     page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
     page.on('request', (r) => !r.url().startsWith('file:') && !r.url().startsWith('blob:') && !r.url().startsWith('data:') && requests.push(r.url()));
     await page.goto(pathToFileURL(path.join(root, 'dist', TEST_PAGE)).href);
-    await page.waitForFunction(() => window.neofx && window.neofx.platform);
+    await page.waitForFunction(() => window.neofx && window.neofx.platform && (!window.neofx.platform.ok || window.neofx.platform.gl));
     await fn(page);
     assert(!errors.length, `page errors: ${errors.join('; ')}`);
     assert(!requests.length, `network requests: ${requests.join(', ')}`);

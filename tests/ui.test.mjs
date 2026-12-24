@@ -427,6 +427,55 @@ export const tests = [
     },
   },
   {
+    name: 'start-up: the start field moves before the app is ready (no long task); a click on the plus while it loads opens the sheet; a GPU worker that cannot draw: the main thread',
+    timeout: 120000,
+    async fn() {
+      const { chromium } = createRequire(import.meta.url)('playwright');
+      const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+      try {
+        const page = await browser.newPage({ viewport: DESKTOP });
+        const errors = [];
+        page.on('pageerror', (e) => errors.push(String(e)));
+        await page.addInitScript(() => {
+          const T = (window.__t = { long: 0 });
+          new PerformanceObserver((l) => { for (const e of l.getEntries()) T.long = Math.max(T.long, e.duration); }).observe({ type: 'longtask', buffered: true });
+          const poll = () => {
+            const el = document.getElementById('idle');
+            if (!T.field && el && el.textContent.length > 100) {
+              T.field = performance.now();
+              T.readyAtField = !!(window.neofx && window.neofx.player);
+              // A click on the plus while the app loads.
+              document.getElementById('addBtn').click();
+            }
+            if (!T.field) requestAnimationFrame(poll);
+          };
+          requestAnimationFrame(poll);
+        });
+        await page.goto(pathToFileURL(path.join(process.cwd(), 'dist', TEST_PAGE)).href);
+        await page.waitForFunction(() => window.neofx && window.neofx.player);
+        const t = await page.evaluate(() => ({ ...window.__t, sheet: !document.getElementById('sheet').hidden }));
+        assert(t.field && !t.readyAtField, `the field moves before the app is ready: ${JSON.stringify(t)}`);
+        assert(t.long < 50, `no long task at start-up: ${t.long} ms`);
+        assert(t.sheet, 'the early click opened the sheet');
+        assert(!errors.length, errors.join('; '));
+        await page.close();
+      } finally {
+        await browser.close();
+      }
+      // The GPU worker cannot draw (an OffscreenCanvas without WebGL2): the engine on the main thread.
+      const { browser: b2, page: p2, errors: e2 } = await launch(DESKTOP, '?gpuFailWorker');
+      try {
+        makeFixtures(FIX_DIR, ['color.mp4']);
+        const r = await open(p2, path.join(FIX_DIR, 'color.mp4'));
+        const m = await p2.evaluate(() => ({ mode: window.neofx.gpu.mode }));
+        assert(m.mode === 'main' && r.n > 0, `the main thread: ${JSON.stringify(m)} ${JSON.stringify(r).slice(0, 80)}`);
+        assert(!e2.length, e2.join('; '));
+      } finally {
+        await b2.close();
+      }
+    },
+  },
+  {
     name: 'start screen (desktop and phone): the plus over the moving field, no scroll; the sheet (Files, Cancel, Esc, the backdrop); a picture or audio alone opens in ASCII',
     timeout: 120000,
     async fn() {

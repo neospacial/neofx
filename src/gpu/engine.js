@@ -48,6 +48,15 @@ const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
 const VIEWS = { result: 0, original: 1, map: 2 };
 
 
+function renderer(gl) {
+  try {
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    return String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+  } catch {
+    return '';
+  }
+}
+
 export class Engine {
   constructor(canvas) {
     this.canvas = canvas;
@@ -56,6 +65,7 @@ export class Engine {
       maxLayers: gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS),
       maxTexture: gl.getParameter(gl.MAX_TEXTURE_SIZE),
       floatTargets: !!gl.getExtension('EXT_color_buffer_float'),
+      renderer: renderer(gl),
     };
     this.upload = program(gl, QUAD_VERT, UPLOAD_FRAG);
     this.show = program(gl, QUAD_VERT, `#version 300 es\nprecision highp float;\n${STORE_GLSL}\n${SHOW_FRAG}`);

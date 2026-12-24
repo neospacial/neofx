@@ -7,7 +7,7 @@ import { makeWorker } from './player.js';
 
 export class GpuClient {
   // kernels: the compiled WebAssembly codec of the mosh (for the worker), or null.
-  constructor(canvas, workerSrc, useWorker, kernels = null) {
+  constructor(canvas, workerSrc, useWorker, kernels = null, failInit = false) {
     this.mode = useWorker ? 'worker' : 'main';
     this.lost = false;
     this.onLost = null; // the GPU context was lost (the browser reset the GPU, often: out of memory)
@@ -39,7 +39,7 @@ export class GpuClient {
         }
       };
       const off = canvas.transferControlToOffscreen();
-      this.ready = this.call({ cmd: 'init', canvas: off, kernels }, [off]);
+      this.ready = this.call({ cmd: 'init', canvas: off, kernels, failInit }, [off]);
     } else {
       this.engine = new Engine(canvas);
       this.engine.onLost = () => this.lostNow();

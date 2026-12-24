@@ -553,6 +553,223 @@ a.button{display:inline-flex;align-items:center;text-decoration:none}
 <script>
 'use strict';
 const __M = {
+// ---- app/ui/idle.js
+"app/ui/idle.js": () => {
+// The start screen's field (plan neofx-plan-ui-rework.md §4.1): neoascii's Idle, copied as it is
+// (tests/ref/neoascii-v1.2.3.html): random letters and digits on a 20 px grid, ten times a second,
+// behind the orb of the plus (#addBtn). start() / stop() / resize() / visibility().
+
+const Idle = (function () {
+  var STEP = 20;                     /* grid spacing, CSS pixels */
+  var TICK = 100;                    /* ms between updates */
+  var FONT = 'ui-monospace, Menlo, Consolas, "Courier New", monospace';
+  /* The 26 lowercase letters and the ten digits, 36 in all. There
+     is no blank in the set, so no cell is ever a hole in the grid. */
+  var GLYPHS = "abcdefghijklmnopqrstuvwxyz0123456789";
+  var N = GLYPHS.length;
+  var CELLS = [];                    /* each glyph with its two spaces */
+  for (var g = 0; g < N; g++) CELLS.push(GLYPHS.charAt(g) + "  ");
+  var PROBE = "000000000000000000000000000000000000000000000000000000000000";
+
+  var el = null, txt = null;
+  var orbBtn = null;                 /* the plus, which carries the orb */
+  var adv = 0;                       /* advance of one glyph at 1px */
+  var cols = 0, rows = 0;
+  var on = false, still = false, timer = 0, freeTimer = 0;
+
+  function reduced() {
+    try {
+      return !!(window.matchMedia &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    } catch (e) { return false; }
+  }
+
+  /* The advance is read once, from a canvas that is never drawn on
+     or shown and is let go straight after. */
+  function advance() {
+    if (adv) return adv;
+    try {
+      var c = document.createElement("canvas").getContext("2d");
+      c.font = "100px " + FONT;
+      adv = c.measureText("0").width / 100;
+    } catch (e) { }
+    if (!(adv > 0.3 && adv < 1)) adv = 0.6;
+    return adv;
+  }
+
+  function measure() {
+    var w = Math.max(1, window.innerWidth);
+    var h = Math.max(1, window.innerHeight);
+    var a = advance();
+    var fs = STEP / (3 * a);
+    el.style.fontSize = fs + "px";
+    el.style.lineHeight = STEP + "px";
+    /* THE PAGE ROUNDS THE ADVANCE, SO IT IS READ BACK, TWICE.
+       Laid out as text, three glyphs came to 19.969 px, not 20, and
+       over 72 columns the grid sat two pixels off centre. A run of
+       glyphs is measured as the page really sets it, letter-spacing
+       makes up most of the difference, and the pitch that results
+       is measured again and used for the centring. The page keeps
+       positions in 64ths of a pixel and a third of 20 is not one of
+       them, so the pitch can never be exactly 20; centring on the
+       pitch it really is puts the grid dead centre anyway. This is
+       done on a start or a resize, never on a tick. */
+    el.style.letterSpacing = "0px";
+    var real = runWidth() || fs * a;            /* one glyph, no spacing */
+    el.style.letterSpacing = (STEP / 3 - real) + "px";
+    var pitch = 3 * (runWidth() || STEP / 3);   /* one cell, as laid out */
+    cols = Math.max(1, Math.floor(w / pitch));
+    rows = Math.max(1, Math.floor(h / STEP));
+    /* The grid is centred on the window, so it sits evenly on every
+       side whatever the window size. A glyph is drawn at
+       the start of its box, before its spacing, and each line box
+       is one step tall with its glyph centred in it. */
+    var left = (w - (cols - 1) * pitch) / 2 - real / 2;
+    var top = (h - (rows - 1) * STEP) / 2 - STEP / 2;
+    el.style.padding = top + "px 0 0 " + left + "px";
+  }
+
+  /* the width of one character in the probe run, as laid out */
+  function runWidth() {
+    txt.data = PROBE;
+    try {
+      var rg = document.createRange();
+      rg.selectNodeContents(txt);
+      var rw = rg.getBoundingClientRect().width;
+      return rw > 0 ? rw / PROBE.length : 0;
+    } catch (e) { return 0; }
+  }
+
+  function draw() {
+    var out = "";
+    for (var r = 0; r < rows; r++) {
+      for (var c = 0; c < cols; c++) out += CELLS[(Math.random() * N) | 0];
+      out += "\n";
+    }
+    txt.data = out;
+  }
+
+  function tick() {
+    timer = 0;
+    if (!on || document.hidden) return;
+    draw();
+    timer = setTimeout(tick, TICK);
+  }
+  function run() {
+    if (timer || still || !on || document.hidden) return;
+    timer = setTimeout(tick, TICK);
+  }
+  function halt() {
+    if (timer) { clearTimeout(timer); timer = 0; }
+  }
+
+  function orb() {
+    if (!orbBtn) orbBtn = document.getElementById("addBtn");
+    return orbBtn;
+  }
+
+  /* give everything back once the fade has finished */
+  function release() {
+    freeTimer = 0;
+    if (on) return;
+    /* display:none on the orb stops every one of its animations */
+    if (orbBtn) orbBtn.classList.remove("orbOn", "orbOut");
+    if (!el) return;
+    txt.data = "";
+    el.style.display = "none";
+  }
+
+  function start() {
+    if (on) return;
+    if (orb()) { orbBtn.classList.add("orbOn"); orbBtn.classList.remove("orbOut"); }
+    if (!el) {
+      el = document.getElementById("idle");
+      if (!el) return;
+      txt = document.createTextNode("");
+      el.textContent = "";
+      el.appendChild(txt);
+    }
+    on = true;
+    still = reduced();
+    if (freeTimer) { clearTimeout(freeTimer); freeTimer = 0; }
+    el.style.display = "";
+    el.classList.remove("off");
+    measure();
+    draw();
+    run();
+  }
+
+  function stop() {
+    if (!on) return;
+    on = false;
+    halt();
+    if (orb()) orbBtn.classList.add("orbOut");
+    if (el) el.classList.add("off");
+    if (freeTimer) clearTimeout(freeTimer);
+    freeTimer = setTimeout(release, 500);   /* the fade is 450 ms */
+  }
+
+  function resize() {
+    if (!on) return;
+    measure();
+    draw();
+  }
+
+  function visibility() {
+    if (!on) return;
+    if (document.hidden) { halt(); return; }
+    fresh();
+    draw();
+    run();
+  }
+
+  /* the orb from its first look again (its colour cycle and turn restart): after the page was
+     hidden (a picker) or a picker closed */
+  function fresh() {
+    if (!on || !orb()) return;
+    orbBtn.classList.remove("orbOn", "orbOut");
+    void orbBtn.offsetWidth;
+    orbBtn.classList.add("orbOn");
+  }
+
+  return {
+    start: start, stop: stop, resize: resize, visibility: visibility, fresh: fresh,
+    /* for the tests: is it drawing, what does it hold, where is the orb */
+    state: function () {
+      return {
+        on: on, ticking: !!timer, still: still,
+        chars: txt ? txt.data.length : 0,
+        shown: !!el && el.style.display !== "none",
+        orb: orbBtn ? (orbBtn.classList.contains("orbOut") ? "fading"
+          : orbBtn.classList.contains("orbOn") ? "on" : "gone") : "none"
+      };
+    }
+  };
+})();
+
+
+
+return { Idle };
+},
+// ---- app/boot.js
+"app/boot.js": () => {
+// The first thing the page runs (the build puts it, and the start field, before the other modules,
+// and runs the rest after the first frame is painted): the start screen moves at once while the app
+// loads. A click on the plus before the app is ready is kept: the sheet opens when it is.
+
+
+
+const early = { open: false };
+if (document.body.dataset.state === 'start') Idle.start();
+const plus = document.getElementById('addBtn');
+const keep = () => {
+  early.open = true;
+};
+if (plus) plus.addEventListener('click', keep);
+early.stop = () => plus && plus.removeEventListener('click', keep);
+
+return { early };
+},
 // ---- io/demux.js
 "io/demux.js": () => {
 // MP4 / MOV reader (plan §3, §6.1). From neomosh src/mux/demux.js, with the audio track added.
@@ -10554,6 +10771,15 @@ const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
 const VIEWS = { result: 0, original: 1, map: 2 };
 
 
+function renderer(gl) {
+  try {
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    return String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+  } catch {
+    return '';
+  }
+}
+
 class Engine {
   constructor(canvas) {
     this.canvas = canvas;
@@ -10562,6 +10788,7 @@ class Engine {
       maxLayers: gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS),
       maxTexture: gl.getParameter(gl.MAX_TEXTURE_SIZE),
       floatTargets: !!gl.getExtension('EXT_color_buffer_float'),
+      renderer: renderer(gl),
     };
     this.upload = program(gl, QUAD_VERT, UPLOAD_FRAG);
     this.show = program(gl, QUAD_VERT, `#version 300 es\nprecision highp float;\n${STORE_GLSL}\n${SHOW_FRAG}`);
@@ -11809,36 +12036,17 @@ return { DEFAULTS, clone, migrateSettings, getPath, setPath, fixSteps };
 },
 // ---- app/platform.js
 "app/platform.js": () => {
-// Platform checks at startup (plan §4). Each check gives { ok, fatal, message }.
+// Platform checks at startup (plan §4): cheap feature tests only, no WebGL context on the page (a
+// context is slow to make, and the start screen must move at once). The GPU engine reports what WebGL2
+// gives (its caps); a worker that cannot draw falls back to the main thread (main.js).
 
 async function checkPlatform() {
   const out = { ok: true, fatal: null, notes: [], gl: null };
-  let gl = null;
-  try {
-    gl = document.createElement('canvas').getContext('webgl2');
-  } catch {
-    gl = null;
-  }
-  if (!gl) {
+  if (typeof WebGL2RenderingContext === 'undefined') {
     out.ok = false;
     out.fatal = 'This browser has no WebGL2.';
     return out;
   }
-  const floatTargets = !!gl.getExtension('EXT_color_buffer_float') || !!gl.getExtension('EXT_color_buffer_half_float');
-  if (!floatTargets) out.notes.push('No float render targets: some modes lose precision.');
-  let renderer = '';
-  try {
-    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-    renderer = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
-  } catch { /* not given */ }
-  out.gl = {
-    renderer,
-    floatTargets,
-    maxLayers: gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS),
-    maxTexture: gl.getParameter(gl.MAX_TEXTURE_SIZE),
-  };
-  const lose = gl.getExtension('WEBGL_lose_context');
-  if (lose) lose.loseContext();
   if (typeof VideoDecoder === 'undefined') {
     out.ok = false;
     out.fatal = 'This browser cannot decode video (no WebCodecs VideoDecoder).';
@@ -11846,20 +12054,17 @@ async function checkPlatform() {
   }
   out.encoder = typeof VideoEncoder !== 'undefined';
   if (!out.encoder) out.notes.push('No H.264 encoder: export is disabled.');
-  out.offscreen = typeof OffscreenCanvas !== 'undefined' && (() => {
-    try {
-      const g = new OffscreenCanvas(1, 1).getContext('webgl2');
-      const ext = g && g.getExtension('WEBGL_lose_context');
-      if (ext) ext.loseContext(); // give the test context back (iOS has few contexts)
-      return !!g;
-    } catch {
-      return false;
-    }
-  })();
+  // The GPU worker needs an OffscreenCanvas with WebGL2 (tried when it starts; else the main thread).
+  out.offscreen = typeof OffscreenCanvas !== 'undefined' && typeof HTMLCanvasElement !== 'undefined' && 'transferControlToOffscreen' in HTMLCanvasElement.prototype;
   return out;
 }
 
-return { checkPlatform };
+// The notes from the GPU engine's caps (after it started).
+function gpuNotes(caps) {
+  return caps && !caps.floatTargets ? ['No float render targets: some modes lose precision.'] : [];
+}
+
+return { checkPlatform, gpuNotes };
 },
 // ---- app/player.js
 "app/player.js": () => {
@@ -12367,7 +12572,7 @@ return { loadImageMap, videoMapSize, loadVideoMap };
 
 class GpuClient {
   // kernels: the compiled WebAssembly codec of the mosh (for the worker), or null.
-  constructor(canvas, workerSrc, useWorker, kernels = null) {
+  constructor(canvas, workerSrc, useWorker, kernels = null, failInit = false) {
     this.mode = useWorker ? 'worker' : 'main';
     this.lost = false;
     this.onLost = null; // the GPU context was lost (the browser reset the GPU, often: out of memory)
@@ -12399,7 +12604,7 @@ class GpuClient {
         }
       };
       const off = canvas.transferControlToOffscreen();
-      this.ready = this.call({ cmd: 'init', canvas: off, kernels }, [off]);
+      this.ready = this.call({ cmd: 'init', canvas: off, kernels, failInit }, [off]);
     } else {
       this.engine = new Engine(canvas);
       this.engine.onLost = () => this.lostNow();
@@ -14756,204 +14961,6 @@ function initLayout(app) {
 
 return { initLayout };
 },
-// ---- app/ui/idle.js
-"app/ui/idle.js": () => {
-// The start screen's field (plan neofx-plan-ui-rework.md §4.1): neoascii's Idle, copied as it is
-// (tests/ref/neoascii-v1.2.3.html): random letters and digits on a 20 px grid, ten times a second,
-// behind the orb of the plus (#addBtn). start() / stop() / resize() / visibility().
-
-const Idle = (function () {
-  var STEP = 20;                     /* grid spacing, CSS pixels */
-  var TICK = 100;                    /* ms between updates */
-  var FONT = 'ui-monospace, Menlo, Consolas, "Courier New", monospace';
-  /* The 26 lowercase letters and the ten digits, 36 in all. There
-     is no blank in the set, so no cell is ever a hole in the grid. */
-  var GLYPHS = "abcdefghijklmnopqrstuvwxyz0123456789";
-  var N = GLYPHS.length;
-  var CELLS = [];                    /* each glyph with its two spaces */
-  for (var g = 0; g < N; g++) CELLS.push(GLYPHS.charAt(g) + "  ");
-  var PROBE = "000000000000000000000000000000000000000000000000000000000000";
-
-  var el = null, txt = null;
-  var orbBtn = null;                 /* the plus, which carries the orb */
-  var adv = 0;                       /* advance of one glyph at 1px */
-  var cols = 0, rows = 0;
-  var on = false, still = false, timer = 0, freeTimer = 0;
-
-  function reduced() {
-    try {
-      return !!(window.matchMedia &&
-        window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-    } catch (e) { return false; }
-  }
-
-  /* The advance is read once, from a canvas that is never drawn on
-     or shown and is let go straight after. */
-  function advance() {
-    if (adv) return adv;
-    try {
-      var c = document.createElement("canvas").getContext("2d");
-      c.font = "100px " + FONT;
-      adv = c.measureText("0").width / 100;
-    } catch (e) { }
-    if (!(adv > 0.3 && adv < 1)) adv = 0.6;
-    return adv;
-  }
-
-  function measure() {
-    var w = Math.max(1, window.innerWidth);
-    var h = Math.max(1, window.innerHeight);
-    var a = advance();
-    var fs = STEP / (3 * a);
-    el.style.fontSize = fs + "px";
-    el.style.lineHeight = STEP + "px";
-    /* THE PAGE ROUNDS THE ADVANCE, SO IT IS READ BACK, TWICE.
-       Laid out as text, three glyphs came to 19.969 px, not 20, and
-       over 72 columns the grid sat two pixels off centre. A run of
-       glyphs is measured as the page really sets it, letter-spacing
-       makes up most of the difference, and the pitch that results
-       is measured again and used for the centring. The page keeps
-       positions in 64ths of a pixel and a third of 20 is not one of
-       them, so the pitch can never be exactly 20; centring on the
-       pitch it really is puts the grid dead centre anyway. This is
-       done on a start or a resize, never on a tick. */
-    el.style.letterSpacing = "0px";
-    var real = runWidth() || fs * a;            /* one glyph, no spacing */
-    el.style.letterSpacing = (STEP / 3 - real) + "px";
-    var pitch = 3 * (runWidth() || STEP / 3);   /* one cell, as laid out */
-    cols = Math.max(1, Math.floor(w / pitch));
-    rows = Math.max(1, Math.floor(h / STEP));
-    /* The grid is centred on the window, so it sits evenly on every
-       side whatever the window size. A glyph is drawn at
-       the start of its box, before its spacing, and each line box
-       is one step tall with its glyph centred in it. */
-    var left = (w - (cols - 1) * pitch) / 2 - real / 2;
-    var top = (h - (rows - 1) * STEP) / 2 - STEP / 2;
-    el.style.padding = top + "px 0 0 " + left + "px";
-  }
-
-  /* the width of one character in the probe run, as laid out */
-  function runWidth() {
-    txt.data = PROBE;
-    try {
-      var rg = document.createRange();
-      rg.selectNodeContents(txt);
-      var rw = rg.getBoundingClientRect().width;
-      return rw > 0 ? rw / PROBE.length : 0;
-    } catch (e) { return 0; }
-  }
-
-  function draw() {
-    var out = "";
-    for (var r = 0; r < rows; r++) {
-      for (var c = 0; c < cols; c++) out += CELLS[(Math.random() * N) | 0];
-      out += "\n";
-    }
-    txt.data = out;
-  }
-
-  function tick() {
-    timer = 0;
-    if (!on || document.hidden) return;
-    draw();
-    timer = setTimeout(tick, TICK);
-  }
-  function run() {
-    if (timer || still || !on || document.hidden) return;
-    timer = setTimeout(tick, TICK);
-  }
-  function halt() {
-    if (timer) { clearTimeout(timer); timer = 0; }
-  }
-
-  function orb() {
-    if (!orbBtn) orbBtn = document.getElementById("addBtn");
-    return orbBtn;
-  }
-
-  /* give everything back once the fade has finished */
-  function release() {
-    freeTimer = 0;
-    if (on) return;
-    /* display:none on the orb stops every one of its animations */
-    if (orbBtn) orbBtn.classList.remove("orbOn", "orbOut");
-    if (!el) return;
-    txt.data = "";
-    el.style.display = "none";
-  }
-
-  function start() {
-    if (on) return;
-    if (orb()) { orbBtn.classList.add("orbOn"); orbBtn.classList.remove("orbOut"); }
-    if (!el) {
-      el = document.getElementById("idle");
-      if (!el) return;
-      txt = document.createTextNode("");
-      el.textContent = "";
-      el.appendChild(txt);
-    }
-    on = true;
-    still = reduced();
-    if (freeTimer) { clearTimeout(freeTimer); freeTimer = 0; }
-    el.style.display = "";
-    el.classList.remove("off");
-    measure();
-    draw();
-    run();
-  }
-
-  function stop() {
-    if (!on) return;
-    on = false;
-    halt();
-    if (orb()) orbBtn.classList.add("orbOut");
-    if (el) el.classList.add("off");
-    if (freeTimer) clearTimeout(freeTimer);
-    freeTimer = setTimeout(release, 500);   /* the fade is 450 ms */
-  }
-
-  function resize() {
-    if (!on) return;
-    measure();
-    draw();
-  }
-
-  function visibility() {
-    if (!on) return;
-    if (document.hidden) { halt(); return; }
-    fresh();
-    draw();
-    run();
-  }
-
-  /* the orb from its first look again (its colour cycle and turn restart): after the page was
-     hidden (a picker) or a picker closed */
-  function fresh() {
-    if (!on || !orb()) return;
-    orbBtn.classList.remove("orbOn", "orbOut");
-    void orbBtn.offsetWidth;
-    orbBtn.classList.add("orbOn");
-  }
-
-  return {
-    start: start, stop: stop, resize: resize, visibility: visibility, fresh: fresh,
-    /* for the tests: is it drawing, what does it hold, where is the orb */
-    state: function () {
-      return {
-        on: on, ticking: !!timer, still: still,
-        chars: txt ? txt.data.length : 0,
-        shown: !!el && el.style.display !== "none",
-        orb: orbBtn ? (orbBtn.classList.contains("orbOut") ? "fading"
-          : orbBtn.classList.contains("orbOn") ? "on" : "gone") : "none"
-      };
-    }
-  };
-})();
-
-
-
-return { Idle };
-},
 // ---- app/ui/zoom.js
 "app/ui/zoom.js": () => {
 // The zoom of the preview: one slider at the right end of the transport (the knob in the middle =
@@ -17239,6 +17246,7 @@ return { kindOf, loadAudio, mixMono, loadStill, esdsBox, exportAudio };
 
 
 
+
 const $ = (id) => document.getElementById(id);
 const VERSION = '0.1.0';
 const DECODE_WORKER = __W([["io/demux.js","demuxMp4, turnedCrop"],["io/timeline.js","decoderConfig, displaySize, buildTimeline, keyBefore, planSegments, frameAtUs, thumbIndices, isCleanStart"],["io/decode-worker.js",""]]);
@@ -18575,7 +18583,8 @@ async function loadPreset(file) {
 // flashed there). ?gpu=main forces the main thread.
 function makeGpu(canvas) {
   const forceMain = /[?&]gpu=main\b/.test(location.search) || isIOS(navigator.userAgent, navigator.maxTouchPoints);
-  const g = new GpuClient(canvas, GPU_WORKER, platform.offscreen && !forceMain, kernels);
+  // (?gpuFailWorker: tests, a worker that cannot draw: the main thread then)
+  const g = new GpuClient(canvas, GPU_WORKER, platform.offscreen && !forceMain, kernels, /[?&]gpuFailWorker\b/.test(location.search));
   g.onLost = () => restartGpu();
   g.onDrawn = () => zoom && zoom.thumb(!(player && player.playing));
   return g;
@@ -18702,6 +18711,12 @@ function openBench() {
   d.showModal();
 }
 
+// Let a frame paint (the start screen moves while the app loads); at most 100 ms in a hidden tab.
+const nextFrame = () => new Promise((r) => {
+  requestAnimationFrame(() => setTimeout(r, 0));
+  setTimeout(r, 100);
+});
+
 async function start() {
   document.title = `neofx ${VERSION}`;
   const p = (platform = await checkPlatform());
@@ -18724,14 +18739,37 @@ async function start() {
   });
   // The WebAssembly codec of the mosh, compiled once (the workers get it); null: JavaScript.
   kernels = await compileKernels();
+  await nextFrame();
   gpu = makeGpu($('view'));
   document.addEventListener('visibilitychange', onVisibility);
   try {
     gpuCaps = await gpu.ready;
   } catch (e) {
-    showMessage(e.message);
-    return;
+    // The worker could not draw (an OffscreenCanvas without WebGL2): the engine on the main thread.
+    if (gpu.mode !== 'worker') {
+      setState('unsupported');
+      showMessage(e.message);
+      return;
+    }
+    gpu.dispose();
+    const old = $('view'), c = old.cloneNode(false);
+    old.replaceWith(c);
+    preview.canvas = c;
+    platform.offscreen = false;
+    try {
+      gpu = makeGpu(c);
+      gpuCaps = await gpu.ready;
+    } catch (e2) {
+      setState('unsupported');
+      showMessage(e2.message);
+      return;
+    }
   }
+  // (the WebGL2 details: from the engine, not a context on the page)
+  platform.gl = { renderer: gpuCaps.renderer, floatTargets: gpuCaps.floatTargets, maxLayers: gpuCaps.maxLayers, maxTexture: gpuCaps.maxTexture };
+  const gn = gpuNotes(gpuCaps);
+  if (gn.length) showMessage([...p.notes, ...gn].join(' '));
+  await nextFrame();
   player = new Player(DECODE_WORKER, {
     consume: (index, frame, show) => {
       if (!frame) return show ? gpu.call({ cmd: 'render', index }) : Promise.resolve(); // (a clock: no video frames)
@@ -18785,6 +18823,7 @@ async function start() {
       if (keepAll()) stored = storeKey();
     },
   });
+  await nextFrame();
   inspector = new Inspector($('inspector'), {
     change, openMap, info: () => mapInfo,
     moshPass: () => moshPass,
@@ -18824,6 +18863,7 @@ async function start() {
     },
   });
   camera = new Camera({ use: (f) => openFile(f), message: (t) => (camera.isOpen ? shell.bubble(t, 4000) : showMessage(t)) });
+  early.stop(); // (the shell has the plus now)
   shell = initShell({
     mode: () => settings.mode,
     setMode,
@@ -18831,6 +18871,8 @@ async function start() {
     camera: () => camera.open(),
     files: (list) => openFiles(list),
   });
+  if (early.open && document.body.dataset.state === 'start') shell.openSheet(); // (a click on the plus while the app loaded)
+
   modeChanged();
   // Phones have no view switch (the CSS hides it): the view is Result there, also when the window
   // becomes narrow.
@@ -19394,6 +19436,7 @@ async function runOne(id, msg) {
     let reply;
     if (msg.cmd === 'init') {
       setKernelsModule(msg.kernels || null);
+      if (msg.failInit) throw new Error('This browser has no WebGL2.'); // (tests: a worker that cannot draw)
       engine = new Engine(msg.canvas);
       engine.onLost = () => self.postMessage({ event: 'lost' });
       reply = { cmd: 'caps', ...engine.caps };
@@ -20511,68 +20554,16 @@ return {  };
 };
 // The source of a worker: its modules, from the functions above (their source text).
 const __W = (list) => list.map(([f, names]) => `const { ${names} } = (${__M[f]})();\n`).join("\n");
-const { demuxMp4, turnedCrop } = __M["io/demux.js"]();
-const { avcC, DataPacker, muxMp4, readPackets } = __M["io/mp4.js"]();
-const { h264Level, codecCandidates, QUALITY, bitrateFor, exportSizes, exportName, chunkSamples, FrameMatcher, checkSamples } = __M["io/encoder-config.js"]();
-const { MAPS, MAP_INDEX, defaultParams, paramArray, isDynamic, videoMapFrame } = __M["maps/builtin.js"]();
-const { CURVE_PRESETS, monotoneCurve, curveTable } = __M["maps/curve.js"]();
-const { RATE_TYPES, MAX_HISTORY, rateAt, distanceTable, ageAt, lineGeometry, historyRows } = __M["modes/slit.js"]();
-const { MAX_STORE_LAYERS, BUDGET_DESKTOP, BUDGET_ANDROID, BUDGET_IOS, workingSize, frameBytes, isIOS, defaultBudget, layerCount, bufferText } = __M["gpu/store.js"]();
-const { createContext, program, texParams, drawQuad } = __M["gpu/gl.js"]();
-const { BLEND_MODES, BLEND_INDEX, DECAYS, DECAY_INDEX, hexRgb, splitUniforms } = __M["gpu/blend.js"]();
-const { MapGen } = __M["gpu/mapgen.js"]();
-const { Slit } = __M["gpu/slit.js"]();
-const { BitWriter, extractBits, BitReader, ueBits, seBits, rbspToEbsp, ebspToRbsp } = __M["mosh/codec/bitio.js"]();
-const { ZIGZAG4x4, CBP_INTER_FROM_CODE, CBP_INTER_TO_CODE, CHROMA_QP, POS_CLASS, QUANT_MF, DEQUANT_V, COEFF_TOKEN_LEN, COEFF_TOKEN_BITS, CHROMA_DC_COEFF_TOKEN_LEN, CHROMA_DC_COEFF_TOKEN_BITS, TOTAL_ZEROS_LEN, TOTAL_ZEROS_BITS, CHROMA_DC_TOTAL_ZEROS_LEN, CHROMA_DC_TOTAL_ZEROS_BITS, RUN_BEFORE_LEN, RUN_BEFORE_BITS, makeVlcDecoder, COEFF_TOKEN_DEC, CHROMA_DC_COEFF_TOKEN_DEC, TOTAL_ZEROS_DEC, CHROMA_DC_TOTAL_ZEROS_DEC, RUN_BEFORE_DEC } = __M["mosh/codec/tables.js"]();
-const { forward4x4, quant4x4, dequant4x4, idct4x4Add, hadamard2x2, quantChromaDC, dequantChromaDC, MbResidual, reconInterMB } = __M["mosh/codec/transform.js"]();
-const { LUMA_PAD, CHROMA_PAD, makeRef, allocRef, buildRef, buildHalf, predLuma, sadLuma, predChroma } = __M["mosh/codec/inter.js"]();
-const { MB_SKIP, MB_INTER, MB_PCM, MB_INTRA, makeMbInfo, allocMbInfo, mvPred16x16, mvSkip, lumaNC, chromaNC } = __M["mosh/codec/mvpred.js"]();
-const { writeResidualBlock, readResidualBlock } = __M["mosh/codec/cavlc.js"]();
-const { I16_V, I16_H, I16_DC, I16_PLANE, IC_DC, IC_H, IC_V, IC_PLANE, predIntra16, predIntraChroma, dequantLumaDC, IntraResidual, reconIntra16, intraResidual, sadBlock, dcScan, acScan } = __M["mosh/codec/intra.js"]();
-const { NAL_SLICE, NAL_IDR, NAL_SPS, NAL_PPS, chooseLevel, align16, streamParams, spsNal, ppsNal, writeSliceHeader, headerForFrame, sliceHeaderBits, sliceNal, frameSelector, keptFrames, annexB, splitAnnexB, parseNal } = __M["mosh/codec/headers.js"]();
-const { rgbaToYuv420, padPlane, yuv420ToRgba } = __M["mosh/codec/color.js"]();
-const { KERNELS_WASM } = __M["mosh/codec/wasm-bytes.js"]();
-const { setWasmEnabled, compileKernels, setKernelsModule, Kernels } = __M["mosh/codec/wasm.js"]();
-const { Decoder, cropPicture } = __M["mosh/codec/decoder.js"]();
-const { REC_SKIP, REC_INTER, REC_PCM, parsePacket, recordBuffers, compose } = __M["mosh/splice.js"]();
-const { PREROLL, CP_EVERY, MoshFx } = __M["gpu/moshfx.js"]();
-const { ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, motionField, Post } = __M["gpu/post.js"]();
-const { SOUND_SOURCES, SOUND_LINKS, soundTargets, soundMax, Sound } = __M["gpu/sound.js"]();
-const { Core, Grid, Ink, Atlas, GLPaint, Compose, Path, World, Styles, Styles2, Asciify, Combos, Shared, CHARSETS, PALETTES, FONTS, MODES, EMOJI_SETS, INKS, DITHERS, SPREAD_AXES, INK_MODES, BG_MODES, SPLIT_MODES, FITS } = __M["ascii/neoascii.js"]();
-const { ORDER, GROUPS, ALL_STYLES, needs, stubTable, buildPeaks, monoOf, analyse, AsciiMode } = __M["ascii/ascii.js"]();
-const { AsciiDraw } = __M["gpu/asciifx.js"]();
-const { Engine } = __M["gpu/engine.js"]();
-const { PreviewAudio } = __M["app/audio.js"]();
-const { MOSH_SIZES, MOSH_LOOK, MOSH_DEFAULTS, moshSize, lookOf } = __M["mosh/look.js"]();
-const { DEFAULTS, clone, migrateSettings, getPath, setPath, fixSteps } = __M["app/settings.js"]();
-const { checkPlatform } = __M["app/platform.js"]();
-const { makeWorker, Player } = __M["app/player.js"]();
-const { loadImageMap, videoMapSize, loadVideoMap } = __M["maps/mapsource.js"]();
-const { GpuClient } = __M["app/gpu-client.js"]();
-const { WORKING_SIZES, Preview } = __M["app/preview.js"]();
-const { formatTime, Timeline } = __M["app/ui/timeline.js"]();
-const { slider, segmented, toggle, section, select, colors } = __M["app/ui/widgets.js"]();
-const { curveEditor } = __M["app/ui/curve.js"]();
-const { rng, RANDOM_SECTIONS, randomizeSection } = __M["app/random.js"]();
-const { THUMB_W, THUMB_H, Inspector } = __M["app/ui/inspector.js"]();
-const { Analysis } = __M["app/analysis.js"]();
-const { LineHandles } = __M["app/ui/handles.js"]();
-const { probeEncoder, cleanExportStorage, saveParts, Exporter } = __M["app/export.js"]();
-const { ExportDialog } = __M["app/ui/exportdialog.js"]();
-const { History } = __M["app/history.js"]();
-const { merge, presetGroup, PRESET_GROUPS, PRESETS, applyPreset, presetFile, parsePresetFile, dataUrlBlob } = __M["app/presets.js"]();
-const { initLayout } = __M["app/ui/layout.js"]();
 const { Idle } = __M["app/ui/idle.js"]();
-const { ZOOM_MIN, ZOOM_MAX, zoomOf, sliderOf, initZoom } = __M["app/ui/zoom.js"]();
-const { SHELL_MODES, isTouchDevice, initShell } = __M["app/ui/shell.js"]();
-const { Camera } = __M["app/camera.js"]();
-const { runBench } = __M["app/bench.js"]();
-const { MoshPass } = __M["app/moshpass.js"]();
-const { asciiTabs, renderItems } = __M["ascii/controls.js"]();
-const { decodeTrackMono, decodeTrackBuffer, FrameSamples } = __M["ascii/source.js"]();
-const { AacCodec } = __M["audio/aac.js"]();
-const { kindOf, loadAudio, mixMono, loadStill, esdsBox, exportAudio } = __M["app/sources.js"]();
-const {  } = __M["app/main.js"]();
+const { early } = __M["app/boot.js"]();
+const __REST = "const { demuxMp4, turnedCrop } = __M[\"io/demux.js\"]();\nconst { avcC, DataPacker, muxMp4, readPackets } = __M[\"io/mp4.js\"]();\nconst { h264Level, codecCandidates, QUALITY, bitrateFor, exportSizes, exportName, chunkSamples, FrameMatcher, checkSamples } = __M[\"io/encoder-config.js\"]();\nconst { MAPS, MAP_INDEX, defaultParams, paramArray, isDynamic, videoMapFrame } = __M[\"maps/builtin.js\"]();\nconst { CURVE_PRESETS, monotoneCurve, curveTable } = __M[\"maps/curve.js\"]();\nconst { RATE_TYPES, MAX_HISTORY, rateAt, distanceTable, ageAt, lineGeometry, historyRows } = __M[\"modes/slit.js\"]();\nconst { MAX_STORE_LAYERS, BUDGET_DESKTOP, BUDGET_ANDROID, BUDGET_IOS, workingSize, frameBytes, isIOS, defaultBudget, layerCount, bufferText } = __M[\"gpu/store.js\"]();\nconst { createContext, program, texParams, drawQuad } = __M[\"gpu/gl.js\"]();\nconst { BLEND_MODES, BLEND_INDEX, DECAYS, DECAY_INDEX, hexRgb, splitUniforms } = __M[\"gpu/blend.js\"]();\nconst { MapGen } = __M[\"gpu/mapgen.js\"]();\nconst { Slit } = __M[\"gpu/slit.js\"]();\nconst { BitWriter, extractBits, BitReader, ueBits, seBits, rbspToEbsp, ebspToRbsp } = __M[\"mosh/codec/bitio.js\"]();\nconst { ZIGZAG4x4, CBP_INTER_FROM_CODE, CBP_INTER_TO_CODE, CHROMA_QP, POS_CLASS, QUANT_MF, DEQUANT_V, COEFF_TOKEN_LEN, COEFF_TOKEN_BITS, CHROMA_DC_COEFF_TOKEN_LEN, CHROMA_DC_COEFF_TOKEN_BITS, TOTAL_ZEROS_LEN, TOTAL_ZEROS_BITS, CHROMA_DC_TOTAL_ZEROS_LEN, CHROMA_DC_TOTAL_ZEROS_BITS, RUN_BEFORE_LEN, RUN_BEFORE_BITS, makeVlcDecoder, COEFF_TOKEN_DEC, CHROMA_DC_COEFF_TOKEN_DEC, TOTAL_ZEROS_DEC, CHROMA_DC_TOTAL_ZEROS_DEC, RUN_BEFORE_DEC } = __M[\"mosh/codec/tables.js\"]();\nconst { forward4x4, quant4x4, dequant4x4, idct4x4Add, hadamard2x2, quantChromaDC, dequantChromaDC, MbResidual, reconInterMB } = __M[\"mosh/codec/transform.js\"]();\nconst { LUMA_PAD, CHROMA_PAD, makeRef, allocRef, buildRef, buildHalf, predLuma, sadLuma, predChroma } = __M[\"mosh/codec/inter.js\"]();\nconst { MB_SKIP, MB_INTER, MB_PCM, MB_INTRA, makeMbInfo, allocMbInfo, mvPred16x16, mvSkip, lumaNC, chromaNC } = __M[\"mosh/codec/mvpred.js\"]();\nconst { writeResidualBlock, readResidualBlock } = __M[\"mosh/codec/cavlc.js\"]();\nconst { I16_V, I16_H, I16_DC, I16_PLANE, IC_DC, IC_H, IC_V, IC_PLANE, predIntra16, predIntraChroma, dequantLumaDC, IntraResidual, reconIntra16, intraResidual, sadBlock, dcScan, acScan } = __M[\"mosh/codec/intra.js\"]();\nconst { NAL_SLICE, NAL_IDR, NAL_SPS, NAL_PPS, chooseLevel, align16, streamParams, spsNal, ppsNal, writeSliceHeader, headerForFrame, sliceHeaderBits, sliceNal, frameSelector, keptFrames, annexB, splitAnnexB, parseNal } = __M[\"mosh/codec/headers.js\"]();\nconst { rgbaToYuv420, padPlane, yuv420ToRgba } = __M[\"mosh/codec/color.js\"]();\nconst { KERNELS_WASM } = __M[\"mosh/codec/wasm-bytes.js\"]();\nconst { setWasmEnabled, compileKernels, setKernelsModule, Kernels } = __M[\"mosh/codec/wasm.js\"]();\nconst { Decoder, cropPicture } = __M[\"mosh/codec/decoder.js\"]();\nconst { REC_SKIP, REC_INTER, REC_PCM, parsePacket, recordBuffers, compose } = __M[\"mosh/splice.js\"]();\nconst { PREROLL, CP_EVERY, MoshFx } = __M[\"gpu/moshfx.js\"]();\nconst { ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, motionField, Post } = __M[\"gpu/post.js\"]();\nconst { SOUND_SOURCES, SOUND_LINKS, soundTargets, soundMax, Sound } = __M[\"gpu/sound.js\"]();\nconst { Core, Grid, Ink, Atlas, GLPaint, Compose, Path, World, Styles, Styles2, Asciify, Combos, Shared, CHARSETS, PALETTES, FONTS, MODES, EMOJI_SETS, INKS, DITHERS, SPREAD_AXES, INK_MODES, BG_MODES, SPLIT_MODES, FITS } = __M[\"ascii/neoascii.js\"]();\nconst { ORDER, GROUPS, ALL_STYLES, needs, stubTable, buildPeaks, monoOf, analyse, AsciiMode } = __M[\"ascii/ascii.js\"]();\nconst { AsciiDraw } = __M[\"gpu/asciifx.js\"]();\nconst { Engine } = __M[\"gpu/engine.js\"]();\nconst { PreviewAudio } = __M[\"app/audio.js\"]();\nconst { MOSH_SIZES, MOSH_LOOK, MOSH_DEFAULTS, moshSize, lookOf } = __M[\"mosh/look.js\"]();\nconst { DEFAULTS, clone, migrateSettings, getPath, setPath, fixSteps } = __M[\"app/settings.js\"]();\nconst { checkPlatform, gpuNotes } = __M[\"app/platform.js\"]();\nconst { makeWorker, Player } = __M[\"app/player.js\"]();\nconst { loadImageMap, videoMapSize, loadVideoMap } = __M[\"maps/mapsource.js\"]();\nconst { GpuClient } = __M[\"app/gpu-client.js\"]();\nconst { WORKING_SIZES, Preview } = __M[\"app/preview.js\"]();\nconst { formatTime, Timeline } = __M[\"app/ui/timeline.js\"]();\nconst { slider, segmented, toggle, section, select, colors } = __M[\"app/ui/widgets.js\"]();\nconst { curveEditor } = __M[\"app/ui/curve.js\"]();\nconst { rng, RANDOM_SECTIONS, randomizeSection } = __M[\"app/random.js\"]();\nconst { THUMB_W, THUMB_H, Inspector } = __M[\"app/ui/inspector.js\"]();\nconst { Analysis } = __M[\"app/analysis.js\"]();\nconst { LineHandles } = __M[\"app/ui/handles.js\"]();\nconst { probeEncoder, cleanExportStorage, saveParts, Exporter } = __M[\"app/export.js\"]();\nconst { ExportDialog } = __M[\"app/ui/exportdialog.js\"]();\nconst { History } = __M[\"app/history.js\"]();\nconst { merge, presetGroup, PRESET_GROUPS, PRESETS, applyPreset, presetFile, parsePresetFile, dataUrlBlob } = __M[\"app/presets.js\"]();\nconst { initLayout } = __M[\"app/ui/layout.js\"]();\nconst { ZOOM_MIN, ZOOM_MAX, zoomOf, sliderOf, initZoom } = __M[\"app/ui/zoom.js\"]();\nconst { SHELL_MODES, isTouchDevice, initShell } = __M[\"app/ui/shell.js\"]();\nconst { Camera } = __M[\"app/camera.js\"]();\nconst { runBench } = __M[\"app/bench.js\"]();\nconst { MoshPass } = __M[\"app/moshpass.js\"]();\nconst { asciiTabs, renderItems } = __M[\"ascii/controls.js\"]();\nconst { decodeTrackMono, decodeTrackBuffer, FrameSamples } = __M[\"ascii/source.js\"]();\nconst { AacCodec } = __M[\"audio/aac.js\"]();\nconst { kindOf, loadAudio, mixMono, loadStill, esdsBox, exportAudio } = __M[\"app/sources.js\"]();\nconst {  } = __M[\"app/main.js\"]();";
+new Promise((r) => { requestAnimationFrame(() => setTimeout(r, 0)); setTimeout(r, 100); }).then(() => {
+  if (window.__restRun) return;
+  window.__restRun = true;
+  const s = document.createElement("script");
+  s.text = __REST;
+  document.body.appendChild(s);
+});
 </script>
 </body>
 </html>

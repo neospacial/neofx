@@ -96,14 +96,30 @@ export function bundle(files, src = SRC, min = false) {
     const code = m.code.replace(WORKER_RE, (x, q, list) => `__W(${JSON.stringify(moduleList(list).map((w) => [w, mods.get(w).names.join(', ')]))})`);
     return `// ---- ${f}\n${JSON.stringify(f)}: () => {\n${code}\nreturn { ${m.names.join(', ')} };\n},\n`;
   });
+  // app/boot.js (the start screen) runs at once; the modules after it run in a second script after
+  // the first frame is painted, so the start screen moves while the app loads. (Top-level constants of
+  // classic scripts are shared: the modules above see the ones of the second script.)
+  const cut = files.indexOf('app/boot.js') + 1;
+  const now = cut ? files.slice(0, cut) : files, later = cut ? files.slice(cut) : [];
+  const deferred = later.length ? [
+    `const __REST = ${JSON.stringify(later.map(call).join('\n'))};\n`,
+    'new Promise((r) => { requestAnimationFrame(() => setTimeout(r, 0)); setTimeout(r, 100); }).then(() => {\n',
+    '  if (window.__restRun) return;\n',
+    '  window.__restRun = true;\n',
+    '  const s = document.createElement("script");\n',
+    '  s.text = __REST;\n',
+    '  document.body.appendChild(s);\n',
+    '});\n',
+  ] : [];
   return [
     'const __M = {\n',
     ...table,
     '};\n',
     '// The source of a worker: its modules, from the functions above (their source text).\n',
     'const __W = (list) => list.map(([f, names]) => `const { ${names} } = (${__M[f]})();\\n`).join("\\n");\n',
-    ...files.map(call).join('\n'),
+    ...now.map(call).join('\n'),
     '\n',
+    ...deferred,
   ].join('');
 }
 
