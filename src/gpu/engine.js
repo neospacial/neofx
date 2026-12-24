@@ -29,9 +29,10 @@ import { layerCount, frameBytes } from './store.js';
 import { MapGen } from './mapgen.js';
 import { isDynamic } from '../maps/builtin.js';
 import { curveTable, CURVE_PRESETS } from '../maps/curve.js';
-import { BLEND_INDEX, DECAY_INDEX, hexRgb } from './blend.js';
+import { BLEND_INDEX, DECAY_INDEX, hexRgb, splitUniforms } from './blend.js';
 import { Slit } from './slit.js';
 import { MoshFx, PREROLL } from './moshfx.js';
+import { Post, postOn } from './post.js';
 
 const QUAD_VERT = "@GLSL:gpu/glsl/quad.vert";
 const UPLOAD_FRAG = "@GLSL:gpu/glsl/upload.frag";
@@ -43,6 +44,7 @@ const AGE_GLSL = "@GLSL:gpu/glsl/age.glsl";
 const COMPTEST_FRAG = "@GLSL:gpu/glsl/comptest.frag";
 const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
 const VIEWS = { result: 0, original: 1, map: 2 };
+
 
 export class Engine {
   constructor(canvas) {
@@ -62,6 +64,7 @@ export class Engine {
     this.mapgen = new MapGen(this);
     this.slit = new Slit(this);
     this.mosh = new MoshFx(this);
+    this.post = new Post(this);
     this.mapTex = null;
     this.mapKey = '';
     this.layersTex = null;
@@ -100,7 +103,17 @@ export class Engine {
   // chain them through one promise), and a seek of the mosh first decompresses its checkpoint.
   async run(m) {
     if (this.mosh && this.settings && this.n && !['configure', 'caps', 'moshClear', 'moshPackets'].includes(m.cmd)) {
-      const t = m.cmd === 'render' || (m.cmd === 'upload' && m.show) ? m.index : this.last.index;
+      let t = m.cmd === 'render' || (m.cmd === 'upload' && m.show) ? m.index : this.last.index;
+      // Echo: the draw runs in from an earlier frame; the mosh is made from there.
+      if (t >= 0 && m.delay === undefined && postOn(m.cmd === 'settings' ? m.settings : this.settings)) {
+        const keep = this.settings;
+        if (m.cmd === 'settings') this.settings = m.settings;
+        try {
+          t = this.post.runInFrom(t);
+        } finally {
+          this.settings = keep;
+        }
+      }
       const p = t >= 0 && m.delay === undefined && this.moshActive(m.cmd === 'settings' ? m.settings : this.settings) ? this.mosh.prepare(t) : null;
       if (p) {
         await p;
@@ -124,6 +137,21 @@ export class Engine {
   // The frame store holds frame f (frames before 0 are black: there).
   hasFrame(f) {
     return f < 0 || (this.layerFrame && this.n > 0 && this.layerFrame[f % this.n] === f);
+  }
+
+  // The store holds every frame of a .. b.
+  storedRange(a, b) {
+    for (let f = Math.max(0, a); f <= b; f++) if (!this.hasFrame(f)) return false;
+    return true;
+  }
+
+  // The frames of history that the mode's draw of a frame reads from the store.
+  historyNeed() {
+    const s = this.settings;
+    if (!s || s.mode !== 'timemap') return 0;
+    const M = s.map;
+    const motion = M.source === 'builtin' && M.type === 'motion' ? M.params.motion.frames + 1 : 0;
+    return Math.max(Math.min(s.timemap.maxDelay, Math.max(0, this.n - 1), this.depthCap), motion);
   }
 
   handle(m) {
@@ -173,6 +201,7 @@ export class Engine {
       this.loop = m.loop && m.loop[1] > 0 ? { a: m.loop[0], L: m.loop[1] } : null;
       if (this.n && this.last.index >= 0 && !m.forget) this.render(this.last.index, this.last.delay);
       if (m.forget && this.layerFrame) {
+        this.post.forget();
         this.layerFrame.fill(-1);
         const gl = this.gl;
         gl.bindTexture(gl.TEXTURE_2D, this.layersTex);
@@ -212,6 +241,7 @@ export class Engine {
     if (m.cmd === 'moshPackets') return this.mosh.setPackets(m);
     if (m.cmd === 'moshClear') return (m.forget ? this.mosh.forget() : this.mosh.clear(), { cmd: 'mosh' });
     if (m.cmd === 'moshStatus') return { cmd: 'mosh', ...this.mosh.status() };
+    if (m.cmd === 'postStats') return { cmd: 'post', ...this.post.stats };
     if (m.cmd === 'moshHash') return { cmd: 'mosh', ...this.mosh.hash() };
     if (m.cmd === 'moshConfig') {
       // Tests: the checkpoint limit (bytes).
@@ -277,6 +307,7 @@ export class Engine {
     this.mapKey = '';
     this.frameCount = m.frames || 1;
     this.mosh.lastT = null; // (the store is new)
+    this.post.forget();
     this.slit.cacheBudget = Math.min(96 * 1048576, Math.floor((m.budget || 0) / 4)); // kept histories of other lines
     const slit = this.slit.configure(w, h, m.frames || 1);
     gl.viewport(0, 0, w, h);
@@ -480,7 +511,7 @@ export class Engine {
     }
     this.last = { index, delay };
     const s0 = this.settings;
-    if (!s0 || s0.mode !== 'slitscan') this.updateMap(index);
+    if (delay !== undefined || !s0) this.updateMap(index);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.w, this.h);
     if (delay !== undefined || !this.settings) {
@@ -491,18 +522,33 @@ export class Engine {
       return;
     }
     const s = this.settings;
+    // The FX stage (Echo, Difference: plan neofx-plan-submodes.md §2), in the Result view.
+    if (s.view !== 'original' && s.view !== 'map' && postOn(s)) {
+      this.post.frame(index, (f, bind) => this.drawMode(f, bind));
+      return;
+    }
+    this.drawMode(index, () => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, this.w, this.h);
+    });
+  }
+
+  // The mode's picture of frame index; bind() binds the target (after the mosh, which draws into its
+  // own targets).
+  drawMode(index, bind) {
+    const s = this.settings;
     if (s.mode === 'slitscan') {
       const sl = s.slitscan;
       const mosh = sl.mosh && sl.time && this.slit.active() && this.moshSlit(index);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.viewport(0, 0, this.w, this.h);
+      bind();
       this.slit.render(index, mosh ? 3 : 0);
       return;
     }
+    this.updateMap(index);
     // Mosh on: the moshed picture of this frame first (it draws into its own targets).
     const mosh = s.timemap.mosh && this.moshTimemap(index);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.w, this.h);
+    if (mosh) this.updateMap(index); // (the mosh drew other frames' maps)
+    bind();
     this.drawTimemap(index, false, mosh);
   }
 
@@ -534,6 +580,7 @@ export class Engine {
     gl.uniform1i(p.u.u_steps, s.timemap.steps);
     gl.uniform1i(p.u.u_blend, s.timemap.blend ? 1 : 0);
     gl.uniform1i(p.u.u_view, VIEWS[s.view] ?? 0);
+    splitUniforms(gl, p, s);
     this.compositeUniforms(p, s, max);
     const L = s.look;
     const a = (L.offsetAngle * Math.PI) / 180;

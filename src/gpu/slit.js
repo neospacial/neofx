@@ -2,6 +2,7 @@
 // each frame, row = frame mod H), the staging layer of the analysis pass, and the render.
 
 import { program, texParams, drawQuad } from './gl.js';
+import { splitUniforms } from './blend.js';
 import { lineGeometry, distanceTable, historyRows } from '../modes/slit.js';
 
 const QUAD_VERT = "@GLSL:gpu/glsl/quad.vert";
@@ -267,6 +268,7 @@ export class Slit {
     gl.uniform3f(p.u.u_wave, wp.wave || 0, (2 * Math.PI) / wl, (-2 * Math.PI * (wp.waveSpeed || 0) * index) / wl);
     gl.uniform1f(p.u.u_wavePrev, (-2 * Math.PI * (wp.waveSpeed || 0) * (index - 1)) / wl);
     gl.uniform1i(p.u.u_mode, mode);
+    splitUniforms(gl, p, s);
     gl.uniform1f(p.u.u_refresh, refresh);
     gl.activeTexture(gl.TEXTURE14);
     gl.bindTexture(gl.TEXTURE_2D, mode >= 2 && e.mosh.tex ? e.mosh.tex.out : e.emptyTex());

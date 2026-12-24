@@ -25,7 +25,8 @@ const range = (r, a, b, step = 0) => {
 const hex = (r) => `#${[0, 0, 0].map(() => Math.floor(64 + r() * 192).toString(16).padStart(2, '0')).join('')}`;
 
 // The sections that Randomize can change.
-export const RANDOM_SECTIONS = ['map', 'adjust', 'anim', 'time', 'source', 'time2', 'composite', 'look'];
+// The sub-modes (echo, diff, rgb) come last: they are switched on only now and then.
+export const RANDOM_SECTIONS = ['map', 'adjust', 'anim', 'time', 'source', 'time2', 'composite', 'look', 'echo', 'diff', 'rgb'];
 
 // Change the settings S of one section with r. limits: { maxDelay, maxAge }.
 export function randomizeSection(S, section, r, limits) {
@@ -75,6 +76,19 @@ export function randomizeSection(S, section, r, limits) {
   } else if (section === 'look') {
     const tint = r() < 0.5;
     Object.assign(S.look, { tint, tintColors: [hex(r), hex(r)], tintAmount: range(r, 0.4, 1, 0.01), ageBrightness: range(r, 0.6, 1.4, 0.01) });
+  } else if (section === 'echo') {
+    const blend = pick(r, ['mix', 'mix', 'lighten', 'darken']);
+    const still = blend !== 'mix' && r() < 0.6; // light / dark trails: no zoom or turn
+    Object.assign(S.echo, {
+      on: r() < 0.15, blend, amount: range(r, 0.4, 0.9, 0.01),
+      zoom: still ? 1 : range(r, 0.97, 1.06, 0.001), rotate: still ? 0 : (r() < 0.5 ? 0 : range(r, -3, 3, 0.1)),
+      x: 0, y: r() < 0.2 ? range(r, -4, 4, 0.1) : 0,
+    });
+  } else if (section === 'diff') {
+    Object.assign(S.diff, { on: r() < 0.1, style: r() < 0.6 ? 'grey' : 'glow', gain: range(r, 1.5, 5, 0.1), color: r() < 0.7 });
+  } else if (section === 'rgb') {
+    const scale = r() < 0.3;
+    Object.assign(S.rgbSplit, { on: r() < 0.15, mode: scale ? 'scale' : 'add', spread: Math.round(range(r, 2, 16)), scale: range(r, 0.1, 0.5, 0.01) });
   }
   return S;
 }

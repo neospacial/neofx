@@ -32,6 +32,9 @@ uniform int u_mode;
 uniform highp sampler2D u_moshTex; // RGBA, the first row at the top
 uniform float u_refresh;
 uniform float u_wavePrev; // the wave phase of frame t − 1
+// RGB time split (plan neofx-plan-submodes.md §5.2), on the age: 0 off, 1 add, 2 scale (timemap.frag).
+uniform int u_split;
+uniform float u_splitAmt;
 in vec2 v_uv;
 out vec4 o;
 
@@ -101,6 +104,17 @@ vec4 row(int k, float x) {
   return vec4(texture(u_hist, vec2(x, (float(r) + 0.5) / float(u_H))).rgb, 1.0);
 }
 
+// The trail at column x for the age a (Sharp: the nearest frame; Blend: 2 frames).
+vec4 trail(float a, float x) {
+  float src = wrapSrc(float(u_t) - a);
+  if (src < -1e-3) return vec4(0.0);
+  src = max(src, 0.0);
+  if (u_sharp) return row(int(floor(src + 0.5)), x);
+  float k0 = floor(src), f = src - k0;
+  vec4 c = row(int(k0), x);
+  return f > 0.0 ? mix(c, row(int(k0) + 1, x), f) : c;
+}
+
 vec3 heat(float u) { // dark blue -> red -> yellow
   return clamp(vec3(1.5 * u, 1.5 * u - 0.5, 0.6 - 1.2 * abs(u - 0.25) + max(0.0, 2.0 * u - 1.6)), 0.0, 1.0);
 }
@@ -142,6 +156,13 @@ void main() {
     return;
   }
   if (plain) { o = vec4(c.rgb, 1.0); return; }
+  if (u_split > 0 && u_mode == 0) {
+    float ar = u_split == 1 ? a + u_splitAmt : a * (1.0 + u_splitAmt);
+    float ab = u_split == 1 ? a - u_splitAmt : a * (1.0 - u_splitAmt);
+    float top = float(u_M);
+    c.r = trail(clamp(ar, 0.0, top), x).r;
+    c.b = trail(clamp(ab, 0.0, top), x).b;
+  }
   vec3 col = ageLook(u_mode == 3 ? texture(u_moshTex, uv).rgb : c.rgb, a);
   o = vec4(u_comp == 0 ? col : composite(base, col, u_opacity * decayAlpha(a)), 1.0);
 }

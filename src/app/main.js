@@ -10,6 +10,7 @@ import { Timeline } from './ui/timeline.js';
 import { Inspector } from './ui/inspector.js';
 import { DEFAULTS, clone, setPath, migrateSettings } from './settings.js';
 import { MAPS } from '../maps/builtin.js';
+import { echoRunIn } from '../gpu/post.js';
 import { loadImageMap, loadVideoMap } from '../maps/mapsource.js';
 import { THUMB_W, THUMB_H } from './ui/inspector.js';
 import { Analysis } from './analysis.js';
@@ -42,7 +43,7 @@ import { kindOf, loadAudio, loadStill, mixMono, exportAudio } from './sources.js
 const $ = (id) => document.getElementById(id);
 const VERSION = '@VERSION@';
 const DECODE_WORKER = "@WORKER:io/demux.js,io/timeline.js,io/decode-worker.js";
-const GPU_WORKER = "@WORKER:maps/builtin.js,maps/curve.js,modes/slit.js,gpu/store.js,gpu/gl.js,gpu/blend.js,gpu/mapgen.js,gpu/slit.js,mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-none.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/splice.js,gpu/moshfx.js,gpu/engine.js,gpu/gpu-worker.js";
+const GPU_WORKER = "@WORKER:maps/builtin.js,maps/curve.js,modes/slit.js,gpu/store.js,gpu/gl.js,gpu/blend.js,gpu/mapgen.js,gpu/slit.js,mosh/codec/bitio.js,mosh/codec/tables.js,mosh/codec/transform.js,mosh/codec/inter.js,mosh/codec/mvpred.js,mosh/codec/cavlc.js,mosh/codec/intra.js,mosh/codec/headers.js,mosh/codec/color.js,mosh/codec/wasm-none.js,mosh/codec/wasm.js,mosh/codec/decoder.js,mosh/splice.js,gpu/moshfx.js,gpu/post.js,gpu/engine.js,gpu/gpu-worker.js";
 const ENCODE_WORKER = "@WORKER:io/encode-worker.js";
 // The clock of a source with no video frames (an audio file or a still): ASCII mode only.
 const CLOCK_WORKER = "@WORKER:io/clock-worker.js";
@@ -304,7 +305,7 @@ function analysisStored(index) {
 function effectDepth(hard = false) {
   if (settings.view === 'original') return 0;
   // Mosh: the frames before a seek, for the frames that the mosh makes first (as many as the store holds).
-  const pre = hard || !moshOn() ? 0 : PREROLL;
+  const pre = hard ? 0 : Math.max(moshOn() ? PREROLL : 0, echoRunIn(settings));
   if (settings.mode === 'slitscan') return Math.min(pre, Math.max(0, store.n - 1)); // (else the slit history)
   if (settings.mode !== 'timemap') return 0;
   const m = settings.map;
@@ -419,7 +420,7 @@ function change(path, value, final) {
   if (path === 'timemap.mosh') clampDelay();
   if (path === 'mode') modeChanged();
   if (path === 'mode' || path === 'loopPixels' || path.startsWith('mosh.') || path.endsWith('.mosh') || path === 'slitscan.time') scheduleMosh();
-  const rebuild = ['timemap.mosh', 'slitscan.mosh', 'map.source', 'map.type', 'mode', 'composite.mode', 'composite.decay', 'look.tint', 'slitscan.time', 'slitscan.rateType'];
+  const rebuild = ['timemap.mosh', 'slitscan.mosh', 'map.source', 'map.type', 'mode', 'composite.mode', 'composite.decay', 'look.tint', 'slitscan.time', 'slitscan.rateType', 'echo.on', 'diff.on', 'rgbSplit.on', 'rgbSplit.mode'];
   if (rebuild.includes(path) || (path === 'look.offset' && (value > 0) !== !!document.querySelector('[data-key="look.offsetAngle"]'))) {
     inspector.build(settings, limits());
     updateThumbs();
@@ -1068,7 +1069,7 @@ function loadLocal() {
 
 // Randomize (plan §12.5): the sections of the mode that are not locked (or the given ones), with a
 // seed (the same seed gives the same look). One undo step.
-const MODE_SECTIONS = { timemap: ['map', 'adjust', 'anim', 'time', 'composite', 'look'], slitscan: ['source', 'time2', 'composite', 'look'] };
+const MODE_SECTIONS = { timemap: ['map', 'adjust', 'anim', 'time', 'composite', 'look', 'echo', 'diff', 'rgb'], slitscan: ['source', 'time2', 'composite', 'look', 'echo', 'diff', 'rgb'] };
 function randomize(sections, seed) {
   lastSeed = seed ?? Math.floor(Math.random() * 1e6);
   const list = (sections || MODE_SECTIONS[settings.mode]).filter((sec) => sections || !locks.has(sec));

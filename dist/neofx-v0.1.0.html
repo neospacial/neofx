@@ -1686,7 +1686,15 @@ const DECAY_INDEX = Object.fromEntries(DECAYS.map(([id], i) => [id, i]));
 // '#rrggbb' -> [r, g, b] (0..1).
 const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
 
-return { BLEND_MODES, BLEND_INDEX, DECAYS, DECAY_INDEX, hexRgb };
+// RGB time split (plan neofx-plan-submodes.md §5.2): the uniforms of timemap.frag and slitscan.frag.
+function splitUniforms(gl, p, s) {
+  const R = s.rgbSplit;
+  const on = R && R.on;
+  gl.uniform1i(p.u.u_split, on ? (R.mode === 'scale' ? 2 : 1) : 0);
+  gl.uniform1f(p.u.u_splitAmt, on ? (R.mode === 'scale' ? R.scale : R.spread) : 0);
+}
+
+return { BLEND_MODES, BLEND_INDEX, DECAYS, DECAY_INDEX, hexRgb, splitUniforms };
 },
 // ---- gpu/mapgen.js
 "gpu/mapgen.js": () => {
@@ -1917,12 +1925,13 @@ return { MapGen };
 
 
 
+
 const QUAD_VERT = "#version 300 es\n// One triangle that covers the target. v_uv: 0..1, v = 0 at the first row (image top, in texture space).\nout vec2 v_uv;\nvoid main() {\n  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n  v_uv = p;\n  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n";
 const STORE_GLSL = "// Read the frame store (plan §6.3): Y and CbCr layers -> RGB (BT.709 full range).\nuniform highp sampler2DArray u_storeY;\nuniform highp sampler2DArray u_storeC;\nuniform highp isampler2D u_layers; // N x 1: the frame index in each store layer\nuniform int u_n;\n\nvec3 storeRgb(vec2 uv, float layer) {\n  float y = texture(u_storeY, vec3(uv, layer)).r;\n  vec2 c = texture(u_storeC, vec3(uv, layer)).rg - 0.5;\n  return clamp(vec3(y + 1.5748 * c.y, y - 0.187324 * c.x - 0.468124 * c.y, y + 1.8556 * c.x), 0.0, 1.0);\n}\n\n// The layer of frame k, or -1 when frame k is not in the store (or k < 0).\nint layerOf(int k) {\n  if (k < 0 || u_n < 1) return -1;\n  int l = k % u_n;\n  return texelFetch(u_layers, ivec2(l, 0), 0).r == k ? l : -1;\n}\n\n// The colour of frame k at uv, and a = 1 when frame k is in the store (else black, a = 0).\nvec4 frameAt(int k, vec2 uv) {\n  int l = layerOf(k);\n  return l < 0 ? vec4(0.0) : vec4(storeRgb(uv, float(l)), 1.0);\n}\n\n// The luma of frame k at uv (0 when not in the store).\nfloat lumaAt(int k, vec2 uv) {\n  int l = layerOf(k);\n  return l < 0 ? 0.0 : texture(u_storeY, vec3(uv, float(l))).r;\n}\n";
 const COMPOSITE_GLSL = "// Compositor (plan §10). The effect layer goes on the base with a blend mode (W3C Compositing and\n// Blending Level 1 formulas; Add, Subtract, Divide as in common editors) and an alpha:\n//   result = (1 − αs) · Cb + αs · B(Cb, Cs)      (the base is opaque)\n// Linear blend: the colours go to linear light (sRGB curve) for the blend and back.\nuniform int u_blendMode;\nuniform bool u_linear;\n\nvec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }\nvec3 toSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }\n\nfloat bDodge(float b, float s) { return b == 0.0 ? 0.0 : s >= 1.0 ? 1.0 : min(1.0, b / (1.0 - s)); }\nfloat bBurn(float b, float s) { return b >= 1.0 ? 1.0 : s == 0.0 ? 0.0 : 1.0 - min(1.0, (1.0 - b) / s); }\nfloat bHard(float b, float s) { return s <= 0.5 ? b * 2.0 * s : b + (2.0 * s - 1.0) - b * (2.0 * s - 1.0); }\nfloat bSoft(float b, float s) {\n  if (s <= 0.5) return b - (1.0 - 2.0 * s) * b * (1.0 - b);\n  float d = b <= 0.25 ? ((16.0 * b - 12.0) * b + 4.0) * b : sqrt(b);\n  return b + (2.0 * s - 1.0) * (d - b);\n}\nfloat bDivide(float b, float s) { return s == 0.0 ? (b == 0.0 ? 0.0 : 1.0) : min(1.0, b / s); }\n\nfloat lum(vec3 c) { return dot(c, vec3(0.3, 0.59, 0.11)); }\nvec3 clipColor(vec3 c) {\n  float l = lum(c), n = min(min(c.r, c.g), c.b), x = max(max(c.r, c.g), c.b);\n  if (n < 0.0) c = l + (c - l) * l / (l - n);\n  if (x > 1.0) c = l + (c - l) * (1.0 - l) / (x - l);\n  return c;\n}\nvec3 setLum(vec3 c, float l) { return clipColor(c + (l - lum(c))); }\nfloat sat(vec3 c) { return max(max(c.r, c.g), c.b) - min(min(c.r, c.g), c.b); }\nvec3 setSat(vec3 c, float s) {\n  float mx = max(max(c.r, c.g), c.b), mn = min(min(c.r, c.g), c.b);\n  if (mx <= mn) return vec3(0.0);\n  return (c - mn) * s / (mx - mn); // max -> s, min -> 0, mid scaled (the W3C SetSat)\n}\n\nvec3 blendColor(vec3 b, vec3 s, int m) {\n  if (m == 0) return s;\n  if (m == 1) return min(b + s, 1.0);\n  if (m == 2) return b + s - b * s;\n  if (m == 3) return max(b, s);\n  if (m == 4) return vec3(bDodge(b.r, s.r), bDodge(b.g, s.g), bDodge(b.b, s.b));\n  if (m == 5) return vec3(bHard(s.r, b.r), bHard(s.g, b.g), bHard(s.b, b.b)); // overlay = hard light, swapped\n  if (m == 6) return vec3(bSoft(b.r, s.r), bSoft(b.g, s.g), bSoft(b.b, s.b));\n  if (m == 7) return vec3(bHard(b.r, s.r), bHard(b.g, s.g), bHard(b.b, s.b));\n  if (m == 8) return b * s;\n  if (m == 9) return min(b, s);\n  if (m == 10) return vec3(bBurn(b.r, s.r), bBurn(b.g, s.g), bBurn(b.b, s.b));\n  if (m == 11) return max(b - s, 0.0);\n  if (m == 12) return abs(b - s);\n  if (m == 13) return b + s - 2.0 * b * s;\n  if (m == 14) return vec3(bDivide(b.r, s.r), bDivide(b.g, s.g), bDivide(b.b, s.b));\n  if (m == 15) return setLum(setSat(s, sat(b)), lum(b));\n  if (m == 16) return setLum(setSat(b, sat(s)), lum(b));\n  if (m == 17) return setLum(s, lum(b));\n  return setLum(b, lum(s)); // 18 luminosity\n}\n\n// A colour cs with alpha a over the opaque base cb, with blend mode `mode`.\nvec3 compositeWith(vec3 cb, vec3 cs, float a, int mode, bool lin) {\n  if (lin) {\n    cb = toLinear(cb);\n    cs = toLinear(cs);\n  }\n  vec3 r = clamp((1.0 - a) * cb + a * blendColor(cb, cs, mode), 0.0, 1.0);\n  return lin ? toSrgb(r) : r;\n}\n\n// The effect colour cs with alpha a over the opaque base cb (the effect blend mode).\nvec3 composite(vec3 cb, vec3 cs, float a) {\n  return compositeWith(cb, cs, a, u_blendMode, u_linear);\n}\n";
 const AGE_GLSL = "// Alpha and age (plan §10.3). Age: frames (Mode 1: the delay d).\nuniform float u_opacity;\nuniform int u_decay;            // 0 full, 1 linear, 2 exponential (half-life), 3 curve\nuniform float u_decayLen;       // frames\nuniform highp sampler2D u_decayCurve; // 256 x 1: alpha = 1 − curve(age / length)\nuniform float u_maxAge;         // the age at \"max age\" (tint and brightness)\nuniform bool u_tintOn;\nuniform vec3 u_tint[4];         // new -> old\nuniform int u_tintN;            // 2..4\nuniform float u_tintAmount;\nuniform float u_ageBright;      // the brightness multiplier at max age\n\nfloat decayAlpha(float age) {\n  float u = age / max(u_decayLen, 1e-3);\n  if (u_decay == 1) return clamp(1.0 - u, 0.0, 1.0);\n  if (u_decay == 2) return exp2(-u);\n  if (u_decay == 3) {\n    float x = clamp(u, 0.0, 1.0) * 255.0;\n    float i = floor(min(x, 254.0));\n    return 1.0 - mix(texelFetch(u_decayCurve, ivec2(int(i), 0), 0).r, texelFetch(u_decayCurve, ivec2(int(i) + 1, 0), 0).r, x - i);\n  }\n  return 1.0;\n}\n\n// Age tint (a ramp of 2 to 4 colours, multiplied, by amount) and age brightness.\nvec3 ageLook(vec3 c, float age) {\n  float u = clamp(age / max(u_maxAge, 1e-3), 0.0, 1.0);\n  if (u_tintOn) {\n    float x = u * float(u_tintN - 1);\n    int i = min(int(floor(x)), u_tintN - 2);\n    vec3 t = mix(u_tint[i], u_tint[i + 1], x - float(i));\n    c = mix(c, c * t, u_tintAmount);\n  }\n  return clamp(c * mix(1.0, u_ageBright, u), 0.0, 1.0);\n}\n";
 const ROW_FRAG = "// Slit history (plan §8.3): one row = the pixels of the source line of one frame. The frame is read\n// from a YUV array layer (the store, or the staging layer of the analysis pass). Slit width: the\n// average of u_width pixels across the line.\nprecision highp float;\nuniform highp sampler2DArray u_Y;\nuniform highp sampler2DArray u_C;\nuniform float u_layer;\nuniform vec2 u_res;   // working size\nuniform vec2 u_L, u_d, u_e;\nuniform float u_c;\nuniform int u_width;\nout vec4 o;\n\nvec3 yuvAt(vec2 p) {\n  vec2 uv = p / u_res;\n  float y = texture(u_Y, vec3(uv, u_layer)).r;\n  vec2 c = texture(u_C, vec3(uv, u_layer)).rg - 0.5;\n  return clamp(vec3(y + 1.5748 * c.y, y - 0.187324 * c.x - 0.468124 * c.y, y + 1.8556 * c.x), 0.0, 1.0);\n}\n\nvoid main() {\n  float i = floor(gl_FragCoord.x);\n  vec2 q = u_L + (i - u_c) * u_e;\n  vec3 sum = vec3(0.0);\n  for (int j = 0; j < 16; j++) {\n    if (j >= u_width) break;\n    sum += yuvAt(q + u_d * (float(j) - 0.5 * float(u_width - 1)));\n  }\n  o = vec4(sum / float(u_width), 1.0);\n}\n";
-const SCAN_FRAG = "// Mode 2, Slit Scan, line source (plan §8.2, §8.3). For each pixel: s = distance from the line along\n// the scan direction, y' = position along the line. s < 0: the original (not the effect side).\n// Time Off: the line of frame t. Time On: age a = A(s) (inverse of the distance table S); a > Max age:\n// the original; src = t − a < 0: black (Replace) or the original (Blend) (D8); else the history row\n// of frame round(src) (Sharp) or a mix of 2 rows (Blend). u_view: 0 result, 1 original, 2 age (heat).\nuniform vec2 u_res;\nuniform int u_t;\nuniform vec2 u_L, u_d, u_e;\nuniform float u_c;\nuniform float u_len;\nuniform highp sampler2D u_hist;          // len x H (RGBA8)\nuniform highp isampler2D u_rows;         // H x 1: the frame index of each row\nuniform int u_H;\nuniform highp sampler2D u_S;             // the distance table, 1024 wide\nuniform int u_M;                         // Max age\nuniform bool u_timeOn;\nuniform bool u_sharp;\nuniform int u_view;\nuniform int u_comp;\n// The trail shape (plan §8.6). u_warp: twist (radians at the distance of the frame diagonal), drift\n// (px along the line for each px of distance), spread (the trail gets wider with the distance),\n// 1 / diagonal. u_wave: amount (px), 2 pi / length, phase.\nuniform ivec2 u_loop; // Loop pixels: (a, L), L = 0 off: a source frame before a is from the loop end\nuniform vec4 u_warp;\nuniform vec3 u_wave;\n// The Mosh trail (src/gpu/moshfx.js). u_mode: 0 the slit scan; 1 raw (only the effect, for the mosh:\n// the source on the video side, the trail without composite or look); 2 step (the trail of frame t from\n// the moshed picture of t − 1 in u_moshTex: each trail pixel moves one frame of age along the trail; the\n// new ages and the line are the plain trail; Refresh mixes in the plain trail); 3 the moshed trail\n// (u_moshTex) shown with the composite and the look.\nuniform int u_mode;\nuniform highp sampler2D u_moshTex; // RGBA, the first row at the top\nuniform float u_refresh;\nuniform float u_wavePrev; // the wave phase of frame t − 1\nin vec2 v_uv;\nout vec4 o;\n\n// Twist: the trail turns about the source point, more with the distance from it.\nvec2 twist(vec2 q) {\n  float th = -u_warp.x * length(q) * u_warp.w;\n  float c = cos(th), s = sin(th);\n  return vec2(c * q.x - s * q.y, s * q.x + c * q.y);\n}\n\n// The position along the line that a pixel at u, at the distance s, shows (drift, wave, spread).\nfloat bend(float u, float s) {\n  u -= u_warp.y * s + u_wave.x * sin(u_wave.y * s + u_wave.z);\n  return u / max(1.0 + u_warp.z * s * u_warp.w, 0.05);\n}\n\nfloat S(int i) { return texelFetch(u_S, ivec2(i % 1024, i / 1024), 0).r; }\n\n// S at a fractional age (linear between the entries of the table).\nfloat Sat(float a) {\n  int i = int(floor(a));\n  return mix(S(i), S(min(i + 1, u_M)), a - float(i));\n}\n\n// The place (working px) of the trail pixel at line position X (after bend) and age a, one frame\n// before: age a − 1, the wave of frame t − 1. The inverse of bend() and twist().\nvec2 prevPos(float X, float a) {\n  float s1 = Sat(max(a - 1.0, 0.0));\n  float u1 = X * max(1.0 + u_warp.z * s1 * u_warp.w, 0.05) + u_warp.y * s1 + u_wave.x * sin(u_wave.y * s1 + u_wavePrev);\n  vec2 q = s1 * u_d + u1 * u_e;\n  float th = u_warp.x * length(q) * u_warp.w; // (the twist back)\n  float c = cos(th), sn = sin(th);\n  return u_L + vec2(c * q.x - sn * q.y, sn * q.x + c * q.y);\n}\n\n// A(s): the largest i with S(i) <= s, then linear to the next entry.\nfloat ageOf(float s) {\n  int lo = 0, hi = u_M;\n  for (int k = 0; k < 14; k++) {\n    if (lo >= hi) break;\n    int m = (lo + hi + 1) / 2;\n    if (S(m) <= s) lo = m; else hi = m - 1;\n  }\n  if (lo >= u_M) return float(u_M);\n  return float(lo) + (s - S(lo)) / (S(lo + 1) - S(lo));\n}\n\n// Loop pixels: a frame before the loop start is the frame of the loop end (k + n L).\nint wrapF(int k) {\n  if (u_loop.y <= 0) return k;\n  if (k >= u_loop.x + u_loop.y) return k - u_loop.y; // (Blend: the frame after the loop end is its start)\n  if (k >= u_loop.x) return k;\n  return u_loop.x + ((k - u_loop.x) % u_loop.y + u_loop.y) % u_loop.y;\n}\nfloat wrapSrc(float s) {\n  if (u_loop.y <= 0 || s >= float(u_loop.x) - 1e-3) return s;\n  float L = float(u_loop.y);\n  return float(u_loop.x) + mod(s - float(u_loop.x), L);\n}\n\n// The history of frame k at column x (texture units); a = 0 when the row is not there.\nvec4 row(int k, float x) {\n  k = wrapF(k);\n  if (k < 0) return vec4(0.0);\n  int r = k % u_H;\n  if (texelFetch(u_rows, ivec2(r, 0), 0).r != k) return vec4(0.0);\n  return vec4(texture(u_hist, vec2(x, (float(r) + 0.5) / float(u_H))).rgb, 1.0);\n}\n\nvec3 heat(float u) { // dark blue -> red -> yellow\n  return clamp(vec3(1.5 * u, 1.5 * u - 0.5, 0.6 - 1.2 * abs(u - 0.25) + max(0.0, 2.0 * u - 1.6)), 0.0, 1.0);\n}\n\nvoid main() {\n  vec2 uv = vec2(v_uv.x, 1.0 - v_uv.y);\n  vec3 base = frameAt(u_t, uv).rgb;\n  if (u_view == 1) { o = vec4(base, 1.0); return; }\n  bool plain = u_mode == 1 || u_mode == 2;\n  vec2 p = twist(uv * u_res - u_L);\n  float s = dot(p, u_d);\n  float bx = bend(dot(p, u_e), max(s, 0.0));\n  float x = (bx + u_c + 0.5) / u_len;\n  if (s < -1e-3) { o = plain ? vec4(base, 1.0) : vec4(u_view == 2 ? base * 0.3 : base, 1.0); return; }\n  s = max(s, 0.0);\n  float a = 0.0;\n  vec4 c;\n  if (!u_timeOn) {\n    c = row(u_t, x);\n  } else {\n    if (s > S(u_M)) { o = plain ? vec4(base, 1.0) : vec4(u_view == 2 ? base * 0.3 : base, 1.0); return; } // older than Max age\n    a = ageOf(s);\n    float src = wrapSrc(float(u_t) - a);\n    if (u_view == 2 && !plain) { o = vec4(src < -1e-3 ? vec3(0.0) : heat(a / float(max(u_M, 1))), 1.0); return; }\n    if (src < -1e-3) { o = plain ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(u_comp == 0 ? vec3(0.0) : base, 1.0); return; } // not online\n    src = max(src, 0.0);\n    if (u_sharp) c = row(int(floor(src + 0.5)), x);\n    else {\n      float k0 = floor(src), f = src - k0;\n      c = row(int(k0), x);\n      if (f > 0.0) c = mix(c, row(int(k0) + 1, x), f);\n    }\n  }\n  if (u_view == 2 && !plain) { o = vec4(heat(0.0), 1.0); return; }\n  if (c.a == 0.0) { o = plain ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(u_comp == 0 ? vec3(0.0) : base, 1.0); return; } // the row is not there yet\n  if (u_mode == 2 && a >= 1.0) {\n    vec3 m = texture(u_moshTex, prevPos(bx, a) / u_res).rgb;\n    o = vec4(mix(m, c.rgb, u_refresh), 1.0);\n    return;\n  }\n  if (plain) { o = vec4(c.rgb, 1.0); return; }\n  vec3 col = ageLook(u_mode == 3 ? texture(u_moshTex, uv).rgb : c.rgb, a);\n  o = vec4(u_comp == 0 ? col : composite(base, col, u_opacity * decayAlpha(a)), 1.0);\n}\n";
+const SCAN_FRAG = "// Mode 2, Slit Scan, line source (plan §8.2, §8.3). For each pixel: s = distance from the line along\n// the scan direction, y' = position along the line. s < 0: the original (not the effect side).\n// Time Off: the line of frame t. Time On: age a = A(s) (inverse of the distance table S); a > Max age:\n// the original; src = t − a < 0: black (Replace) or the original (Blend) (D8); else the history row\n// of frame round(src) (Sharp) or a mix of 2 rows (Blend). u_view: 0 result, 1 original, 2 age (heat).\nuniform vec2 u_res;\nuniform int u_t;\nuniform vec2 u_L, u_d, u_e;\nuniform float u_c;\nuniform float u_len;\nuniform highp sampler2D u_hist;          // len x H (RGBA8)\nuniform highp isampler2D u_rows;         // H x 1: the frame index of each row\nuniform int u_H;\nuniform highp sampler2D u_S;             // the distance table, 1024 wide\nuniform int u_M;                         // Max age\nuniform bool u_timeOn;\nuniform bool u_sharp;\nuniform int u_view;\nuniform int u_comp;\n// The trail shape (plan §8.6). u_warp: twist (radians at the distance of the frame diagonal), drift\n// (px along the line for each px of distance), spread (the trail gets wider with the distance),\n// 1 / diagonal. u_wave: amount (px), 2 pi / length, phase.\nuniform ivec2 u_loop; // Loop pixels: (a, L), L = 0 off: a source frame before a is from the loop end\nuniform vec4 u_warp;\nuniform vec3 u_wave;\n// The Mosh trail (src/gpu/moshfx.js). u_mode: 0 the slit scan; 1 raw (only the effect, for the mosh:\n// the source on the video side, the trail without composite or look); 2 step (the trail of frame t from\n// the moshed picture of t − 1 in u_moshTex: each trail pixel moves one frame of age along the trail; the\n// new ages and the line are the plain trail; Refresh mixes in the plain trail); 3 the moshed trail\n// (u_moshTex) shown with the composite and the look.\nuniform int u_mode;\nuniform highp sampler2D u_moshTex; // RGBA, the first row at the top\nuniform float u_refresh;\nuniform float u_wavePrev; // the wave phase of frame t − 1\n// RGB time split (plan neofx-plan-submodes.md §5.2), on the age: 0 off, 1 add, 2 scale (timemap.frag).\nuniform int u_split;\nuniform float u_splitAmt;\nin vec2 v_uv;\nout vec4 o;\n\n// Twist: the trail turns about the source point, more with the distance from it.\nvec2 twist(vec2 q) {\n  float th = -u_warp.x * length(q) * u_warp.w;\n  float c = cos(th), s = sin(th);\n  return vec2(c * q.x - s * q.y, s * q.x + c * q.y);\n}\n\n// The position along the line that a pixel at u, at the distance s, shows (drift, wave, spread).\nfloat bend(float u, float s) {\n  u -= u_warp.y * s + u_wave.x * sin(u_wave.y * s + u_wave.z);\n  return u / max(1.0 + u_warp.z * s * u_warp.w, 0.05);\n}\n\nfloat S(int i) { return texelFetch(u_S, ivec2(i % 1024, i / 1024), 0).r; }\n\n// S at a fractional age (linear between the entries of the table).\nfloat Sat(float a) {\n  int i = int(floor(a));\n  return mix(S(i), S(min(i + 1, u_M)), a - float(i));\n}\n\n// The place (working px) of the trail pixel at line position X (after bend) and age a, one frame\n// before: age a − 1, the wave of frame t − 1. The inverse of bend() and twist().\nvec2 prevPos(float X, float a) {\n  float s1 = Sat(max(a - 1.0, 0.0));\n  float u1 = X * max(1.0 + u_warp.z * s1 * u_warp.w, 0.05) + u_warp.y * s1 + u_wave.x * sin(u_wave.y * s1 + u_wavePrev);\n  vec2 q = s1 * u_d + u1 * u_e;\n  float th = u_warp.x * length(q) * u_warp.w; // (the twist back)\n  float c = cos(th), sn = sin(th);\n  return u_L + vec2(c * q.x - sn * q.y, sn * q.x + c * q.y);\n}\n\n// A(s): the largest i with S(i) <= s, then linear to the next entry.\nfloat ageOf(float s) {\n  int lo = 0, hi = u_M;\n  for (int k = 0; k < 14; k++) {\n    if (lo >= hi) break;\n    int m = (lo + hi + 1) / 2;\n    if (S(m) <= s) lo = m; else hi = m - 1;\n  }\n  if (lo >= u_M) return float(u_M);\n  return float(lo) + (s - S(lo)) / (S(lo + 1) - S(lo));\n}\n\n// Loop pixels: a frame before the loop start is the frame of the loop end (k + n L).\nint wrapF(int k) {\n  if (u_loop.y <= 0) return k;\n  if (k >= u_loop.x + u_loop.y) return k - u_loop.y; // (Blend: the frame after the loop end is its start)\n  if (k >= u_loop.x) return k;\n  return u_loop.x + ((k - u_loop.x) % u_loop.y + u_loop.y) % u_loop.y;\n}\nfloat wrapSrc(float s) {\n  if (u_loop.y <= 0 || s >= float(u_loop.x) - 1e-3) return s;\n  float L = float(u_loop.y);\n  return float(u_loop.x) + mod(s - float(u_loop.x), L);\n}\n\n// The history of frame k at column x (texture units); a = 0 when the row is not there.\nvec4 row(int k, float x) {\n  k = wrapF(k);\n  if (k < 0) return vec4(0.0);\n  int r = k % u_H;\n  if (texelFetch(u_rows, ivec2(r, 0), 0).r != k) return vec4(0.0);\n  return vec4(texture(u_hist, vec2(x, (float(r) + 0.5) / float(u_H))).rgb, 1.0);\n}\n\n// The trail at column x for the age a (Sharp: the nearest frame; Blend: 2 frames).\nvec4 trail(float a, float x) {\n  float src = wrapSrc(float(u_t) - a);\n  if (src < -1e-3) return vec4(0.0);\n  src = max(src, 0.0);\n  if (u_sharp) return row(int(floor(src + 0.5)), x);\n  float k0 = floor(src), f = src - k0;\n  vec4 c = row(int(k0), x);\n  return f > 0.0 ? mix(c, row(int(k0) + 1, x), f) : c;\n}\n\nvec3 heat(float u) { // dark blue -> red -> yellow\n  return clamp(vec3(1.5 * u, 1.5 * u - 0.5, 0.6 - 1.2 * abs(u - 0.25) + max(0.0, 2.0 * u - 1.6)), 0.0, 1.0);\n}\n\nvoid main() {\n  vec2 uv = vec2(v_uv.x, 1.0 - v_uv.y);\n  vec3 base = frameAt(u_t, uv).rgb;\n  if (u_view == 1) { o = vec4(base, 1.0); return; }\n  bool plain = u_mode == 1 || u_mode == 2;\n  vec2 p = twist(uv * u_res - u_L);\n  float s = dot(p, u_d);\n  float bx = bend(dot(p, u_e), max(s, 0.0));\n  float x = (bx + u_c + 0.5) / u_len;\n  if (s < -1e-3) { o = plain ? vec4(base, 1.0) : vec4(u_view == 2 ? base * 0.3 : base, 1.0); return; }\n  s = max(s, 0.0);\n  float a = 0.0;\n  vec4 c;\n  if (!u_timeOn) {\n    c = row(u_t, x);\n  } else {\n    if (s > S(u_M)) { o = plain ? vec4(base, 1.0) : vec4(u_view == 2 ? base * 0.3 : base, 1.0); return; } // older than Max age\n    a = ageOf(s);\n    float src = wrapSrc(float(u_t) - a);\n    if (u_view == 2 && !plain) { o = vec4(src < -1e-3 ? vec3(0.0) : heat(a / float(max(u_M, 1))), 1.0); return; }\n    if (src < -1e-3) { o = plain ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(u_comp == 0 ? vec3(0.0) : base, 1.0); return; } // not online\n    src = max(src, 0.0);\n    if (u_sharp) c = row(int(floor(src + 0.5)), x);\n    else {\n      float k0 = floor(src), f = src - k0;\n      c = row(int(k0), x);\n      if (f > 0.0) c = mix(c, row(int(k0) + 1, x), f);\n    }\n  }\n  if (u_view == 2 && !plain) { o = vec4(heat(0.0), 1.0); return; }\n  if (c.a == 0.0) { o = plain ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(u_comp == 0 ? vec3(0.0) : base, 1.0); return; } // the row is not there yet\n  if (u_mode == 2 && a >= 1.0) {\n    vec3 m = texture(u_moshTex, prevPos(bx, a) / u_res).rgb;\n    o = vec4(mix(m, c.rgb, u_refresh), 1.0);\n    return;\n  }\n  if (plain) { o = vec4(c.rgb, 1.0); return; }\n  if (u_split > 0 && u_mode == 0) {\n    float ar = u_split == 1 ? a + u_splitAmt : a * (1.0 + u_splitAmt);\n    float ab = u_split == 1 ? a - u_splitAmt : a * (1.0 - u_splitAmt);\n    float top = float(u_M);\n    c.r = trail(clamp(ar, 0.0, top), x).r;\n    c.b = trail(clamp(ab, 0.0, top), x).b;\n  }\n  vec3 col = ageLook(u_mode == 3 ? texture(u_moshTex, uv).rgb : c.rgb, a);\n  o = vec4(u_comp == 0 ? col : composite(base, col, u_opacity * decayAlpha(a)), 1.0);\n}\n";
 const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
 const VIEWS = { result: 0, original: 1, map: 2 };
 
@@ -2180,6 +2189,7 @@ class Slit {
     gl.uniform3f(p.u.u_wave, wp.wave || 0, (2 * Math.PI) / wl, (-2 * Math.PI * (wp.waveSpeed || 0) * index) / wl);
     gl.uniform1f(p.u.u_wavePrev, (-2 * Math.PI * (wp.waveSpeed || 0) * (index - 1)) / wl);
     gl.uniform1i(p.u.u_mode, mode);
+    splitUniforms(gl, p, s);
     gl.uniform1f(p.u.u_refresh, refresh);
     gl.activeTexture(gl.TEXTURE14);
     gl.bindTexture(gl.TEXTURE_2D, mode >= 2 && e.mosh.tex ? e.mosh.tex.out : e.emptyTex());
@@ -5311,6 +5321,183 @@ async function unpackRef(Z) {
 
 return { PREROLL, CP_EVERY, MoshFx };
 },
+// ---- gpu/post.js
+"gpu/post.js": () => {
+// The FX stage of Time Map and Slit Scan (plan neofx-plan-submodes.md §2, §3, §5.1): the mode draws into
+// a texture; one pass adds Difference and Echo and draws the canvas. Echo keeps the last output: two
+// textures, each with the frame it holds. A frame after the one held is one step; any other frame (a
+// seek, new settings) runs in from echoRunIn() frames before, so the picture is the one of playing in
+// order (the older frames add less than 1/512: no 8-bit value changes).
+
+
+
+const QUAD_VERT = "#version 300 es\n// One triangle that covers the target. v_uv: 0..1, v = 0 at the first row (image top, in texture space).\nout vec2 v_uv;\nvoid main() {\n  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n  v_uv = p;\n  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n";
+const STORE_GLSL = "// Read the frame store (plan §6.3): Y and CbCr layers -> RGB (BT.709 full range).\nuniform highp sampler2DArray u_storeY;\nuniform highp sampler2DArray u_storeC;\nuniform highp isampler2D u_layers; // N x 1: the frame index in each store layer\nuniform int u_n;\n\nvec3 storeRgb(vec2 uv, float layer) {\n  float y = texture(u_storeY, vec3(uv, layer)).r;\n  vec2 c = texture(u_storeC, vec3(uv, layer)).rg - 0.5;\n  return clamp(vec3(y + 1.5748 * c.y, y - 0.187324 * c.x - 0.468124 * c.y, y + 1.8556 * c.x), 0.0, 1.0);\n}\n\n// The layer of frame k, or -1 when frame k is not in the store (or k < 0).\nint layerOf(int k) {\n  if (k < 0 || u_n < 1) return -1;\n  int l = k % u_n;\n  return texelFetch(u_layers, ivec2(l, 0), 0).r == k ? l : -1;\n}\n\n// The colour of frame k at uv, and a = 1 when frame k is in the store (else black, a = 0).\nvec4 frameAt(int k, vec2 uv) {\n  int l = layerOf(k);\n  return l < 0 ? vec4(0.0) : vec4(storeRgb(uv, float(l)), 1.0);\n}\n\n// The luma of frame k at uv (0 when not in the store).\nfloat lumaAt(int k, vec2 uv) {\n  int l = layerOf(k);\n  return l < 0 ? 0.0 : texture(u_storeY, vec3(uv, float(l))).r;\n}\n";
+const POST_FRAG = "// The FX stage (plan neofx-plan-submodes.md §2): after the mode, before the canvas. u_res: the result\n// of the mode (drawn like the canvas: first row at the bottom). Difference compares it with the current\n// frame (§5.1); Echo mixes in the last output (u_prev), zoomed, turned and moved (§3).\nuniform highp sampler2D u_res;\nuniform highp sampler2D u_prev;\nuniform int u_t;\nuniform int u_diff;      // 0 off, 1 grey (signed), 2 glow (absolute)\nuniform float u_gain;\nuniform bool u_diffColor;\nuniform int u_echo;      // 0 off (or no last output), 1 mix, 2 lighten, 3 darken\nuniform float u_amount;\nuniform mat2 u_echoM;    // the last output at a pixel p (px from the centre): u_echoM * p − u_echoOff\nuniform vec2 u_echoOff;\nuniform vec2 u_size;     // the working size (px)\nin vec2 v_uv;\nout vec4 o;\n\nvoid main() {\n  vec3 c = texture(u_res, v_uv).rgb;\n  if (u_diff > 0) {\n    vec3 now = frameAt(u_t, vec2(v_uv.x, 1.0 - v_uv.y)).rgb;\n    vec3 d = now - c;\n    if (!u_diffColor) d = vec3(dot(d, vec3(0.2126, 0.7152, 0.0722)));\n    c = u_diff == 1 ? clamp(0.5 + 0.5 * u_gain * d, 0.0, 1.0) : clamp(abs(d) * u_gain, 0.0, 1.0);\n  }\n  if (u_echo > 0) {\n    vec2 q = (u_echoM * ((v_uv - 0.5) * u_size) - u_echoOff) / u_size + 0.5;\n    bool inside = all(greaterThanEqual(q, vec2(0.0))) && all(lessThanEqual(q, vec2(1.0)));\n    // Outside the last output: no effect (black for Mix and Lighten, white for Darken).\n    vec3 p = inside ? texture(u_prev, q).rgb : vec3(u_echo == 3 ? 1.0 : 0.0);\n    if (u_echo == 1) c = mix(c, p, u_amount);\n    else if (u_echo == 2) c = max(c, p * u_amount);\n    else c = min(c, 1.0 - (1.0 - p) * u_amount);\n  }\n  o = vec4(c, 1.0);\n}\n";
+const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
+const ECHO_BLENDS = [['mix', 'Mix'], ['lighten', 'Lighten'], ['darken', 'Darken']];
+const ECHO_INDEX = { mix: 1, lighten: 2, darken: 3 };
+// The preview runs in at most this many frames (playback and the export are exact).
+const RUN_IN_MAX = 60;
+
+// The frames that a seek runs in for Echo: amount^k < 1/512.
+function echoRunIn(s, max = RUN_IN_MAX) {
+  const e = s && s.echo;
+  if (!e || !e.on) return 0;
+  const a = Math.min(0.999, Math.max(0, e.amount));
+  if (a <= 0) return 0;
+  return Math.min(max, Math.ceil(Math.log(1 / 512) / Math.log(a)));
+}
+
+// The FX stage is on (the Result view).
+function postOn(s) {
+  return !!s && s.mode !== 'ascii' && ((s.echo && s.echo.on) || (s.diff && s.diff.on));
+}
+
+class Post {
+  constructor(engine) {
+    this.e = engine;
+    const gl = (this.gl = engine.gl);
+    this.prog = program(gl, QUAD_VERT, `${HEAD}${STORE_GLSL}\n${POST_FRAG}`);
+    this.fb = gl.createFramebuffer();
+    this.res = null; // the result of the mode
+    this.out = [null, null]; // Echo: { tex, f (the frame held), key }
+    this.size = '';
+    this.stats = { steps: 0, runIns: 0, runInFrames: 0 };
+  }
+
+  free() {
+    const gl = this.gl;
+    for (const t of [this.res, ...this.out.map((o) => o && o.tex)]) if (t) gl.deleteTexture(t);
+    this.res = null;
+    this.out = [null, null];
+    this.size = '';
+  }
+
+  // Forget the frames held (the store or the size changed).
+  forget() {
+    for (const o of this.out) if (o) o.f = -1;
+  }
+
+  alloc() {
+    const e = this.e, gl = this.gl;
+    const key = `${e.w}x${e.h}`;
+    if (key === this.size) return;
+    this.free();
+    this.size = key;
+    const make = () => {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, e.caps.floatTargets ? gl.RGBA16F : gl.RGBA8, e.w, e.h);
+      texParams(gl, gl.TEXTURE_2D);
+      return t;
+    };
+    this.res = make();
+    this.out = [{ tex: make(), f: -1, key: '' }, { tex: make(), f: -1, key: '' }];
+  }
+
+  // Draw into texture tex (null: the canvas).
+  bind(tex) {
+    const gl = this.gl, e = this.e;
+    if (tex) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    } else gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, e.w, e.h);
+  }
+
+  // The settings that change the picture (not the view): the frames held are of these.
+  keyOf(s) {
+    if (this.keyS !== s) {
+      const { view, splitPos, ...rest } = s;
+      this.keyS = s;
+      this.keyV = JSON.stringify(rest);
+    }
+    const e = this.e;
+    return `${this.keyV}|${e.n}|${e.w}x${e.h}|${e.depthCap}|${JSON.stringify(e.loop)}`;
+  }
+
+  // The first frame that the draw of frame t runs in from (t: one step, or no Echo).
+  runInFrom(t) {
+    const s = this.e.settings;
+    if (!s || !s.echo || !s.echo.on) return t;
+    const key = this.keyOf(s);
+    if (this.out.some((o) => o && o.key === key && o.f === t - 1)) return t;
+    let a = Math.max(0, t - echoRunIn(s));
+    // The frames of the store that the mode reads (the history of each frame of the run-in).
+    const need = this.e.historyNeed();
+    while (a < t && !this.e.storedRange(a - need, t)) a++;
+    return a;
+  }
+
+  // The frame t through the FX stage to the canvas. draw(f, bind): the mode's frame f (bind() first
+  // binds its target).
+  frame(t, draw) {
+    this.alloc();
+    const s = this.e.settings;
+    const echo = !!(s.echo && s.echo.on);
+    if (!echo) {
+      draw(t, () => this.bind(this.res));
+      this.pass(t, this.res, null, null);
+      return;
+    }
+    const key = this.keyOf(s);
+    const a = this.runInFrom(t);
+    if (a < t) {
+      this.stats.runIns++;
+      this.stats.runInFrames += t - a;
+    } else this.stats.steps++;
+    let prev = a < t ? null : this.out.find((o) => o.key === key && o.f === t - 1) || null;
+    for (let f = a; f <= t; f++) {
+      const dst = this.out[0] === prev ? this.out[1] : this.out[0];
+      draw(f, () => this.bind(this.res));
+      this.pass(f, this.res, prev, dst.tex);
+      dst.f = f;
+      dst.key = key;
+      prev = dst;
+    }
+    this.pass(t, prev.tex, null, null, true);
+  }
+
+  // One pass: src (the mode result) with Difference, Echo of prev (an out entry), into dst (null: canvas).
+  // copy: draw src as it is.
+  pass(t, src, prev, dst, copy = false) {
+    const gl = this.gl, e = this.e, s = e.settings, p = this.prog;
+    this.bind(dst);
+    gl.useProgram(p.prog);
+    e.bindStore(p);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, e.layersTex);
+    gl.uniform1i(p.u.u_layers, 4);
+    gl.uniform1i(p.u.u_n, e.n);
+    gl.activeTexture(gl.TEXTURE11);
+    gl.bindTexture(gl.TEXTURE_2D, src);
+    gl.uniform1i(p.u.u_res, 11);
+    gl.activeTexture(gl.TEXTURE12);
+    gl.bindTexture(gl.TEXTURE_2D, prev ? prev.tex : src);
+    gl.uniform1i(p.u.u_prev, 12);
+    gl.uniform1i(p.u.u_t, t);
+    gl.uniform2f(p.u.u_size, e.w, e.h);
+    const D = s.diff || {};
+    gl.uniform1i(p.u.u_diff, !copy && D.on ? (D.style === 'glow' ? 2 : 1) : 0);
+    gl.uniform1f(p.u.u_gain, D.gain ?? 2);
+    gl.uniform1i(p.u.u_diffColor, D.color === false ? 0 : 1);
+    const E = s.echo || {};
+    gl.uniform1i(p.u.u_echo, !copy && prev && E.on ? ECHO_INDEX[E.blend] || 1 : 0);
+    gl.uniform1f(p.u.u_amount, E.amount ?? 0.6);
+    // The last output, zoomed (> 1: larger), turned (degrees, anticlockwise) and moved (px, y down),
+    // each frame: it is read at M (p − offset), M = R(−angle) / zoom (y up).
+    const z = Math.max(0.05, E.zoom ?? 1), th = ((E.rotate || 0) * Math.PI) / 180;
+    const c = Math.cos(th) / z, sn = Math.sin(th) / z;
+    const ox = E.x || 0, oy = -(E.y || 0);
+    gl.uniformMatrix2fv(p.u.u_echoM, false, [c, -sn, sn, c]); // (column-major: [[c, sn], [−sn, c]])
+    gl.uniform2f(p.u.u_echoOff, c * ox + sn * oy, -sn * ox + c * oy);
+    drawQuad(gl);
+  }
+}
+
+return { ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, Post };
+},
 // ---- gpu/engine.js
 "gpu/engine.js": () => {
 // The GPU engine (plan §5.1, §6.3, §6.4). It owns the WebGL2 context of the preview canvas and the
@@ -5348,16 +5535,18 @@ return { PREROLL, CP_EVERY, MoshFx };
 
 
 
+
 const QUAD_VERT = "#version 300 es\n// One triangle that covers the target. v_uv: 0..1, v = 0 at the first row (image top, in texture space).\nout vec2 v_uv;\nvoid main() {\n  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n  v_uv = p;\n  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n";
 const UPLOAD_FRAG = "#version 300 es\n// Store upload (plan §6.3): the source frame (RGB, as the browser gives it), turned to the display\n// orientation and scaled to the working size, to BT.709 full-range Y (u_mode 0) or CbCr (u_mode 1).\nprecision highp float;\nuniform sampler2D u_src;\nuniform int u_rot;   // 0, 90, 180, 270: clockwise turn of the display picture\nuniform int u_mode;\nin vec2 v_uv;\nout vec4 o;\n\nvec2 srcUv(vec2 d) {\n  if (u_rot == 90) return vec2(d.y, 1.0 - d.x);\n  if (u_rot == 180) return vec2(1.0 - d.x, 1.0 - d.y);\n  if (u_rot == 270) return vec2(1.0 - d.y, d.x);\n  return d;\n}\n\nvoid main() {\n  vec3 c = texture(u_src, srcUv(v_uv)).rgb;\n  float y = dot(c, vec3(0.2126, 0.7152, 0.0722));\n  if (u_mode == 0) o = vec4(y, 0.0, 0.0, 1.0);\n  else o = vec4((c.b - y) / 1.8556 + 0.5, (c.r - y) / 1.5748 + 0.5, 0.0, 1.0);\n}\n";
 const STORE_GLSL = "// Read the frame store (plan §6.3): Y and CbCr layers -> RGB (BT.709 full range).\nuniform highp sampler2DArray u_storeY;\nuniform highp sampler2DArray u_storeC;\nuniform highp isampler2D u_layers; // N x 1: the frame index in each store layer\nuniform int u_n;\n\nvec3 storeRgb(vec2 uv, float layer) {\n  float y = texture(u_storeY, vec3(uv, layer)).r;\n  vec2 c = texture(u_storeC, vec3(uv, layer)).rg - 0.5;\n  return clamp(vec3(y + 1.5748 * c.y, y - 0.187324 * c.x - 0.468124 * c.y, y + 1.8556 * c.x), 0.0, 1.0);\n}\n\n// The layer of frame k, or -1 when frame k is not in the store (or k < 0).\nint layerOf(int k) {\n  if (k < 0 || u_n < 1) return -1;\n  int l = k % u_n;\n  return texelFetch(u_layers, ivec2(l, 0), 0).r == k ? l : -1;\n}\n\n// The colour of frame k at uv, and a = 1 when frame k is in the store (else black, a = 0).\nvec4 frameAt(int k, vec2 uv) {\n  int l = layerOf(k);\n  return l < 0 ? vec4(0.0) : vec4(storeRgb(uv, float(l)), 1.0);\n}\n\n// The luma of frame k at uv (0 when not in the store).\nfloat lumaAt(int k, vec2 uv) {\n  int l = layerOf(k);\n  return l < 0 ? 0.0 : texture(u_storeY, vec3(uv, float(l))).r;\n}\n";
 const SHOW_FRAG = "// Preview of one stored frame (Original view; the debug delay view of phase 3). u_layer < 0: black\n// (the frame is not in the store, or it is before frame 0: \"not online\", D8).\nuniform float u_layer;\nuniform bool u_noFlip; // into a texture (first row at the top), not the canvas\nin vec2 v_uv;\nout vec4 o;\n\nvoid main() {\n  vec2 uv = u_noFlip ? v_uv : vec2(v_uv.x, 1.0 - v_uv.y); // the canvas has its first row at the bottom\n  o = u_layer < 0.0 ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(storeRgb(uv, u_layer), 1.0);\n}\n";
-const TIMEMAP_FRAG = "// Mode 1, Time Map (plan §7.1). For each pixel: d = map value × Max delay (frames, after the delay\n// steps), src = t − d. src < 0: black (not online, D8). Frame blend: mix the two frames around src;\n// else the frame t − round(d). Each frame comes from the store at the same pixel. A frame that is not\n// in the store is black. u_view: 0 = result, 1 = original (frame t), 2 = the map.\nuniform highp sampler2D u_map;\nuniform int u_t;\nuniform float u_max;\nuniform int u_steps;\nuniform bool u_blend;\nuniform int u_view;\nuniform int u_comp;     // effect composite: 0 replace, 1 blend\nuniform vec2 u_shift;   // spatial offset at v = 1 (uv units)\n// Mosh (src/gpu/moshfx.js). u_raw: only the delayed pixels (no view, composite, look: the plain effect\n// that the mosh starts from and refreshes toward). u_mosh: the delayed pixels are the moshed picture.\nuniform bool u_raw;\nuniform bool u_mosh;\nuniform highp sampler2D u_moshTex; // RGBA, the first row at the top\nin vec2 v_uv;\nout vec4 o;\n\nvoid main() {\n  vec2 uv = vec2(v_uv.x, 1.0 - v_uv.y); // the canvas has its first row at the bottom\n  vec3 base = frameAt(u_t, uv).rgb;\n  if (u_view == 1 && !u_raw) { o = vec4(base, 1.0); return; }\n  float v = texture(u_map, uv).r;\n  if (u_view == 2 && !u_raw) { o = vec4(v, v, v, 1.0); return; }\n  if (u_steps > 1) v = min(floor(v * float(u_steps)), float(u_steps - 1)) / float(u_steps - 1);\n  float d = v * u_max;\n  float src = float(u_t) - d;\n  // Not online (D8): black with Replace; transparent (the base shows) with Blend (§10.1).\n  if (src < -1e-3) { o = u_raw ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(u_comp == 0 ? vec3(0.0) : base, 1.0); return; } // the epsilon: float error of v × Max\n  src = max(src, 0.0);\n  vec2 suv = uv + v * u_shift; // spatial offset: the delayed pixel also moves\n  vec3 c;\n  if (u_blend) {\n    float k0 = floor(src);\n    float f = src - k0;\n    c = frameAt(int(k0), suv).rgb;\n    if (f > 0.0) c = mix(c, frameAt(int(k0) + 1, suv).rgb, f);\n  } else {\n    c = frameAt(u_t - int(floor(d + 0.5)), suv).rgb;\n  }\n  if (u_raw) { o = vec4(c, 1.0); return; }\n  if (u_mosh) c = texture(u_moshTex, uv).rgb;\n  c = ageLook(c, d);\n  o = vec4(u_comp == 0 ? c : composite(base, c, u_opacity * decayAlpha(d)), 1.0);\n}\n";
+const TIMEMAP_FRAG = "// Mode 1, Time Map (plan §7.1). For each pixel: d = map value × Max delay (frames, after the delay\n// steps), src = t − d. src < 0: black (not online, D8). Frame blend: mix the two frames around src;\n// else the frame t − round(d). Each frame comes from the store at the same pixel. A frame that is not\n// in the store is black. u_view: 0 = result, 1 = original (frame t), 2 = the map.\nuniform highp sampler2D u_map;\nuniform int u_t;\nuniform float u_max;\nuniform int u_steps;\nuniform bool u_blend;\nuniform int u_view;\nuniform int u_comp;     // effect composite: 0 replace, 1 blend\nuniform vec2 u_shift;   // spatial offset at v = 1 (uv units)\n// Mosh (src/gpu/moshfx.js). u_raw: only the delayed pixels (no view, composite, look: the plain effect\n// that the mosh starts from and refreshes toward). u_mosh: the delayed pixels are the moshed picture.\nuniform bool u_raw;\nuniform bool u_mosh;\nuniform highp sampler2D u_moshTex; // RGBA, the first row at the top\n// RGB time split (plan neofx-plan-submodes.md §5.2): 0 off, 1 add (red d + amount, blue d − amount,\n// frames), 2 scale (red d × (1 + amount), blue d × (1 − amount)). Each delay within 0 .. Max delay.\nuniform int u_split;\nuniform float u_splitAmt;\nin vec2 v_uv;\nout vec4 o;\n\n// The pixel at suv of the frame t − dd (black before frame 0: not online).\nvec3 delayed(float dd, vec2 suv) {\n  float src = float(u_t) - dd;\n  if (src < -1e-3) return vec3(0.0);\n  src = max(src, 0.0);\n  if (u_blend) {\n    float k0 = floor(src);\n    float f = src - k0;\n    vec3 c = frameAt(int(k0), suv).rgb;\n    return f > 0.0 ? mix(c, frameAt(int(k0) + 1, suv).rgb, f) : c;\n  }\n  return frameAt(u_t - int(floor(dd + 0.5)), suv).rgb;\n}\n\nvoid main() {\n  vec2 uv = vec2(v_uv.x, 1.0 - v_uv.y); // the canvas has its first row at the bottom\n  vec3 base = frameAt(u_t, uv).rgb;\n  if (u_view == 1 && !u_raw) { o = vec4(base, 1.0); return; }\n  float v = texture(u_map, uv).r;\n  if (u_view == 2 && !u_raw) { o = vec4(v, v, v, 1.0); return; }\n  if (u_steps > 1) v = min(floor(v * float(u_steps)), float(u_steps - 1)) / float(u_steps - 1);\n  float d = v * u_max;\n  float src = float(u_t) - d;\n  // Not online (D8): black with Replace; transparent (the base shows) with Blend (§10.1).\n  if (src < -1e-3) { o = u_raw ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(u_comp == 0 ? vec3(0.0) : base, 1.0); return; } // the epsilon: float error of v × Max\n  src = max(src, 0.0);\n  vec2 suv = uv + v * u_shift; // spatial offset: the delayed pixel also moves\n  vec3 c = delayed(d, suv);\n  if (u_split > 0 && !u_raw && !u_mosh) {\n    float dr = u_split == 1 ? d + u_splitAmt : d * (1.0 + u_splitAmt);\n    float db = u_split == 1 ? d - u_splitAmt : d * (1.0 - u_splitAmt);\n    c.r = delayed(clamp(dr, 0.0, u_max), suv).r;\n    c.b = delayed(clamp(db, 0.0, u_max), suv).b;\n  }\n  if (u_raw) { o = vec4(c, 1.0); return; }\n  if (u_mosh) c = texture(u_moshTex, uv).rgb;\n  c = ageLook(c, d);\n  o = vec4(u_comp == 0 ? c : composite(base, c, u_opacity * decayAlpha(d)), 1.0);\n}\n";
 const COMPOSITE_GLSL = "// Compositor (plan §10). The effect layer goes on the base with a blend mode (W3C Compositing and\n// Blending Level 1 formulas; Add, Subtract, Divide as in common editors) and an alpha:\n//   result = (1 − αs) · Cb + αs · B(Cb, Cs)      (the base is opaque)\n// Linear blend: the colours go to linear light (sRGB curve) for the blend and back.\nuniform int u_blendMode;\nuniform bool u_linear;\n\nvec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }\nvec3 toSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }\n\nfloat bDodge(float b, float s) { return b == 0.0 ? 0.0 : s >= 1.0 ? 1.0 : min(1.0, b / (1.0 - s)); }\nfloat bBurn(float b, float s) { return b >= 1.0 ? 1.0 : s == 0.0 ? 0.0 : 1.0 - min(1.0, (1.0 - b) / s); }\nfloat bHard(float b, float s) { return s <= 0.5 ? b * 2.0 * s : b + (2.0 * s - 1.0) - b * (2.0 * s - 1.0); }\nfloat bSoft(float b, float s) {\n  if (s <= 0.5) return b - (1.0 - 2.0 * s) * b * (1.0 - b);\n  float d = b <= 0.25 ? ((16.0 * b - 12.0) * b + 4.0) * b : sqrt(b);\n  return b + (2.0 * s - 1.0) * (d - b);\n}\nfloat bDivide(float b, float s) { return s == 0.0 ? (b == 0.0 ? 0.0 : 1.0) : min(1.0, b / s); }\n\nfloat lum(vec3 c) { return dot(c, vec3(0.3, 0.59, 0.11)); }\nvec3 clipColor(vec3 c) {\n  float l = lum(c), n = min(min(c.r, c.g), c.b), x = max(max(c.r, c.g), c.b);\n  if (n < 0.0) c = l + (c - l) * l / (l - n);\n  if (x > 1.0) c = l + (c - l) * (1.0 - l) / (x - l);\n  return c;\n}\nvec3 setLum(vec3 c, float l) { return clipColor(c + (l - lum(c))); }\nfloat sat(vec3 c) { return max(max(c.r, c.g), c.b) - min(min(c.r, c.g), c.b); }\nvec3 setSat(vec3 c, float s) {\n  float mx = max(max(c.r, c.g), c.b), mn = min(min(c.r, c.g), c.b);\n  if (mx <= mn) return vec3(0.0);\n  return (c - mn) * s / (mx - mn); // max -> s, min -> 0, mid scaled (the W3C SetSat)\n}\n\nvec3 blendColor(vec3 b, vec3 s, int m) {\n  if (m == 0) return s;\n  if (m == 1) return min(b + s, 1.0);\n  if (m == 2) return b + s - b * s;\n  if (m == 3) return max(b, s);\n  if (m == 4) return vec3(bDodge(b.r, s.r), bDodge(b.g, s.g), bDodge(b.b, s.b));\n  if (m == 5) return vec3(bHard(s.r, b.r), bHard(s.g, b.g), bHard(s.b, b.b)); // overlay = hard light, swapped\n  if (m == 6) return vec3(bSoft(b.r, s.r), bSoft(b.g, s.g), bSoft(b.b, s.b));\n  if (m == 7) return vec3(bHard(b.r, s.r), bHard(b.g, s.g), bHard(b.b, s.b));\n  if (m == 8) return b * s;\n  if (m == 9) return min(b, s);\n  if (m == 10) return vec3(bBurn(b.r, s.r), bBurn(b.g, s.g), bBurn(b.b, s.b));\n  if (m == 11) return max(b - s, 0.0);\n  if (m == 12) return abs(b - s);\n  if (m == 13) return b + s - 2.0 * b * s;\n  if (m == 14) return vec3(bDivide(b.r, s.r), bDivide(b.g, s.g), bDivide(b.b, s.b));\n  if (m == 15) return setLum(setSat(s, sat(b)), lum(b));\n  if (m == 16) return setLum(setSat(b, sat(s)), lum(b));\n  if (m == 17) return setLum(s, lum(b));\n  return setLum(b, lum(s)); // 18 luminosity\n}\n\n// A colour cs with alpha a over the opaque base cb, with blend mode `mode`.\nvec3 compositeWith(vec3 cb, vec3 cs, float a, int mode, bool lin) {\n  if (lin) {\n    cb = toLinear(cb);\n    cs = toLinear(cs);\n  }\n  vec3 r = clamp((1.0 - a) * cb + a * blendColor(cb, cs, mode), 0.0, 1.0);\n  return lin ? toSrgb(r) : r;\n}\n\n// The effect colour cs with alpha a over the opaque base cb (the effect blend mode).\nvec3 composite(vec3 cb, vec3 cs, float a) {\n  return compositeWith(cb, cs, a, u_blendMode, u_linear);\n}\n";
 const AGE_GLSL = "// Alpha and age (plan §10.3). Age: frames (Mode 1: the delay d).\nuniform float u_opacity;\nuniform int u_decay;            // 0 full, 1 linear, 2 exponential (half-life), 3 curve\nuniform float u_decayLen;       // frames\nuniform highp sampler2D u_decayCurve; // 256 x 1: alpha = 1 − curve(age / length)\nuniform float u_maxAge;         // the age at \"max age\" (tint and brightness)\nuniform bool u_tintOn;\nuniform vec3 u_tint[4];         // new -> old\nuniform int u_tintN;            // 2..4\nuniform float u_tintAmount;\nuniform float u_ageBright;      // the brightness multiplier at max age\n\nfloat decayAlpha(float age) {\n  float u = age / max(u_decayLen, 1e-3);\n  if (u_decay == 1) return clamp(1.0 - u, 0.0, 1.0);\n  if (u_decay == 2) return exp2(-u);\n  if (u_decay == 3) {\n    float x = clamp(u, 0.0, 1.0) * 255.0;\n    float i = floor(min(x, 254.0));\n    return 1.0 - mix(texelFetch(u_decayCurve, ivec2(int(i), 0), 0).r, texelFetch(u_decayCurve, ivec2(int(i) + 1, 0), 0).r, x - i);\n  }\n  return 1.0;\n}\n\n// Age tint (a ramp of 2 to 4 colours, multiplied, by amount) and age brightness.\nvec3 ageLook(vec3 c, float age) {\n  float u = clamp(age / max(u_maxAge, 1e-3), 0.0, 1.0);\n  if (u_tintOn) {\n    float x = u * float(u_tintN - 1);\n    int i = min(int(floor(x)), u_tintN - 2);\n    vec3 t = mix(u_tint[i], u_tint[i + 1], x - float(i));\n    c = mix(c, c * t, u_tintAmount);\n  }\n  return clamp(c * mix(1.0, u_ageBright, u), 0.0, 1.0);\n}\n";
 const COMPTEST_FRAG = "// Tests (plan §13.2): the compositor on given colours. u_b: base, u_s: effect (alpha in .a).\nuniform highp sampler2D u_b;\nuniform highp sampler2D u_s;\nin vec2 v_uv;\nout vec4 o;\n\nvoid main() {\n  ivec2 p = ivec2(gl_FragCoord.xy);\n  vec4 s = texelFetch(u_s, p, 0);\n  o = vec4(composite(texelFetch(u_b, p, 0).rgb, s.rgb, s.a), 1.0);\n}\n";
 const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
 const VIEWS = { result: 0, original: 1, map: 2 };
+
 
 class Engine {
   constructor(canvas) {
@@ -5377,6 +5566,7 @@ class Engine {
     this.mapgen = new MapGen(this);
     this.slit = new Slit(this);
     this.mosh = new MoshFx(this);
+    this.post = new Post(this);
     this.mapTex = null;
     this.mapKey = '';
     this.layersTex = null;
@@ -5415,7 +5605,17 @@ class Engine {
   // chain them through one promise), and a seek of the mosh first decompresses its checkpoint.
   async run(m) {
     if (this.mosh && this.settings && this.n && !['configure', 'caps', 'moshClear', 'moshPackets'].includes(m.cmd)) {
-      const t = m.cmd === 'render' || (m.cmd === 'upload' && m.show) ? m.index : this.last.index;
+      let t = m.cmd === 'render' || (m.cmd === 'upload' && m.show) ? m.index : this.last.index;
+      // Echo: the draw runs in from an earlier frame; the mosh is made from there.
+      if (t >= 0 && m.delay === undefined && postOn(m.cmd === 'settings' ? m.settings : this.settings)) {
+        const keep = this.settings;
+        if (m.cmd === 'settings') this.settings = m.settings;
+        try {
+          t = this.post.runInFrom(t);
+        } finally {
+          this.settings = keep;
+        }
+      }
       const p = t >= 0 && m.delay === undefined && this.moshActive(m.cmd === 'settings' ? m.settings : this.settings) ? this.mosh.prepare(t) : null;
       if (p) {
         await p;
@@ -5439,6 +5639,21 @@ class Engine {
   // The frame store holds frame f (frames before 0 are black: there).
   hasFrame(f) {
     return f < 0 || (this.layerFrame && this.n > 0 && this.layerFrame[f % this.n] === f);
+  }
+
+  // The store holds every frame of a .. b.
+  storedRange(a, b) {
+    for (let f = Math.max(0, a); f <= b; f++) if (!this.hasFrame(f)) return false;
+    return true;
+  }
+
+  // The frames of history that the mode's draw of a frame reads from the store.
+  historyNeed() {
+    const s = this.settings;
+    if (!s || s.mode !== 'timemap') return 0;
+    const M = s.map;
+    const motion = M.source === 'builtin' && M.type === 'motion' ? M.params.motion.frames + 1 : 0;
+    return Math.max(Math.min(s.timemap.maxDelay, Math.max(0, this.n - 1), this.depthCap), motion);
   }
 
   handle(m) {
@@ -5488,6 +5703,7 @@ class Engine {
       this.loop = m.loop && m.loop[1] > 0 ? { a: m.loop[0], L: m.loop[1] } : null;
       if (this.n && this.last.index >= 0 && !m.forget) this.render(this.last.index, this.last.delay);
       if (m.forget && this.layerFrame) {
+        this.post.forget();
         this.layerFrame.fill(-1);
         const gl = this.gl;
         gl.bindTexture(gl.TEXTURE_2D, this.layersTex);
@@ -5527,6 +5743,7 @@ class Engine {
     if (m.cmd === 'moshPackets') return this.mosh.setPackets(m);
     if (m.cmd === 'moshClear') return (m.forget ? this.mosh.forget() : this.mosh.clear(), { cmd: 'mosh' });
     if (m.cmd === 'moshStatus') return { cmd: 'mosh', ...this.mosh.status() };
+    if (m.cmd === 'postStats') return { cmd: 'post', ...this.post.stats };
     if (m.cmd === 'moshHash') return { cmd: 'mosh', ...this.mosh.hash() };
     if (m.cmd === 'moshConfig') {
       // Tests: the checkpoint limit (bytes).
@@ -5592,6 +5809,7 @@ class Engine {
     this.mapKey = '';
     this.frameCount = m.frames || 1;
     this.mosh.lastT = null; // (the store is new)
+    this.post.forget();
     this.slit.cacheBudget = Math.min(96 * 1048576, Math.floor((m.budget || 0) / 4)); // kept histories of other lines
     const slit = this.slit.configure(w, h, m.frames || 1);
     gl.viewport(0, 0, w, h);
@@ -5795,7 +6013,7 @@ class Engine {
     }
     this.last = { index, delay };
     const s0 = this.settings;
-    if (!s0 || s0.mode !== 'slitscan') this.updateMap(index);
+    if (delay !== undefined || !s0) this.updateMap(index);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.w, this.h);
     if (delay !== undefined || !this.settings) {
@@ -5806,18 +6024,33 @@ class Engine {
       return;
     }
     const s = this.settings;
+    // The FX stage (Echo, Difference: plan neofx-plan-submodes.md §2), in the Result view.
+    if (s.view !== 'original' && s.view !== 'map' && postOn(s)) {
+      this.post.frame(index, (f, bind) => this.drawMode(f, bind));
+      return;
+    }
+    this.drawMode(index, () => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, this.w, this.h);
+    });
+  }
+
+  // The mode's picture of frame index; bind() binds the target (after the mosh, which draws into its
+  // own targets).
+  drawMode(index, bind) {
+    const s = this.settings;
     if (s.mode === 'slitscan') {
       const sl = s.slitscan;
       const mosh = sl.mosh && sl.time && this.slit.active() && this.moshSlit(index);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.viewport(0, 0, this.w, this.h);
+      bind();
       this.slit.render(index, mosh ? 3 : 0);
       return;
     }
+    this.updateMap(index);
     // Mosh on: the moshed picture of this frame first (it draws into its own targets).
     const mosh = s.timemap.mosh && this.moshTimemap(index);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.w, this.h);
+    if (mosh) this.updateMap(index); // (the mosh drew other frames' maps)
+    bind();
     this.drawTimemap(index, false, mosh);
   }
 
@@ -5849,6 +6082,7 @@ class Engine {
     gl.uniform1i(p.u.u_steps, s.timemap.steps);
     gl.uniform1i(p.u.u_blend, s.timemap.blend ? 1 : 0);
     gl.uniform1i(p.u.u_view, VIEWS[s.view] ?? 0);
+    splitUniforms(gl, p, s);
     this.compositeUniforms(p, s, max);
     const L = s.look;
     const a = (L.offsetAngle * Math.PI) / 180;
@@ -6414,6 +6648,14 @@ const DEFAULTS = {
     // with the distance; wave: px, with its length (px) and speed (px/frame).
     warp: { twist: 0, drift: 0, spread: 0, wave: 0, waveLength: 120, waveSpeed: 0 },
   },
+  // The sub-modes of Time Map and Slit Scan (plan neofx-plan-submodes.md), in the FX tab.
+  // Echo: each output mixed with the last output, zoomed, turned (° a frame) and moved (px a frame).
+  echo: { on: false, blend: 'mix', amount: 0.6, zoom: 1.02, rotate: 0, x: 0, y: 0 },
+  // Difference: the result against the current frame. style: 'grey' (signed) | 'glow' (absolute).
+  diff: { on: false, style: 'grey', gain: 2, color: true },
+  // RGB time split: red, green and blue from different times. mode 'add': red delay + spread, blue
+  // delay − spread (frames); 'scale': red delay × (1 + scale), blue × (1 − scale). Not with Mosh.
+  rgbSplit: { on: false, mode: 'add', spread: 4, scale: 0.2 },
   composite: {
     mode: 'replace', // effect composite: 'replace' | 'blend' (§10.1)
     blend: 'normal', // gpu/blend.js BLEND_MODES
@@ -7840,7 +8082,8 @@ const range = (r, a, b, step = 0) => {
 const hex = (r) => `#${[0, 0, 0].map(() => Math.floor(64 + r() * 192).toString(16).padStart(2, '0')).join('')}`;
 
 // The sections that Randomize can change.
-const RANDOM_SECTIONS = ['map', 'adjust', 'anim', 'time', 'source', 'time2', 'composite', 'look'];
+// The sub-modes (echo, diff, rgb) come last: they are switched on only now and then.
+const RANDOM_SECTIONS = ['map', 'adjust', 'anim', 'time', 'source', 'time2', 'composite', 'look', 'echo', 'diff', 'rgb'];
 
 // Change the settings S of one section with r. limits: { maxDelay, maxAge }.
 function randomizeSection(S, section, r, limits) {
@@ -7890,6 +8133,19 @@ function randomizeSection(S, section, r, limits) {
   } else if (section === 'look') {
     const tint = r() < 0.5;
     Object.assign(S.look, { tint, tintColors: [hex(r), hex(r)], tintAmount: range(r, 0.4, 1, 0.01), ageBrightness: range(r, 0.6, 1.4, 0.01) });
+  } else if (section === 'echo') {
+    const blend = pick(r, ['mix', 'mix', 'lighten', 'darken']);
+    const still = blend !== 'mix' && r() < 0.6; // light / dark trails: no zoom or turn
+    Object.assign(S.echo, {
+      on: r() < 0.15, blend, amount: range(r, 0.4, 0.9, 0.01),
+      zoom: still ? 1 : range(r, 0.97, 1.06, 0.001), rotate: still ? 0 : (r() < 0.5 ? 0 : range(r, -3, 3, 0.1)),
+      x: 0, y: r() < 0.2 ? range(r, -4, 4, 0.1) : 0,
+    });
+  } else if (section === 'diff') {
+    Object.assign(S.diff, { on: r() < 0.1, style: r() < 0.6 ? 'grey' : 'glow', gain: range(r, 1.5, 5, 0.1), color: r() < 0.7 });
+  } else if (section === 'rgb') {
+    const scale = r() < 0.3;
+    Object.assign(S.rgbSplit, { on: r() < 0.15, mode: scale ? 'scale' : 'add', spread: Math.round(range(r, 2, 16)), scale: range(r, 0.1, 0.5, 0.01) });
   }
   return S;
 }
@@ -7900,6 +8156,7 @@ return { rng, RANDOM_SECTIONS, randomizeSection };
 "app/ui/inspector.js": () => {
 // The inspector (plan §12.4): Mode, Map (source, map grid with thumbnails, params, fit and transform,
 // adjustments, animation), Time. Settings that do not apply are hidden (§12.1).
+
 
 
 
@@ -7951,8 +8208,8 @@ class Inspector {
     const on = (key) => (v) => this.app.change(key, v);
     // The tab of each section (plan neofx-plan-ui-rework.md §4.4). The sections of a tab are open.
     const TABS = S.mode === 'slitscan'
-      ? { presets: 'presets', source: 'line', time2: 'time', warp: 'shape', composite: 'mix', look: 'mix', mosh: 'fx' }
-      : { presets: 'presets', map: 'map', adjust: 'map', anim: 'map', time: 'time', composite: 'mix', look: 'mix', mosh: 'fx' };
+      ? { presets: 'presets', source: 'line', time2: 'time', warp: 'shape', composite: 'mix', look: 'mix', mosh: 'fx', echo: 'fx', diff: 'fx', rgb: 'fx' }
+      : { presets: 'presets', map: 'map', adjust: 'map', anim: 'map', time: 'time', composite: 'mix', look: 'mix', mosh: 'fx', echo: 'fx', diff: 'fx', rgb: 'fx' };
     const sec = (name, title) => {
       const d = section(title, true);
       d.dataset.name = name;
@@ -8149,6 +8406,7 @@ class Inspector {
     if (S.mode === 'timemap' && L.offset > 0) add(look, slider({ key: 'look.offsetAngle', label: 'Offset angle', min: 0, max: 360, step: 1, value: L.offsetAngle, def: 0, unit: '°', onChange: on('look.offsetAngle') }));
 
     // FX (the sub-modes, plan neofx-plan-submodes.md §8): the last tab, as in ASCII.
+    this.fxSections(S, sec, add, num, bool);
     this.tabBar(S.mode === 'slitscan'
       ? [['presets', 'Presets'], ['line', 'Line'], ['time', 'Time'], ['shape', 'Shape'], ['mix', 'Mix'], ['fx', 'FX']]
       : [['presets', 'Presets'], ['map', 'Map'], ['time', 'Time'], ['mix', 'Mix'], ['fx', 'FX']]);
@@ -8212,6 +8470,49 @@ class Inspector {
     lr.append(b);
     m.append(lr);
     m.append(p('Refresh: the share of the plain effect that comes back each frame (0: the mosh never clears). Mosh size: the picture of the mosh (blocks of 16 px at this size). QP: high = coarse blocks. Search range: larger = longer smears. Motion: Full = blocky steps, Quarter = a smooth smear. Skip bias: high = more old pixels stay. Heal: some blocks are new pictures. A change of the size or of the encoder look encodes the video again.'));
+  }
+
+  // The sub-modes (plan neofx-plan-submodes.md): Echo, Difference, RGB time split (FX tab, after Mosh).
+  fxSections(S, sec, add, num, bool) {
+    const p = (text) => Object.assign(document.createElement('p'), { className: 'note', textContent: text });
+    const on = (key) => (v) => this.app.change(key, v);
+    const seg = (parent, key, label, options) => add(parent, segmented({ key, label, options, value: getPath(S, key), onChange: on(key) }));
+    const E = S.echo;
+    const ec = sec('echo', 'Echo');
+    bool(ec, 'echo.on', 'Echo');
+    if (E.on) {
+      seg(ec, 'echo.blend', 'Blend', ECHO_BLENDS);
+      num(ec, 'echo.amount', 'Amount', 0, 0.97, 0.01, 0.6);
+      num(ec, 'echo.zoom', 'Zoom', 0.8, 1.25, 0.001, 1.02, '×');
+      num(ec, 'echo.rotate', 'Rotate', -10, 10, 0.1, 0, '°');
+      num(ec, 'echo.x', 'Move x', -20, 20, 0.1, 0, 'px');
+      num(ec, 'echo.y', 'Move y', -20, 20, 0.1, 0, 'px');
+      ec.append(p('Each frame mixes in the last output, zoomed, turned and moved. Mix: tunnels and feedback. Lighten with zoom 1: light trails (bright things leave streaks). Darken: dark trails.'));
+    }
+    const D = S.diff;
+    const df = sec('diff', 'Difference');
+    bool(df, 'diff.on', 'Difference');
+    if (D.on) {
+      seg(df, 'diff.style', 'Style', [['grey', 'Grey'], ['glow', 'Glow']]);
+      num(df, 'diff.gain', 'Gain', 1, 8, 0.1, 2, '×');
+      bool(df, 'diff.color', 'Colour');
+      df.append(p(S.mode === 'timemap'
+        ? 'The result against the frame of now: still areas go flat (grey) or black (glow), and only the change shows: motion extraction, with the delays of the map.'
+        : 'The result against the frame of now: only the parts that the scan changed show.'));
+    }
+    const R = S.rgbSplit;
+    const rg = sec('rgb', 'RGB time split');
+    const moshOn = S.mode === 'slitscan' ? S.slitscan.mosh && S.slitscan.time : S.timemap.mosh;
+    bool(rg, 'rgbSplit.on', 'RGB split');
+    if (moshOn) rg.append(p('RGB split is off while Mosh is on.'));
+    else if (R.on) {
+      seg(rg, 'rgbSplit.mode', 'Spread', [['add', 'Add'], ['scale', 'Scale']]);
+      if (R.mode === 'scale') num(rg, 'rgbSplit.scale', 'Amount', 0, 1, 0.01, 0.2);
+      else num(rg, 'rgbSplit.spread', 'Frames', 0, 60, 1, 4, 'f');
+      rg.append(p(S.mode === 'timemap'
+        ? 'Red, green and blue come from different delays: red older, blue newer.'
+        : 'Red, green and blue come from different ages of the trail: red older, blue newer.'));
+    }
   }
 
   // Show the Presets section (the Presets button): its tab, open, in view.
@@ -16365,10 +16666,11 @@ return { kindOf, loadAudio, mixMono, loadStill, esdsBox, exportAudio };
 
 
 
+
 const $ = (id) => document.getElementById(id);
 const VERSION = '0.1.0';
 const DECODE_WORKER = __W([["io/demux.js","demuxMp4, turnedCrop"],["io/timeline.js","decoderConfig, displaySize, buildTimeline, keyBefore, planSegments, frameAtUs, thumbIndices, isCleanStart"],["io/decode-worker.js",""]]);
-const GPU_WORKER = __W([["maps/builtin.js","MAPS, MAP_INDEX, defaultParams, paramArray, isDynamic, videoMapFrame"],["maps/curve.js","CURVE_PRESETS, monotoneCurve, curveTable"],["modes/slit.js","RATE_TYPES, MAX_HISTORY, rateAt, distanceTable, ageAt, lineGeometry, historyRows"],["gpu/store.js","MAX_STORE_LAYERS, BUDGET_DESKTOP, BUDGET_ANDROID, BUDGET_IOS, workingSize, frameBytes, isIOS, defaultBudget, layerCount, bufferText"],["gpu/gl.js","createContext, program, texParams, drawQuad"],["gpu/blend.js","BLEND_MODES, BLEND_INDEX, DECAYS, DECAY_INDEX, hexRgb"],["gpu/mapgen.js","MapGen"],["gpu/slit.js","Slit"],["mosh/codec/bitio.js","BitWriter, extractBits, BitReader, ueBits, seBits, rbspToEbsp, ebspToRbsp"],["mosh/codec/tables.js","ZIGZAG4x4, CBP_INTER_FROM_CODE, CBP_INTER_TO_CODE, CHROMA_QP, POS_CLASS, QUANT_MF, DEQUANT_V, COEFF_TOKEN_LEN, COEFF_TOKEN_BITS, CHROMA_DC_COEFF_TOKEN_LEN, CHROMA_DC_COEFF_TOKEN_BITS, TOTAL_ZEROS_LEN, TOTAL_ZEROS_BITS, CHROMA_DC_TOTAL_ZEROS_LEN, CHROMA_DC_TOTAL_ZEROS_BITS, RUN_BEFORE_LEN, RUN_BEFORE_BITS, makeVlcDecoder, COEFF_TOKEN_DEC, CHROMA_DC_COEFF_TOKEN_DEC, TOTAL_ZEROS_DEC, CHROMA_DC_TOTAL_ZEROS_DEC, RUN_BEFORE_DEC"],["mosh/codec/transform.js","forward4x4, quant4x4, dequant4x4, idct4x4Add, hadamard2x2, quantChromaDC, dequantChromaDC, MbResidual, reconInterMB"],["mosh/codec/inter.js","LUMA_PAD, CHROMA_PAD, makeRef, allocRef, buildRef, buildHalf, predLuma, sadLuma, predChroma"],["mosh/codec/mvpred.js","MB_SKIP, MB_INTER, MB_PCM, MB_INTRA, makeMbInfo, allocMbInfo, mvPred16x16, mvSkip, lumaNC, chromaNC"],["mosh/codec/cavlc.js","writeResidualBlock, readResidualBlock"],["mosh/codec/intra.js","I16_V, I16_H, I16_DC, I16_PLANE, IC_DC, IC_H, IC_V, IC_PLANE, predIntra16, predIntraChroma, dequantLumaDC, IntraResidual, reconIntra16, intraResidual, sadBlock, dcScan, acScan"],["mosh/codec/headers.js","NAL_SLICE, NAL_IDR, NAL_SPS, NAL_PPS, chooseLevel, align16, streamParams, spsNal, ppsNal, writeSliceHeader, headerForFrame, sliceHeaderBits, sliceNal, frameSelector, keptFrames, annexB, splitAnnexB, parseNal"],["mosh/codec/color.js","rgbaToYuv420, padPlane, yuv420ToRgba"],["mosh/codec/wasm-none.js","KERNELS_WASM"],["mosh/codec/wasm.js","setWasmEnabled, compileKernels, setKernelsModule, Kernels"],["mosh/codec/decoder.js","Decoder, cropPicture"],["mosh/splice.js","REC_SKIP, REC_INTER, REC_PCM, parsePacket, recordBuffers, compose"],["gpu/moshfx.js","PREROLL, CP_EVERY, MoshFx"],["gpu/engine.js","Engine"],["gpu/gpu-worker.js",""]]);
+const GPU_WORKER = __W([["maps/builtin.js","MAPS, MAP_INDEX, defaultParams, paramArray, isDynamic, videoMapFrame"],["maps/curve.js","CURVE_PRESETS, monotoneCurve, curveTable"],["modes/slit.js","RATE_TYPES, MAX_HISTORY, rateAt, distanceTable, ageAt, lineGeometry, historyRows"],["gpu/store.js","MAX_STORE_LAYERS, BUDGET_DESKTOP, BUDGET_ANDROID, BUDGET_IOS, workingSize, frameBytes, isIOS, defaultBudget, layerCount, bufferText"],["gpu/gl.js","createContext, program, texParams, drawQuad"],["gpu/blend.js","BLEND_MODES, BLEND_INDEX, DECAYS, DECAY_INDEX, hexRgb, splitUniforms"],["gpu/mapgen.js","MapGen"],["gpu/slit.js","Slit"],["mosh/codec/bitio.js","BitWriter, extractBits, BitReader, ueBits, seBits, rbspToEbsp, ebspToRbsp"],["mosh/codec/tables.js","ZIGZAG4x4, CBP_INTER_FROM_CODE, CBP_INTER_TO_CODE, CHROMA_QP, POS_CLASS, QUANT_MF, DEQUANT_V, COEFF_TOKEN_LEN, COEFF_TOKEN_BITS, CHROMA_DC_COEFF_TOKEN_LEN, CHROMA_DC_COEFF_TOKEN_BITS, TOTAL_ZEROS_LEN, TOTAL_ZEROS_BITS, CHROMA_DC_TOTAL_ZEROS_LEN, CHROMA_DC_TOTAL_ZEROS_BITS, RUN_BEFORE_LEN, RUN_BEFORE_BITS, makeVlcDecoder, COEFF_TOKEN_DEC, CHROMA_DC_COEFF_TOKEN_DEC, TOTAL_ZEROS_DEC, CHROMA_DC_TOTAL_ZEROS_DEC, RUN_BEFORE_DEC"],["mosh/codec/transform.js","forward4x4, quant4x4, dequant4x4, idct4x4Add, hadamard2x2, quantChromaDC, dequantChromaDC, MbResidual, reconInterMB"],["mosh/codec/inter.js","LUMA_PAD, CHROMA_PAD, makeRef, allocRef, buildRef, buildHalf, predLuma, sadLuma, predChroma"],["mosh/codec/mvpred.js","MB_SKIP, MB_INTER, MB_PCM, MB_INTRA, makeMbInfo, allocMbInfo, mvPred16x16, mvSkip, lumaNC, chromaNC"],["mosh/codec/cavlc.js","writeResidualBlock, readResidualBlock"],["mosh/codec/intra.js","I16_V, I16_H, I16_DC, I16_PLANE, IC_DC, IC_H, IC_V, IC_PLANE, predIntra16, predIntraChroma, dequantLumaDC, IntraResidual, reconIntra16, intraResidual, sadBlock, dcScan, acScan"],["mosh/codec/headers.js","NAL_SLICE, NAL_IDR, NAL_SPS, NAL_PPS, chooseLevel, align16, streamParams, spsNal, ppsNal, writeSliceHeader, headerForFrame, sliceHeaderBits, sliceNal, frameSelector, keptFrames, annexB, splitAnnexB, parseNal"],["mosh/codec/color.js","rgbaToYuv420, padPlane, yuv420ToRgba"],["mosh/codec/wasm-none.js","KERNELS_WASM"],["mosh/codec/wasm.js","setWasmEnabled, compileKernels, setKernelsModule, Kernels"],["mosh/codec/decoder.js","Decoder, cropPicture"],["mosh/splice.js","REC_SKIP, REC_INTER, REC_PCM, parsePacket, recordBuffers, compose"],["gpu/moshfx.js","PREROLL, CP_EVERY, MoshFx"],["gpu/post.js","ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, Post"],["gpu/engine.js","Engine"],["gpu/gpu-worker.js",""]]);
 const ENCODE_WORKER = __W([["io/encode-worker.js",""]]);
 // The clock of a source with no video frames (an audio file or a still): ASCII mode only.
 const CLOCK_WORKER = __W([["io/clock-worker.js",""]]);
@@ -16630,7 +16932,7 @@ function analysisStored(index) {
 function effectDepth(hard = false) {
   if (settings.view === 'original') return 0;
   // Mosh: the frames before a seek, for the frames that the mosh makes first (as many as the store holds).
-  const pre = hard || !moshOn() ? 0 : PREROLL;
+  const pre = hard ? 0 : Math.max(moshOn() ? PREROLL : 0, echoRunIn(settings));
   if (settings.mode === 'slitscan') return Math.min(pre, Math.max(0, store.n - 1)); // (else the slit history)
   if (settings.mode !== 'timemap') return 0;
   const m = settings.map;
@@ -16745,7 +17047,7 @@ function change(path, value, final) {
   if (path === 'timemap.mosh') clampDelay();
   if (path === 'mode') modeChanged();
   if (path === 'mode' || path === 'loopPixels' || path.startsWith('mosh.') || path.endsWith('.mosh') || path === 'slitscan.time') scheduleMosh();
-  const rebuild = ['timemap.mosh', 'slitscan.mosh', 'map.source', 'map.type', 'mode', 'composite.mode', 'composite.decay', 'look.tint', 'slitscan.time', 'slitscan.rateType'];
+  const rebuild = ['timemap.mosh', 'slitscan.mosh', 'map.source', 'map.type', 'mode', 'composite.mode', 'composite.decay', 'look.tint', 'slitscan.time', 'slitscan.rateType', 'echo.on', 'diff.on', 'rgbSplit.on', 'rgbSplit.mode'];
   if (rebuild.includes(path) || (path === 'look.offset' && (value > 0) !== !!document.querySelector('[data-key="look.offsetAngle"]'))) {
     inspector.build(settings, limits());
     updateThumbs();
@@ -17394,7 +17696,7 @@ function loadLocal() {
 
 // Randomize (plan §12.5): the sections of the mode that are not locked (or the given ones), with a
 // seed (the same seed gives the same look). One undo step.
-const MODE_SECTIONS = { timemap: ['map', 'adjust', 'anim', 'time', 'composite', 'look'], slitscan: ['source', 'time2', 'composite', 'look'] };
+const MODE_SECTIONS = { timemap: ['map', 'adjust', 'anim', 'time', 'composite', 'look', 'echo', 'diff', 'rgb'], slitscan: ['source', 'time2', 'composite', 'look', 'echo', 'diff', 'rgb'] };
 function randomize(sections, seed) {
   lastSeed = seed ?? Math.floor(Math.random() * 1e6);
   const list = (sections || MODE_SECTIONS[settings.mode]).filter((sec) => sections || !locks.has(sec));
@@ -19652,7 +19954,7 @@ const { CURVE_PRESETS, monotoneCurve, curveTable } = __M["maps/curve.js"]();
 const { RATE_TYPES, MAX_HISTORY, rateAt, distanceTable, ageAt, lineGeometry, historyRows } = __M["modes/slit.js"]();
 const { MAX_STORE_LAYERS, BUDGET_DESKTOP, BUDGET_ANDROID, BUDGET_IOS, workingSize, frameBytes, isIOS, defaultBudget, layerCount, bufferText } = __M["gpu/store.js"]();
 const { createContext, program, texParams, drawQuad } = __M["gpu/gl.js"]();
-const { BLEND_MODES, BLEND_INDEX, DECAYS, DECAY_INDEX, hexRgb } = __M["gpu/blend.js"]();
+const { BLEND_MODES, BLEND_INDEX, DECAYS, DECAY_INDEX, hexRgb, splitUniforms } = __M["gpu/blend.js"]();
 const { MapGen } = __M["gpu/mapgen.js"]();
 const { Slit } = __M["gpu/slit.js"]();
 const { BitWriter, extractBits, BitReader, ueBits, seBits, rbspToEbsp, ebspToRbsp } = __M["mosh/codec/bitio.js"]();
@@ -19669,6 +19971,7 @@ const { setWasmEnabled, compileKernels, setKernelsModule, Kernels } = __M["mosh/
 const { Decoder, cropPicture } = __M["mosh/codec/decoder.js"]();
 const { REC_SKIP, REC_INTER, REC_PCM, parsePacket, recordBuffers, compose } = __M["mosh/splice.js"]();
 const { PREROLL, CP_EVERY, MoshFx } = __M["gpu/moshfx.js"]();
+const { ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, Post } = __M["gpu/post.js"]();
 const { Engine } = __M["gpu/engine.js"]();
 const { PreviewAudio } = __M["app/audio.js"]();
 const { MOSH_SIZES, MOSH_LOOK, MOSH_DEFAULTS, moshSize, lookOf } = __M["mosh/look.js"]();

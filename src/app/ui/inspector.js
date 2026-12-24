@@ -9,6 +9,7 @@ import { MAPS } from '../../maps/builtin.js';
 import { curveEditor } from './curve.js';
 import { RANDOM_SECTIONS } from '../random.js';
 import { MOSH_SIZES, MOSH_LOOK, MOSH_DEFAULTS } from '../../mosh/look.js';
+import { ECHO_BLENDS } from '../../gpu/post.js';
 
 // The section tools: grey line icons (not emoji, which are in colour and differ between systems).
 const ICON = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
@@ -51,8 +52,8 @@ export class Inspector {
     const on = (key) => (v) => this.app.change(key, v);
     // The tab of each section (plan neofx-plan-ui-rework.md §4.4). The sections of a tab are open.
     const TABS = S.mode === 'slitscan'
-      ? { presets: 'presets', source: 'line', time2: 'time', warp: 'shape', composite: 'mix', look: 'mix', mosh: 'fx' }
-      : { presets: 'presets', map: 'map', adjust: 'map', anim: 'map', time: 'time', composite: 'mix', look: 'mix', mosh: 'fx' };
+      ? { presets: 'presets', source: 'line', time2: 'time', warp: 'shape', composite: 'mix', look: 'mix', mosh: 'fx', echo: 'fx', diff: 'fx', rgb: 'fx' }
+      : { presets: 'presets', map: 'map', adjust: 'map', anim: 'map', time: 'time', composite: 'mix', look: 'mix', mosh: 'fx', echo: 'fx', diff: 'fx', rgb: 'fx' };
     const sec = (name, title) => {
       const d = section(title, true);
       d.dataset.name = name;
@@ -249,6 +250,7 @@ export class Inspector {
     if (S.mode === 'timemap' && L.offset > 0) add(look, slider({ key: 'look.offsetAngle', label: 'Offset angle', min: 0, max: 360, step: 1, value: L.offsetAngle, def: 0, unit: '°', onChange: on('look.offsetAngle') }));
 
     // FX (the sub-modes, plan neofx-plan-submodes.md §8): the last tab, as in ASCII.
+    this.fxSections(S, sec, add, num, bool);
     this.tabBar(S.mode === 'slitscan'
       ? [['presets', 'Presets'], ['line', 'Line'], ['time', 'Time'], ['shape', 'Shape'], ['mix', 'Mix'], ['fx', 'FX']]
       : [['presets', 'Presets'], ['map', 'Map'], ['time', 'Time'], ['mix', 'Mix'], ['fx', 'FX']]);
@@ -312,6 +314,49 @@ export class Inspector {
     lr.append(b);
     m.append(lr);
     m.append(p('Refresh: the share of the plain effect that comes back each frame (0: the mosh never clears). Mosh size: the picture of the mosh (blocks of 16 px at this size). QP: high = coarse blocks. Search range: larger = longer smears. Motion: Full = blocky steps, Quarter = a smooth smear. Skip bias: high = more old pixels stay. Heal: some blocks are new pictures. A change of the size or of the encoder look encodes the video again.'));
+  }
+
+  // The sub-modes (plan neofx-plan-submodes.md): Echo, Difference, RGB time split (FX tab, after Mosh).
+  fxSections(S, sec, add, num, bool) {
+    const p = (text) => Object.assign(document.createElement('p'), { className: 'note', textContent: text });
+    const on = (key) => (v) => this.app.change(key, v);
+    const seg = (parent, key, label, options) => add(parent, segmented({ key, label, options, value: getPath(S, key), onChange: on(key) }));
+    const E = S.echo;
+    const ec = sec('echo', 'Echo');
+    bool(ec, 'echo.on', 'Echo');
+    if (E.on) {
+      seg(ec, 'echo.blend', 'Blend', ECHO_BLENDS);
+      num(ec, 'echo.amount', 'Amount', 0, 0.97, 0.01, 0.6);
+      num(ec, 'echo.zoom', 'Zoom', 0.8, 1.25, 0.001, 1.02, '×');
+      num(ec, 'echo.rotate', 'Rotate', -10, 10, 0.1, 0, '°');
+      num(ec, 'echo.x', 'Move x', -20, 20, 0.1, 0, 'px');
+      num(ec, 'echo.y', 'Move y', -20, 20, 0.1, 0, 'px');
+      ec.append(p('Each frame mixes in the last output, zoomed, turned and moved. Mix: tunnels and feedback. Lighten with zoom 1: light trails (bright things leave streaks). Darken: dark trails.'));
+    }
+    const D = S.diff;
+    const df = sec('diff', 'Difference');
+    bool(df, 'diff.on', 'Difference');
+    if (D.on) {
+      seg(df, 'diff.style', 'Style', [['grey', 'Grey'], ['glow', 'Glow']]);
+      num(df, 'diff.gain', 'Gain', 1, 8, 0.1, 2, '×');
+      bool(df, 'diff.color', 'Colour');
+      df.append(p(S.mode === 'timemap'
+        ? 'The result against the frame of now: still areas go flat (grey) or black (glow), and only the change shows: motion extraction, with the delays of the map.'
+        : 'The result against the frame of now: only the parts that the scan changed show.'));
+    }
+    const R = S.rgbSplit;
+    const rg = sec('rgb', 'RGB time split');
+    const moshOn = S.mode === 'slitscan' ? S.slitscan.mosh && S.slitscan.time : S.timemap.mosh;
+    bool(rg, 'rgbSplit.on', 'RGB split');
+    if (moshOn) rg.append(p('RGB split is off while Mosh is on.'));
+    else if (R.on) {
+      seg(rg, 'rgbSplit.mode', 'Spread', [['add', 'Add'], ['scale', 'Scale']]);
+      if (R.mode === 'scale') num(rg, 'rgbSplit.scale', 'Amount', 0, 1, 0.01, 0.2);
+      else num(rg, 'rgbSplit.spread', 'Frames', 0, 60, 1, 4, 'f');
+      rg.append(p(S.mode === 'timemap'
+        ? 'Red, green and blue come from different delays: red older, blue newer.'
+        : 'Red, green and blue come from different ages of the trail: red older, blue newer.'));
+    }
   }
 
   // Show the Presets section (the Presets button): its tab, open, in view.

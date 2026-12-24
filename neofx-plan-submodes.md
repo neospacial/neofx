@@ -1,6 +1,6 @@
 # neofx — Sub-modes: Echo, Motion smear, Difference, RGB time split, Sound, more maps (plan, draft 1)
 
-Status: **draft 1**, for the user to confirm (§10). Nothing is built yet.
+Status: **agreed** (answers in §10). Built: the panel changes, Echo, Difference, RGB time split (Time Map and Slit Scan).
 
 ## 1. Goal
 
@@ -37,9 +37,9 @@ the render is the same as today, at the same cost.
 Difference before Echo makes glowing trails of motion; Smear before Echo makes the smear build up.
 The order is fixed (no reordering UI).
 
-**ASCII:** its picture is a 2D canvas of its own, not the GPU engine. Echo there uses the 2D canvas
-(drawImage with a transform, globalAlpha, and the canvas's own lighten / darken compositing): no
-new GPU path.
+**ASCII:** its picture is a 2D canvas of its own, not the GPU engine. The user decided to rebuild ASCII
+on the GPU after the sub-modes (§10); Echo and Motion smear come to ASCII then, on the GPU path (no
+2D-canvas Echo now).
 
 ## 3. Echo (video feedback, light trails)
 
@@ -52,8 +52,7 @@ Each output frame = the mode's result mixed with the previous output, transforme
 | Amount (how much of the last output stays) | 0–0.97 | 0.6 |
 | Zoom | 0.8–1.25 | 1.02 |
 | Rotate | −10° to 10° per frame | 0 |
-| Offset x / y | −20 to 20 px per frame | 0 |
-| Fade to | Black / Source | Black |
+| Move x / y | −20 to 20 px per frame | 0 |
 
 - **Mix:** out = mix(result, prev', amount). Tunnels, spirals and feedback when zoomed or rotated.
 - **Lighten:** out = max(result, prev' × amount). With zoom 1 and rotate 0 this is the **light
@@ -226,7 +225,20 @@ Each gets a thumbnail like the others.
 
 Each phase is pushed to the branch with its tests passing.
 
-## 10. Open questions
+## 10. Answers (planning chat)
+
+1. Motion smear in ASCII: yes, after ASCII is rebuilt on the GPU (the CPU drawing is slow, and it
+   draws a still picture many times). Order: the panel fixes, the sub-modes, ASCII on the GPU, then
+   Motion smear (and Echo) in ASCII.
+2. Echo run-in: 60 frames in the preview is enough.
+3. Sound targets: as listed.
+4. New maps: as listed.
+
+Panel changes (built first): the Mosh tab is FX, the last tab; Time Map's Look section is in Mix (its
+Look tab goes); the Preview resolution is in the bottom bar, left of OPEN; the sections of a tab are
+centred; a short second row of tabs is centred; the time and frame number are bold.
+
+## 10a. Open questions (draft 1)
 
 1. **Motion smear in ASCII.** ASCII draws on a 2D canvas; smearing it needs the GPU (the ASCII
    picture uploaded each frame, about 2–4 ms at 1080p) and a new path for ASCII. Build it, or keep

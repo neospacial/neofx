@@ -49,6 +49,14 @@ export const DEFAULTS = {
     // with the distance; wave: px, with its length (px) and speed (px/frame).
     warp: { twist: 0, drift: 0, spread: 0, wave: 0, waveLength: 120, waveSpeed: 0 },
   },
+  // The sub-modes of Time Map and Slit Scan (plan neofx-plan-submodes.md), in the FX tab.
+  // Echo: each output mixed with the last output, zoomed, turned (° a frame) and moved (px a frame).
+  echo: { on: false, blend: 'mix', amount: 0.6, zoom: 1.02, rotate: 0, x: 0, y: 0 },
+  // Difference: the result against the current frame. style: 'grey' (signed) | 'glow' (absolute).
+  diff: { on: false, style: 'grey', gain: 2, color: true },
+  // RGB time split: red, green and blue from different times. mode 'add': red delay + spread, blue
+  // delay − spread (frames); 'scale': red delay × (1 + scale), blue × (1 − scale). Not with Mosh.
+  rgbSplit: { on: false, mode: 'add', spread: 4, scale: 0.2 },
   composite: {
     mode: 'replace', // effect composite: 'replace' | 'blend' (§10.1)
     blend: 'normal', // gpu/blend.js BLEND_MODES

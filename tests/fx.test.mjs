@@ -1,0 +1,176 @@
+// The sub-modes of Time Map and Slit Scan (plan neofx-plan-submodes.md): Echo, Difference, RGB time split.
+
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { assert, hasFfmpeg } from './lib/util.mjs';
+import { makeFixtures } from '../tools/make-fixtures.mjs';
+import { FIX_DIR } from './fixtures.test.mjs';
+import { launch, open } from './playback.test.mjs';
+import { echoRunIn } from '../src/gpu/post.js';
+import { DEFAULTS, clone } from '../src/app/settings.js';
+
+let chromium = null;
+try {
+  chromium = createRequire(import.meta.url)('playwright').chromium;
+} catch {
+  chromium = null;
+}
+const ok = () => chromium && hasFfmpeg();
+
+// In the page: helpers on window (read the canvas, compare).
+async function helpers(page) {
+  await page.evaluate(() => {
+    const N = window.neofx;
+    window.__px = async () => (await N.gpu.call({ cmd: 'read' })).pixels;
+    window.__maxDiff = (a, b) => { let m = 0; for (let i = 0; i < a.length; i++) m = Math.max(m, Math.abs(a[i] - b[i])); return m; };
+    window.__chan = (a, b, c) => { let n = 0; for (let i = c; i < a.length; i += 4) if (a[i] !== b[i]) n++; return n; };
+    window.__set = async (o) => { for (const [k, v] of Object.entries(o)) N.change(k, v); await N.applySettings(); };
+  });
+}
+
+async function withVideo(file, fn, query = '') {
+  const f = makeFixtures(FIX_DIR, [file]);
+  const { browser, page, errors } = await launch({ width: 1280, height: 800 }, query, false);
+  try {
+    await open(page, path.join(FIX_DIR, f[file] ? file : file));
+    await helpers(page);
+    await fn(page);
+    assert(!errors.length, `page errors: ${errors.join(' | ')}`);
+  } finally {
+    await browser.close();
+  }
+}
+
+export const tests = [
+  {
+    name: 'Echo: the frames of the run-in (amount^k < 1/512, at most 60 in the preview); old settings get the defaults',
+    fn() {
+      const s = clone(DEFAULTS);
+      assert(echoRunIn(s) === 0, 'off: no run-in');
+      s.echo.on = true;
+      s.echo.amount = 0.6;
+      assert(echoRunIn(s) === 13, `0.6: ${echoRunIn(s)}`);
+      s.echo.amount = 0.9;
+      assert(echoRunIn(s) === 60, `0.9: ${echoRunIn(s)}`);
+      s.echo.amount = 0.97;
+      assert(echoRunIn(s) === 60 && echoRunIn(s, Infinity) === 205, `0.97: ${echoRunIn(s, Infinity)}`);
+      assert(DEFAULTS.echo.on === false && DEFAULTS.diff.on === false && DEFAULTS.rgbSplit.on === false, 'off by default');
+    },
+  },
+  {
+    name: 'Echo (both GPU paths): off = the same pixels; a seek = playing in order (to 1 of 255); the export plays in order (steps, no run-ins)',
+    timeout: 240000,
+    async fn() {
+      if (!ok()) return;
+      for (const q of ['', '?gpu=main']) {
+        await withVideo('color.mp4', async (page) => {
+          const r = await page.evaluate(async () => {
+            const N = window.neofx;
+            await window.__set({ mode: 'timemap' });
+            await N.player.seek(40);
+            const off = await window.__px();
+            await window.__set({ 'echo.on': true, 'echo.amount': 0.8, 'echo.zoom': 1.03, 'echo.rotate': 2 });
+            for (let t = 0; t <= 50; t++) await N.player.seek(t);
+            const inOrder = await window.__px();
+            await N.player.seek(3);
+            await N.player.seek(50);
+            const seek = await window.__px();
+            await N.player.seek(40);
+            const on40 = await window.__px();
+            await window.__set({ 'echo.on': false });
+            await N.player.seek(40);
+            const back = await window.__px();
+            await window.__set({ 'echo.on': true });
+            const s0 = await N.gpu.call({ cmd: 'postStats' });
+            const ex = await N.exportVideo({ width: 320, height: 180, quality: 'low', keyint: 2, range: [0, 29], audio: false, hardware: 'hardware', name: 'e.mp4' });
+            const s1 = await N.gpu.call({ cmd: 'postStats' });
+            return { seek: window.__maxDiff(inOrder, seek), changed: window.__maxDiff(off, on40) > 20, back: window.__maxDiff(off, back), frames: ex.frames, steps: s1.steps - s0.steps, runIns: s1.runIns - s0.runIns };
+          });
+          assert(r.changed, 'Echo changes the picture');
+          assert(r.back === 0, `Echo off: the same pixels (${r.back})`);
+          assert(r.seek <= 1, `a seek = playing in order: ${r.seek}`);
+          assert(r.frames === 30 && r.steps >= 29 && r.runIns <= 1, `the export: ${JSON.stringify(r)}`);
+        }, q);
+      }
+    },
+  },
+  {
+    name: 'Difference: Max delay 0 = flat grey (Grey) or black (Glow); a moving video shows its motion',
+    timeout: 120000,
+    async fn() {
+      if (!ok()) return;
+      await withVideo('color.mp4', async (page) => {
+        const r = await page.evaluate(async () => {
+          const N = window.neofx;
+          const share = (px, f) => { let n = 0; for (let i = 0; i < px.length; i += 4) if (f(px[i], px[i + 1], px[i + 2])) n++; return n / (px.length / 4); };
+          await window.__set({ mode: 'timemap', 'timemap.maxDelay': 0, 'diff.on': true });
+          await N.player.seek(30);
+          const grey = share(await window.__px(), (r, g, b) => Math.abs(r - 128) <= 1 && Math.abs(g - 128) <= 1 && Math.abs(b - 128) <= 1);
+          await window.__set({ 'diff.style': 'glow' });
+          await N.player.seek(31);
+          const black = share(await window.__px(), (r, g, b) => r + g + b <= 3);
+          await window.__set({ 'timemap.maxDelay': 20 });
+          await N.player.seek(40);
+          const moving = share(await window.__px(), (r, g, b) => r + g + b > 30);
+          return { grey, black, moving };
+        });
+        assert(r.grey > 0.99, `flat grey: ${r.grey}`);
+        assert(r.black > 0.99, `black: ${r.black}`);
+        assert(r.moving > 0.05, `motion shows: ${r.moving}`);
+      });
+    },
+  },
+  {
+    name: 'RGB time split (Time Map, Slit Scan): spread 0 = off; a spread changes red and blue, not green',
+    timeout: 180000,
+    async fn() {
+      if (!ok()) return;
+      await withVideo('color.mp4', async (page) => {
+        const r = await page.evaluate(async () => {
+          const N = window.neofx, out = {};
+          for (const mode of ['timemap', 'slitscan']) {
+            await window.__set({ mode, 'rgbSplit.on': false });
+            if (mode === 'slitscan') await new Promise((res) => { const k = () => (N.analysis && !N.analysis.running ? res() : setTimeout(k, 100)); setTimeout(k, 300); });
+            await N.player.seek(60);
+            const off = await window.__px();
+            await window.__set({ 'rgbSplit.on': true, 'rgbSplit.spread': 0 });
+            await N.player.seek(60);
+            const zero = await window.__px();
+            await window.__set({ 'rgbSplit.spread': 12 });
+            await N.player.seek(60);
+            const on = await window.__px();
+            await window.__set({ 'rgbSplit.mode': 'scale', 'rgbSplit.scale': 0.4 });
+            await N.player.seek(60);
+            const sc = await window.__px();
+            await window.__set({ 'rgbSplit.mode': 'add' });
+            out[mode] = { zero: window.__maxDiff(off, zero), r: window.__chan(off, on, 0), g: window.__chan(off, on, 1), b: window.__chan(off, on, 2), scaleG: window.__chan(off, sc, 1), scaleR: window.__chan(off, sc, 0) };
+          }
+          return out;
+        });
+        for (const [m, x] of Object.entries(r)) {
+          assert(x.zero === 0, `${m}: spread 0 = off (${x.zero})`);
+          assert(x.r > 100 && x.b > 100 && x.g === 0, `${m}: red and blue change, green not ${JSON.stringify(x)}`);
+          assert(x.scaleR > 100 && x.scaleG === 0, `${m}: Scale ${JSON.stringify(x)}`);
+        }
+      });
+    },
+  },
+  {
+    name: 'the FX tab: Mosh, Echo, Difference, RGB split; a switch shows its controls; RGB split is off with Mosh',
+    timeout: 120000,
+    async fn() {
+      if (!ok()) return;
+      await withVideo('color.mp4', async (page) => {
+        await page.evaluate(() => window.neofx.change('mode', 'timemap', true));
+        await page.click('.tabBar button[data-tab="fx"]');
+        const vis = await page.evaluate(() => [...document.querySelectorAll('#inspector details')].filter((d) => d.offsetParent !== null).map((d) => d.dataset.name));
+        assert(vis.join() === 'mosh,echo,diff,rgb', `the FX tab: ${vis}`);
+        await page.click('[data-key="echo.on"] button[data-value="true"]');
+        await page.waitForSelector('[data-key="echo.amount"]');
+        await page.evaluate(() => window.neofx.change('timemap.mosh', true));
+        const note = await page.textContent('details[data-name="rgb"]');
+        assert(/off while Mosh is on/.test(note), note);
+      });
+    },
+  },
+];
