@@ -13,7 +13,7 @@ The app uses only browser APIs (WebCodecs, WebGL2, Web Audio, Workers, WebAssemb
 
 ## How to use
 
-1. Open `dist/neofx-v0.1.0.html` (or `index.html` on GitHub Pages) in desktop Chrome or Chrome on Android. The start screen is a moving field of characters with a **+** in the middle.
+1. Open `dist/neofx-v0.1.0.min.html` (or `index.html` on GitHub Pages, the same file; `dist/neofx-v0.1.0.html` is the readable build of the same app) in desktop Chrome or Chrome on Android. The start screen is a moving field of characters with a **+** in the middle.
 2. Touch **+** (later: **OPEN**, at the bottom). A sheet offers **Files** (a video, an audio file or a picture; several at once), **Photos** (on a phone or tablet) and **Camera** (where the browser has one). You can also drop files anywhere on the page. A large file can take some seconds: the preview shows "Opening …" until it is ready.
 3. The first file of a page opens in **ASCII**. Change the mode with the **‹ ›** arrows beside the mode name, a swipe on the mode selector, **[** and **]**, or Shift + the scroll wheel. Time Map and Slit Scan need a video (a short message says so).
 4. The page is one sheet: the transport is on top, the preview below it is the full width of the window (its height follows the shape of the video), and the settings of the mode are below them (scroll down). The panel is as tall as its controls (it does not scroll by itself: the page does), and its tabs are at its end (two rows on a narrow window): **ASCII**: Presets · Style · Grid · Image (with a video) · Glyph · Colour · FX; **Time Map**: Presets · Map · Time · Mosh · Mix · Look; **Slit Scan**: Presets · Line · Time · Shape · Mosh · Mix. The **Preview** resolution is in the last tab. Settings that do not apply are hidden. Double-click (double-tap) a label to reset a setting. On a touch screen, a long press on a slider and then a drag moves the value in fine steps (×0.1).
@@ -209,7 +209,11 @@ The container row is a floor, not a target: it has no GPU, so every shader and t
 
 ## Development
 
-Requires Node.js 20 or later. The tests also use FFmpeg/ffprobe (with libx264) and Playwright with Chromium; the tests that need them are skipped when they are not installed.
+Requires Node.js 20 or later. The build minifies with terser (a development dependency: run `npm install` once). The tests also use FFmpeg/ffprobe (with libx264) and Playwright with Chromium; the tests that need them are skipped when they are not installed.
+
+```bash
+npm install
+```
 
 ```bash
 node tools/build.mjs
@@ -224,12 +228,16 @@ node tests/run.mjs playback
 ```
 
 ```bash
+NEOFX_PAGE=full node tests/run.mjs
+```
+
+```bash
 node tools/make-fixtures.mjs
 ```
 
-The last command writes the test videos (plan §13.1) to `samples/`. The tests make their own copy in `tests/out/fixtures/`. The frame-number video shows its frame number + 1 as a 16-bit block code (0 = black); `readCode` in `tools/make-fixtures.mjs` reads it back.
+The browser tests open the minified page; with `NEOFX_PAGE=full` they open the readable one. `node tools/make-fixtures.mjs` writes the test videos (plan §13.1) to `samples/`. The tests make their own copy in `tests/out/fixtures/`. The frame-number video shows its frame number + 1 as a 16-bit block code (0 = black); `readCode` in `tools/make-fixtures.mjs` reads it back.
 
-`tools/build.mjs` inlines all sources into `dist/neofx-v<version>.html` and copies it to `index.html`. Template markers: `<!--@css:path-->`, `<!--@js:path-->`, `<!--@modules:a,b-->`, `"@WORKER:a,b"`, `"@GLSL:path"`, `@VERSION@`.
+`tools/build.mjs` inlines all sources into two files: `dist/neofx-v<version>.html` (readable, with the comments) and `dist/neofx-v<version>.min.html` (minified with terser; the CSS, HTML and shaders without comments), and copies the minified one to `index.html`. Each module is in the page once: a table of functions, which the page calls for its own modules, and from whose source text each worker is made when the page starts (the codec and the GPU engine are used by the page and by workers). The codec's WebAssembly is stored compressed (deflate-raw) and inflated before it is compiled. Template markers: `<!--@css:path-->`, `<!--@js:path-->`, `<!--@modules:a,b-->`, `"@WORKER:a,b"`, `"@GLSL:path"`, `@VERSION@`.
 
 | Folder | Content |
 |---|---|

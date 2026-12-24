@@ -12,6 +12,7 @@ import { grayPng } from './lib/png.mjs';
 import { makeFixtures } from '../tools/make-fixtures.mjs';
 import { FIX_DIR } from './fixtures.test.mjs';
 import { launch, open } from './playback.test.mjs';
+import { TEST_PAGE } from '../tools/build.mjs';
 import { History } from '../src/app/history.js';
 import { rng, randomizeSection, RANDOM_SECTIONS } from '../src/app/random.js';
 import { PRESETS, PRESET_GROUPS, presetGroup, applyPreset, parsePresetFile, presetFile, merge } from '../src/app/presets.js';
@@ -823,7 +824,7 @@ export const tests = [
         const page = await browser.newPage({ viewport: DESKTOP });
         const errors = [];
         page.on('pageerror', (e) => errors.push(String(e)));
-        await page.goto(pathToFileURL(path.join(process.cwd(), 'dist', 'neofx-v0.1.0.html')).href);
+        await page.goto(pathToFileURL(path.join(process.cwd(), 'dist', TEST_PAGE)).href);
         await page.waitForFunction(() => window.neofx && window.neofx.player);
         await page.click('#addBtn');
         assert(await page.isVisible('#optCamera'), 'the Camera choice');

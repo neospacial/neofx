@@ -16,15 +16,25 @@ export function setWasmEnabled(on) {
 
 // The bytes of the module (base64 in the file set). Empty in a bundle without them (the app workers:
 // they get the compiled module from the page, see setKernelsModule).
+// The built app stores them compressed ("Z:" + base64 of deflate-raw, tools/build.mjs): only the
+// asynchronous path (compileKernels) can inflate them; the synchronous one then has none.
 function wasmBytes() {
-  return KERNELS_WASM ? Uint8Array.from(atob(KERNELS_WASM), (c) => c.charCodeAt(0)) : null;
+  if (!KERNELS_WASM || KERNELS_WASM.startsWith('Z:')) return null;
+  return Uint8Array.from(atob(KERNELS_WASM), (c) => c.charCodeAt(0));
+}
+async function wasmBytesAsync() {
+  if (!KERNELS_WASM || !KERNELS_WASM.startsWith('Z:')) return wasmBytes();
+  if (typeof DecompressionStream !== 'function') return null;
+  const z = Uint8Array.from(atob(KERNELS_WASM.slice(2)), (c) => c.charCodeAt(0));
+  const out = new Blob([z]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(out).arrayBuffer());
 }
 
 // The page compiles the module once, without blocking (D30), and gives it to each worker. Resolves the
 // module, or null (no WebAssembly SIMD: the codec uses the JavaScript functions).
 export async function compileKernels() {
   try {
-    const bin = wasmBytes();
+    const bin = await wasmBytesAsync();
     if (!bin || typeof WebAssembly !== 'object' || !WebAssembly.validate(bin)) return null;
     compiled = await WebAssembly.compile(bin);
   } catch {

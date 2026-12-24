@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { assert, hasFfmpeg, OUT_DIR } from './lib/util.mjs';
 import { makeFixtures, readCode } from '../tools/make-fixtures.mjs';
 import { FIX_DIR, groundTruth } from './fixtures.test.mjs';
-import { PAGES } from '../tools/build.mjs';
+import { TEST_PAGE } from '../tools/build.mjs';
 
 let chromium = null;
 try {
@@ -52,7 +52,7 @@ export async function launch(viewport = { width: 1280, height: 800 }, query = ''
   page.on('pageerror', (e) => errors.push(String(e)));
   // Errors, and WebGL misuse (the browser gives it as a warning: INVALID_OPERATION, ...).
   page.on('console', (m) => (m.type() === 'error' || (m.type() === 'warning' && /WebGL: INVALID|GL_INVALID/.test(m.text()))) && errors.push(m.text()));
-  await page.goto((base ? base + PAGES[0][1] : pathToFileURL(path.join(root, 'dist', PAGES[0][1])).href) + query);
+  await page.goto((base ? base + TEST_PAGE : pathToFileURL(path.join(root, 'dist', TEST_PAGE)).href) + query);
   await page.waitForFunction(() => window.neofx && window.neofx.player);
   // The first file of the page opens in ASCII mode; these tests keep the saved mode (Time Map).
   await page.evaluate(() => (window.neofx.keepMode = true));

@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { assert, hasFfmpeg, OUT_DIR, run } from './lib/util.mjs';
 import { launch } from './playback.test.mjs';
+import { TEST_PAGE } from '../tools/build.mjs';
 
 let chromium = null;
 try {
@@ -231,7 +232,7 @@ export const tests = [
         });
         const cdp = await page.context().newCDPSession(page);
         await cdp.send('Performance.enable');
-        await page.goto(new URL('../dist/neofx-v0.1.0.html', import.meta.url).href);
+        await page.goto(new URL(`../dist/${TEST_PAGE}`, import.meta.url).href);
         await page.waitForFunction(() => window.neofx && window.neofx.player);
         await page.evaluate(() => (window.neofx.keepMode = true));
         const snap = async () => {

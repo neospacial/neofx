@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assert, ffmpeg, hasFfmpeg } from './lib/util.mjs';
-import { bundle, PAGES } from '../tools/build.mjs';
+import { bundle, TEST_PAGE } from '../tools/build.mjs';
 
 let chromium = null;
 try {
@@ -27,7 +27,7 @@ async function withPage(fn, viewport = { width: 1280, height: 800 }) {
     page.on('pageerror', (e) => errors.push(String(e)));
     page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
     page.on('request', (r) => !r.url().startsWith('file:') && !r.url().startsWith('blob:') && !r.url().startsWith('data:') && requests.push(r.url()));
-    await page.goto(pathToFileURL(path.join(root, 'dist', PAGES[0][1])).href);
+    await page.goto(pathToFileURL(path.join(root, 'dist', TEST_PAGE)).href);
     await page.waitForFunction(() => window.neofx && window.neofx.platform);
     await fn(page);
     assert(!errors.length, `page errors: ${errors.join('; ')}`);
