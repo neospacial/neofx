@@ -226,7 +226,7 @@ body.noVideo #viewBar{display:none}
 #modeDots i.on{background:#f4f8fc;box-shadow:0 0 6px rgba(255,255,255,.6)}
 #modeDots i.off{opacity:.3}
 
-/* the controls of the tab: sections in columns, the tabs at the bottom (a tongue pointing down) */
+/* the tabs in one row at the top (under the mode switch), then the sections of the tab in columns */
 /* the sections of a tab: columns of 340–440 px, the rows centred (no empty space on the right) */
 #inspector{display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-start;gap:0 22px;
   padding:6px 16px 0;border-top:1px solid rgba(0,0,0,.5);box-shadow:inset 0 1px 0 rgba(255,255,255,.10)}
@@ -237,15 +237,11 @@ body.noVideo #viewBar{display:none}
   border-top:1px solid rgba(0,0,0,.45);box-shadow:inset 0 1px 0 rgba(255,255,255,.10);pointer-events:none}
 #inspector details > summary::-webkit-details-marker{display:none}
 #inspector details > summary .secTools{pointer-events:auto;margin-left:auto}
-.tabBar{flex:0 0 calc(100% + 32px);display:flex;flex-wrap:wrap;justify-content:center;gap:2px;
-  margin:14px -16px 0;padding:0 10px 8px;background:linear-gradient(180deg,#34383e,#2c2f34);
-  border-top:1px solid rgba(0,0,0,.5);box-shadow:0 -1px 0 rgba(255,255,255,.10),0 -8px 14px rgba(0,0,0,.35);border-radius:0 0 9px 9px}
-.tabBar button{min-width:0;border:0;cursor:pointer;font-size:9.5px;letter-spacing:.13em;font-weight:700;padding:8px 4px 9px;
-  min-height:38px;border-radius:0 0 6px 6px;color:#c2c8d0;background:rgba(0,0,0,.14);text-shadow:0 1px 1px rgba(0,0,0,.55);
-  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-shadow:none;text-transform:uppercase;flex:1 1 0}
-.tabBar button.on{color:#f4f8fc;background:linear-gradient(0deg,#282c32,#3a3f47);box-shadow:inset 0 -2px 4px rgba(0,0,0,.7),0 -1px 0 rgba(255,255,255,.12)}
-/* two rows on a narrow window: --n2 tabs a row; the shorter row centred */
-@media (max-width:719px){.tabBar button{flex:0 0 calc((100% - (var(--n2,3) - 1) * 2px) / var(--n2,3))}}
+.tabBar{order:-1;flex:0 0 100%;display:flex;flex-wrap:nowrap;justify-content:center;gap:3px;margin:0;padding:2px 0 7px}
+.tabBar button{flex:1 1 0;min-width:0;max-width:104px;border:0;cursor:pointer;font-size:8.5px;letter-spacing:.09em;font-weight:700;
+  padding:0 2px;min-height:26px;border-radius:5px;color:#c2c8d0;background:rgba(0,0,0,.18);text-shadow:0 1px 1px rgba(0,0,0,.55);
+  box-shadow:inset 0 1px 2px rgba(0,0,0,.45);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-transform:uppercase}
+.tabBar button.on{color:#f4f8fc;background:linear-gradient(180deg,#4a4f57,#33373d);box-shadow:0 1px 0 rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.16)}
 
 /* the bottom bar: the Preview resolution, OPEN, undo, redo, EXPORT */
 #bottomBar{display:flex;align-items:center;gap:12px;width:min(760px,calc(100% - 24px));margin:24px auto calc(28px + env(safe-area-inset-bottom))}
@@ -313,7 +309,11 @@ body.noVideo #viewBar{display:none}
 .setting.curve{grid-template-columns:1fr;gap:4px}
 .curveCanvas{width:100%;max-width:340px;aspect-ratio:220/120;background:#15171b;border-radius:6px;touch-action:none;cursor:crosshair;box-shadow:inset 0 1px 3px rgba(0,0,0,.8)}
 .curvePresets button{font-size:10px}
-.presetActions{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 8px}
+.presetActions{display:flex;flex-wrap:wrap;gap:6px;padding:10px 0 2px}
+/* the Presets section: Randomize and Reset first, then its heading (as a summary's) */
+#inspector details[data-name="presets"] > summary{display:none}
+.secHead{display:flex;align-items:center;height:30px;margin:9px 0 1px;font-size:9px;letter-spacing:.24em;font-weight:800;color:#f0f4f8;
+  text-transform:uppercase;text-shadow:0 1px 1px rgba(0,0,0,.6);border-top:1px solid rgba(0,0,0,.45);box-shadow:inset 0 1px 0 rgba(255,255,255,.10)}
 .presetGroup{font-size:9px;font-weight:800;letter-spacing:.2em;text-transform:uppercase;color:#f0f4f8;padding:8px 0 4px}
 .presetGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;padding:0 0 8px}
 .presetFiles{display:flex;gap:6px;padding:0 0 4px}
@@ -405,7 +405,8 @@ a.button{display:inline-flex;align-items:center;text-decoration:none}
 #muteBtn:disabled{opacity:.35}
 /* Touch screens and phones: 44 px targets. */
 @media (max-width:719px),(pointer:coarse){
-  #transport button,#viewBar button,.tabBar button,#bottomBar button,#modePrev,#modeNext{min-height:44px}
+  #transport button,#viewBar button,#bottomBar button,#modePrev,#modeNext{min-height:44px}
+  .tabBar button{min-height:34px}
   #muteBtn,#undoBtn,#redoBtn{min-width:44px}
 }
 /* Wide screens: the mute button sits just left of the timeline. */
@@ -10681,9 +10682,9 @@ class AsciiDraw {
   }
 
   // ASCII frame index into the target that bind() binds.
-  draw(index, bind) {
+  draw(index, bind, own = false) {
     const e = this.e, gl = e.gl;
-    this.load(e.settings.ascii);
+    if (!own) this.load(e.settings.ascii);
     if (this.still) this.mode.setPicture(this.still);
     else this.framePicture(index);
     const T = this.times;
@@ -10703,6 +10704,58 @@ class AsciiDraw {
       gl.disable(gl.BLEND);
     }
     this.stats.paints++;
+  }
+
+  // Thumbnails of ASCII looks (the Presets tab): each look (an ASCII settings object) drawn at the
+  // preview size on frame index (or the still), the middle w:h of it scaled down. RGBA rows, top first.
+  thumbs(looks, index, w, h) {
+    const e = this.e, gl = e.gl;
+    const W = e.canvas.width, H = e.canvas.height;
+    const mk = (tw, th) => {
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, tw, th);
+      const fb = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      return { tex, fb };
+    };
+    const big = mk(W, H), small = mk(w, h);
+    // The middle of the picture at the shape of the thumbnail.
+    let sw = W, sh = Math.round((W * h) / w);
+    if (sh > H) {
+      sh = H;
+      sw = Math.round((H * w) / h);
+    }
+    const sx = (W - sw) >> 1, sy = (H - sh) >> 1;
+    const out = [];
+    const px = new Uint8Array(w * h * 4);
+    try {
+      for (const a of looks) {
+        this.load(a);
+        this.draw(index, () => {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, big.fb);
+          gl.viewport(0, 0, W, H);
+        }, true);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, big.fb);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, small.fb);
+        gl.blitFramebuffer(sx, sy, sx + sw, sy + sh, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, small.fb);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        // (GL rows are bottom first)
+        const img = new Uint8ClampedArray(w * h * 4), row = w * 4;
+        for (let y = 0; y < h; y++) img.set(px.subarray((h - 1 - y) * row, (h - y) * row), y * row);
+        out.push(img);
+      }
+    } finally {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      for (const t of [big, small]) {
+        gl.deleteTexture(t.tex);
+        gl.deleteFramebuffer(t.fb);
+      }
+      this.stats.paints -= looks.length; // (not frames of the preview)
+    }
+    return out;
   }
 
   free() {
@@ -11008,6 +11061,8 @@ class Engine {
       return { cmd: 'mosh', ...this.mosh.status() };
     }
     if (m.cmd === 'thumbs') return { cmd: 'thumbs', images: this.mapgen.thumbs(m.maps, m.t, m.width, m.height) };
+    // Thumbnails of ASCII looks on the frame shown (the Presets tab of ASCII).
+    if (m.cmd === 'asciiThumbs') return { cmd: 'thumbs', images: this.asciiDraw().thumbs(m.looks, this.last.index, m.width, m.height) };
     return null;
   }
 
@@ -13538,12 +13593,14 @@ class Inspector {
     const bool = (parent, key, label) => add(parent, toggle({ key, label, value: getPath(S, key), onChange: on(key) }));
 
     // Presets (plan §12.5): Randomize all, Reset to defaults, the looks, Save and Load.
-    if (this.app.presetPanel && S.mode !== 'ascii') this.app.presetPanel(sec('presets', 'Presets', false));
+    // (ASCII too: neoascii's looks as cards with thumbnails, as the other modes)
+    if (this.app.presetPanel) this.app.presetPanel(sec('presets', 'Presets', false));
 
     // ASCII (plan neofx-plan-ui-rework.md §4.4): neoascii's tabs.
     if (S.mode === 'ascii' && this.app.asciiTabs) {
       const tabs = this.app.asciiTabs();
       for (const tb of tabs) {
+        if (tb.id === 'presets' && this.app.presetPanel) continue; // (the Presets section above)
         const d = sec(`a_${tb.id}`, tb.name.charAt(0) + tb.name.slice(1).toLowerCase());
         const body = el('div', 'asciiBody');
         body.dataset.tabid = tb.id;
@@ -13721,10 +13778,8 @@ class Inspector {
       b.addEventListener('click', () => this.setTab(id));
       tabs.append(b);
     }
-    this.root.append(tabs);
-    // Two rows on a narrow window: as even as they can be (4 + 3 for 7).
-    this.root.style.setProperty('--n', String(list.length));
-    this.root.style.setProperty('--n2', String(Math.ceil(list.length / 2)));
+    // One row at the top of the panel, just under the mode switch.
+    this.root.prepend(tabs);
     // (A tab that this mode does not have: the second tab, the first after Presets.)
     this.setTab(list.some(([id]) => id === this.tab) ? this.tab : list[Math.min(1, list.length - 1)][0]);
   }
@@ -14781,10 +14836,12 @@ const mt = (type, params, time, refresh, more = {}) => m1(type, params, { ...tim
 const ms = (slit, refresh, more = {}) => m2({ time: true, ...slit, mosh: true }, merge({ mosh: { refresh } }, more));
 const tint = (colors, amount = 1) => ({ look: { tint: true, tintColors: colors, tintAmount: amount } });
 
-// The group of a preset in the gallery.
+// The gallery shows the presets of the mode in use (each preset is of one mode: p.s.mode), in groups:
+// the looks, Mosh, FX.
 const fxOn = (s) => !!((s.echo && s.echo.on) || (s.smear && s.smear.on) || (s.diff && s.diff.on) || (s.rgbSplit && s.rgbSplit.on) || (s.sound && s.sound.links && s.sound.links.length));
-const presetGroup = (p) => (p.s.timemap && p.s.timemap.mosh) || (p.s.slitscan && p.s.slitscan.mosh) ? 'mosh' : fxOn(p.s) ? 'fx' : p.s.mode;
-const PRESET_GROUPS = [['timemap', 'Time Map'], ['slitscan', 'Slit Scan'], ['mosh', 'Mosh'], ['fx', 'FX']];
+const presetGroup = (p) => (p.s.timemap && p.s.timemap.mosh) || (p.s.slitscan && p.s.slitscan.mosh) ? 'mosh' : fxOn(p.s) ? 'fx' : 'looks';
+const PRESET_GROUPS = [['looks', 'Looks'], ['mosh', 'Mosh'], ['fx', 'FX']];
+const modePresets = (mode) => PRESETS.filter((p) => p.s.mode === mode);
 // The sub-modes (FX tab).
 const echo = (o) => ({ echo: { on: true, ...o } });
 const fx = (...parts) => parts.reduce((a, b) => merge(a, b), {});
@@ -14911,7 +14968,7 @@ function dataUrlBlob(url) {
   return new Blob([u], { type: m[1] });
 }
 
-return { merge, presetGroup, PRESET_GROUPS, PRESETS, applyPreset, presetFile, parsePresetFile, dataUrlBlob };
+return { merge, presetGroup, PRESET_GROUPS, modePresets, PRESETS, applyPreset, presetFile, parsePresetFile, dataUrlBlob };
 },
 // ---- app/ui/layout.js
 "app/ui/layout.js": () => {
@@ -18294,6 +18351,7 @@ function resetSettings() {
   history.record(JSON.stringify(settings), 'reset');
   history.cut();
   const s = clone(DEFAULTS);
+  s.mode = settings.mode; // (the mode stays)
   s.view = settings.view;
   s.splitPos = settings.splitPos;
   s.map.image = clone(settings.map.image);
@@ -18321,42 +18379,57 @@ function presetPanel(sec) {
   };
   const acts = document.createElement('div');
   acts.className = 'presetActions randomBar';
-  const rand = btn('Randomize all', 'primary', () => randomize());
+  const isAscii = settings.mode === 'ascii';
+  const rand = btn('Randomize all', 'primary', () => (isAscii ? asciiApp.random() : randomize()));
   rand.id = 'randomizeBtn';
   rand.title = 'A new look for the sections that are not locked';
   const reset = btn('Reset to defaults', '', () => resetSettings());
   reset.id = 'resetBtn';
   const seed = Object.assign(document.createElement('span'), { className: 'seed', textContent: lastSeed ? `Look #${lastSeed}` : '' });
+  // Randomize and Reset above the heading of the section (its summary is hidden: the heading follows).
+  const title = Object.assign(document.createElement('div'), { className: 'secHead', textContent: 'Presets' });
   acts.append(rand, reset, seed);
   presetCanvases.clear();
-  // One group for each mode, the group of the mode in use first.
-  const cur = moshOn() ? 'mosh' : settings.mode;
-  const groups = [...PRESET_GROUPS].sort((a, b) => (b[0] === cur) - (a[0] === cur));
   const grids = [];
-  for (const [mode, title] of groups) {
-    const list = PRESETS.filter((p) => presetGroup(p) === mode);
-    if (!list.length) continue;
-    const head = Object.assign(document.createElement('div'), { className: 'presetGroup', textContent: `${title} · ${list.length}` });
-    head.dataset.group = mode;
-    const grid = document.createElement('div');
-    grid.className = 'presetGrid';
-    grid.dataset.group = mode;
-    for (const p of list) addCard(grid, p);
-    grids.push(head, grid);
+  const grid = (group) => {
+    const g = document.createElement('div');
+    g.className = 'presetGrid';
+    g.dataset.group = group;
+    grids.push(g);
+    return g;
+  };
+  if (isAscii) {
+    // ASCII: neoascii's looks, as cards with a thumbnail of the look on the frame shown.
+    const g = grid('ascii');
+    for (const [name, vals] of Shared.LOOKS) addCard(g, `ascii:${name}`, name.charAt(0) + name.slice(1).toLowerCase(), () => asciiApp.look(vals), asciiThumbs);
+  } else {
+    // The presets of the mode in use: the presets, then the Mosh and FX ones (with a heading).
+    const mine = modePresets(settings.mode);
+    for (const [group, name] of PRESET_GROUPS) {
+      const list = mine.filter((p) => presetGroup(p) === group);
+      if (!list.length) continue;
+      if (group !== 'looks') {
+        const head = Object.assign(document.createElement('div'), { className: 'presetGroup', textContent: `${name} · ${list.length}` });
+        head.dataset.group = group;
+        grids.push(head);
+      }
+      const g = grid(group);
+      for (const p of list) addCard(g, p.id, p.name, () => pickPreset(p), presetThumbs);
+    }
   }
-  function addCard(grid, p) {
+  function addCard(g, id, name, pick, thumbs) {
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'presetCard';
-    card.dataset.preset = p.id;
+    card.dataset.preset = id;
     const c = document.createElement('canvas');
     c.width = 160;
     c.height = 90;
-    card.append(c, Object.assign(document.createElement('span'), { textContent: p.name }));
-    card.addEventListener('click', () => pickPreset(p));
-    grid.append(card);
-    presetCanvases.set(p.id, c);
-    if (presetThumbs.has(p.id)) c.getContext('2d').putImageData(presetThumbs.get(p.id), 0, 0);
+    card.append(c, Object.assign(document.createElement('span'), { textContent: name }));
+    card.addEventListener('click', pick);
+    g.append(card);
+    presetCanvases.set(id, c);
+    if (thumbs.has(id)) c.getContext('2d').putImageData(thumbs.get(id), 0, 0);
   }
   const files = document.createElement('div');
   files.className = 'presetFiles';
@@ -18371,17 +18444,66 @@ function presetPanel(sec) {
   const bench = btn('Performance test…', '', openBench);
   bench.dataset.act = 'bench';
   files.append(bench);
-  sec.append(acts, ...grids, files);
+  sec.append(acts, title, ...grids, files);
   // The thumbnails are made when the Presets tab shows (inspector.onTab): the GPU work of 57 cards
   // competed with the playback when it ran at each build of the inspector.
 }
 
 // The missing thumbnails, one after the other (the GPU makes the map pictures).
+// The thumbnails of ASCII's looks: drawn by the engine on the frame shown (made again for another
+// frame, another file or another look of the other settings: the key).
+const asciiThumbs = new Map();
+let asciiThumbKey = '', asciiQueue = null;
+function makeAsciiThumbs() {
+  if (asciiQueue) return asciiQueue;
+  asciiQueue = (async () => {
+    for (;;) {
+      if (settings.mode !== 'ascii' || !gpu || !player || !player.info) return;
+      const key = `${player.current}|${JSON.stringify(settings.ascii)}|${settings.ascii && player.info.width}x${player.info.height}|${currentFile ? currentFile.name : stillSrc ? 'still' : 'clock'}`;
+      if (key !== asciiThumbKey) {
+        asciiThumbs.clear();
+        asciiThumbKey = key;
+      }
+      const todo = Shared.LOOKS.filter(([name]) => !asciiThumbs.has(`ascii:${name}`)).slice(0, 4);
+      if (!todo.length) return;
+      // Not while the video plays (or a seek or an export runs): the preview comes first.
+      while (player.playing || player.busy || exporter) await sleep(250);
+      // The settings of each look (from the settings in use, as a click on it gives).
+      const looks = todo.map(([, vals]) => {
+        ascii.load(settings.ascii);
+        Shared.applyLook(vals);
+        ascii.merge();
+        return ascii.state();
+      });
+      ascii.load(settings.ascii);
+      let r;
+      try {
+        r = await gpu.call({ cmd: 'asciiThumbs', looks, width: 160, height: 90 });
+      } catch {
+        return;
+      }
+      if (key !== asciiThumbKey) continue; // (the frame changed meanwhile: again)
+      todo.forEach(([name], i) => {
+        const img = new ImageData(r.images[i], 160, 90);
+        asciiThumbs.set(`ascii:${name}`, img);
+        const c = presetCanvases.get(`ascii:${name}`);
+        if (c) c.getContext('2d').putImageData(img, 0, 0);
+      });
+    }
+  })().finally(() => (asciiQueue = null));
+  return asciiQueue;
+}
+
 function makePresetThumbs() {
+  if (settings.mode === 'ascii') return makeAsciiThumbs();
   if (presetQueue) return presetQueue;
   presetQueue = (async () => {
-    for (const p of PRESETS) {
-      if (presetThumbs.has(p.id)) continue;
+    // The presets of the mode in use (the gallery shows only those); another mode's when it shows.
+    const tried = new Set();
+    for (;;) {
+      const p = modePresets(settings.mode).find((x) => !presetThumbs.has(x.id) && !tried.has(x.id));
+      if (!p) break;
+      tried.add(p.id);
       // Not while the video plays (or a seek or an export runs): the preview comes first.
       while (player && (player.playing || player.busy || exporter)) await sleep(250);
       const img = await presetThumb(p);
@@ -18842,7 +18964,7 @@ async function start() {
     presetPanel,
     asciiTabs: () => asciiTabs(ascii),
     asciiRender: (body, items) => renderItems(body, items, ascii, asciiApp),
-  });  inspector.onTab = (id) => id === 'presets' && settings.mode !== 'ascii' && makePresetThumbs();
+  });  inspector.onTab = (id) => id === 'presets' && makePresetThumbs();
 
   const saved = loadLocal();
   if (saved) {
@@ -20556,7 +20678,7 @@ return {  };
 const __W = (list) => list.map(([f, names]) => `const { ${names} } = (${__M[f]})();\n`).join("\n");
 const { Idle } = __M["app/ui/idle.js"]();
 const { early } = __M["app/boot.js"]();
-const __REST = "const { demuxMp4, turnedCrop } = __M[\"io/demux.js\"]();\nconst { avcC, DataPacker, muxMp4, readPackets } = __M[\"io/mp4.js\"]();\nconst { h264Level, codecCandidates, QUALITY, bitrateFor, exportSizes, exportName, chunkSamples, FrameMatcher, checkSamples } = __M[\"io/encoder-config.js\"]();\nconst { MAPS, MAP_INDEX, defaultParams, paramArray, isDynamic, videoMapFrame } = __M[\"maps/builtin.js\"]();\nconst { CURVE_PRESETS, monotoneCurve, curveTable } = __M[\"maps/curve.js\"]();\nconst { RATE_TYPES, MAX_HISTORY, rateAt, distanceTable, ageAt, lineGeometry, historyRows } = __M[\"modes/slit.js\"]();\nconst { MAX_STORE_LAYERS, BUDGET_DESKTOP, BUDGET_ANDROID, BUDGET_IOS, workingSize, frameBytes, isIOS, defaultBudget, layerCount, bufferText } = __M[\"gpu/store.js\"]();\nconst { createContext, program, texParams, drawQuad } = __M[\"gpu/gl.js\"]();\nconst { BLEND_MODES, BLEND_INDEX, DECAYS, DECAY_INDEX, hexRgb, splitUniforms } = __M[\"gpu/blend.js\"]();\nconst { MapGen } = __M[\"gpu/mapgen.js\"]();\nconst { Slit } = __M[\"gpu/slit.js\"]();\nconst { BitWriter, extractBits, BitReader, ueBits, seBits, rbspToEbsp, ebspToRbsp } = __M[\"mosh/codec/bitio.js\"]();\nconst { ZIGZAG4x4, CBP_INTER_FROM_CODE, CBP_INTER_TO_CODE, CHROMA_QP, POS_CLASS, QUANT_MF, DEQUANT_V, COEFF_TOKEN_LEN, COEFF_TOKEN_BITS, CHROMA_DC_COEFF_TOKEN_LEN, CHROMA_DC_COEFF_TOKEN_BITS, TOTAL_ZEROS_LEN, TOTAL_ZEROS_BITS, CHROMA_DC_TOTAL_ZEROS_LEN, CHROMA_DC_TOTAL_ZEROS_BITS, RUN_BEFORE_LEN, RUN_BEFORE_BITS, makeVlcDecoder, COEFF_TOKEN_DEC, CHROMA_DC_COEFF_TOKEN_DEC, TOTAL_ZEROS_DEC, CHROMA_DC_TOTAL_ZEROS_DEC, RUN_BEFORE_DEC } = __M[\"mosh/codec/tables.js\"]();\nconst { forward4x4, quant4x4, dequant4x4, idct4x4Add, hadamard2x2, quantChromaDC, dequantChromaDC, MbResidual, reconInterMB } = __M[\"mosh/codec/transform.js\"]();\nconst { LUMA_PAD, CHROMA_PAD, makeRef, allocRef, buildRef, buildHalf, predLuma, sadLuma, predChroma } = __M[\"mosh/codec/inter.js\"]();\nconst { MB_SKIP, MB_INTER, MB_PCM, MB_INTRA, makeMbInfo, allocMbInfo, mvPred16x16, mvSkip, lumaNC, chromaNC } = __M[\"mosh/codec/mvpred.js\"]();\nconst { writeResidualBlock, readResidualBlock } = __M[\"mosh/codec/cavlc.js\"]();\nconst { I16_V, I16_H, I16_DC, I16_PLANE, IC_DC, IC_H, IC_V, IC_PLANE, predIntra16, predIntraChroma, dequantLumaDC, IntraResidual, reconIntra16, intraResidual, sadBlock, dcScan, acScan } = __M[\"mosh/codec/intra.js\"]();\nconst { NAL_SLICE, NAL_IDR, NAL_SPS, NAL_PPS, chooseLevel, align16, streamParams, spsNal, ppsNal, writeSliceHeader, headerForFrame, sliceHeaderBits, sliceNal, frameSelector, keptFrames, annexB, splitAnnexB, parseNal } = __M[\"mosh/codec/headers.js\"]();\nconst { rgbaToYuv420, padPlane, yuv420ToRgba } = __M[\"mosh/codec/color.js\"]();\nconst { KERNELS_WASM } = __M[\"mosh/codec/wasm-bytes.js\"]();\nconst { setWasmEnabled, compileKernels, setKernelsModule, Kernels } = __M[\"mosh/codec/wasm.js\"]();\nconst { Decoder, cropPicture } = __M[\"mosh/codec/decoder.js\"]();\nconst { REC_SKIP, REC_INTER, REC_PCM, parsePacket, recordBuffers, compose } = __M[\"mosh/splice.js\"]();\nconst { PREROLL, CP_EVERY, MoshFx } = __M[\"gpu/moshfx.js\"]();\nconst { ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, motionField, Post } = __M[\"gpu/post.js\"]();\nconst { SOUND_SOURCES, SOUND_LINKS, soundTargets, soundMax, Sound } = __M[\"gpu/sound.js\"]();\nconst { Core, Grid, Ink, Atlas, GLPaint, Compose, Path, World, Styles, Styles2, Asciify, Combos, Shared, CHARSETS, PALETTES, FONTS, MODES, EMOJI_SETS, INKS, DITHERS, SPREAD_AXES, INK_MODES, BG_MODES, SPLIT_MODES, FITS } = __M[\"ascii/neoascii.js\"]();\nconst { ORDER, GROUPS, ALL_STYLES, needs, stubTable, buildPeaks, monoOf, analyse, AsciiMode } = __M[\"ascii/ascii.js\"]();\nconst { AsciiDraw } = __M[\"gpu/asciifx.js\"]();\nconst { Engine } = __M[\"gpu/engine.js\"]();\nconst { PreviewAudio } = __M[\"app/audio.js\"]();\nconst { MOSH_SIZES, MOSH_LOOK, MOSH_DEFAULTS, moshSize, lookOf } = __M[\"mosh/look.js\"]();\nconst { DEFAULTS, clone, migrateSettings, getPath, setPath, fixSteps } = __M[\"app/settings.js\"]();\nconst { checkPlatform, gpuNotes } = __M[\"app/platform.js\"]();\nconst { makeWorker, Player } = __M[\"app/player.js\"]();\nconst { loadImageMap, videoMapSize, loadVideoMap } = __M[\"maps/mapsource.js\"]();\nconst { GpuClient } = __M[\"app/gpu-client.js\"]();\nconst { WORKING_SIZES, Preview } = __M[\"app/preview.js\"]();\nconst { formatTime, Timeline } = __M[\"app/ui/timeline.js\"]();\nconst { slider, segmented, toggle, section, select, colors } = __M[\"app/ui/widgets.js\"]();\nconst { curveEditor } = __M[\"app/ui/curve.js\"]();\nconst { rng, RANDOM_SECTIONS, randomizeSection } = __M[\"app/random.js\"]();\nconst { THUMB_W, THUMB_H, Inspector } = __M[\"app/ui/inspector.js\"]();\nconst { Analysis } = __M[\"app/analysis.js\"]();\nconst { LineHandles } = __M[\"app/ui/handles.js\"]();\nconst { probeEncoder, cleanExportStorage, saveParts, Exporter } = __M[\"app/export.js\"]();\nconst { ExportDialog } = __M[\"app/ui/exportdialog.js\"]();\nconst { History } = __M[\"app/history.js\"]();\nconst { merge, presetGroup, PRESET_GROUPS, PRESETS, applyPreset, presetFile, parsePresetFile, dataUrlBlob } = __M[\"app/presets.js\"]();\nconst { initLayout } = __M[\"app/ui/layout.js\"]();\nconst { ZOOM_MIN, ZOOM_MAX, zoomOf, sliderOf, initZoom } = __M[\"app/ui/zoom.js\"]();\nconst { SHELL_MODES, isTouchDevice, initShell } = __M[\"app/ui/shell.js\"]();\nconst { Camera } = __M[\"app/camera.js\"]();\nconst { runBench } = __M[\"app/bench.js\"]();\nconst { MoshPass } = __M[\"app/moshpass.js\"]();\nconst { asciiTabs, renderItems } = __M[\"ascii/controls.js\"]();\nconst { decodeTrackMono, decodeTrackBuffer, FrameSamples } = __M[\"ascii/source.js\"]();\nconst { AacCodec } = __M[\"audio/aac.js\"]();\nconst { kindOf, loadAudio, mixMono, loadStill, esdsBox, exportAudio } = __M[\"app/sources.js\"]();\nconst {  } = __M[\"app/main.js\"]();";
+const __REST = "const { demuxMp4, turnedCrop } = __M[\"io/demux.js\"]();\nconst { avcC, DataPacker, muxMp4, readPackets } = __M[\"io/mp4.js\"]();\nconst { h264Level, codecCandidates, QUALITY, bitrateFor, exportSizes, exportName, chunkSamples, FrameMatcher, checkSamples } = __M[\"io/encoder-config.js\"]();\nconst { MAPS, MAP_INDEX, defaultParams, paramArray, isDynamic, videoMapFrame } = __M[\"maps/builtin.js\"]();\nconst { CURVE_PRESETS, monotoneCurve, curveTable } = __M[\"maps/curve.js\"]();\nconst { RATE_TYPES, MAX_HISTORY, rateAt, distanceTable, ageAt, lineGeometry, historyRows } = __M[\"modes/slit.js\"]();\nconst { MAX_STORE_LAYERS, BUDGET_DESKTOP, BUDGET_ANDROID, BUDGET_IOS, workingSize, frameBytes, isIOS, defaultBudget, layerCount, bufferText } = __M[\"gpu/store.js\"]();\nconst { createContext, program, texParams, drawQuad } = __M[\"gpu/gl.js\"]();\nconst { BLEND_MODES, BLEND_INDEX, DECAYS, DECAY_INDEX, hexRgb, splitUniforms } = __M[\"gpu/blend.js\"]();\nconst { MapGen } = __M[\"gpu/mapgen.js\"]();\nconst { Slit } = __M[\"gpu/slit.js\"]();\nconst { BitWriter, extractBits, BitReader, ueBits, seBits, rbspToEbsp, ebspToRbsp } = __M[\"mosh/codec/bitio.js\"]();\nconst { ZIGZAG4x4, CBP_INTER_FROM_CODE, CBP_INTER_TO_CODE, CHROMA_QP, POS_CLASS, QUANT_MF, DEQUANT_V, COEFF_TOKEN_LEN, COEFF_TOKEN_BITS, CHROMA_DC_COEFF_TOKEN_LEN, CHROMA_DC_COEFF_TOKEN_BITS, TOTAL_ZEROS_LEN, TOTAL_ZEROS_BITS, CHROMA_DC_TOTAL_ZEROS_LEN, CHROMA_DC_TOTAL_ZEROS_BITS, RUN_BEFORE_LEN, RUN_BEFORE_BITS, makeVlcDecoder, COEFF_TOKEN_DEC, CHROMA_DC_COEFF_TOKEN_DEC, TOTAL_ZEROS_DEC, CHROMA_DC_TOTAL_ZEROS_DEC, RUN_BEFORE_DEC } = __M[\"mosh/codec/tables.js\"]();\nconst { forward4x4, quant4x4, dequant4x4, idct4x4Add, hadamard2x2, quantChromaDC, dequantChromaDC, MbResidual, reconInterMB } = __M[\"mosh/codec/transform.js\"]();\nconst { LUMA_PAD, CHROMA_PAD, makeRef, allocRef, buildRef, buildHalf, predLuma, sadLuma, predChroma } = __M[\"mosh/codec/inter.js\"]();\nconst { MB_SKIP, MB_INTER, MB_PCM, MB_INTRA, makeMbInfo, allocMbInfo, mvPred16x16, mvSkip, lumaNC, chromaNC } = __M[\"mosh/codec/mvpred.js\"]();\nconst { writeResidualBlock, readResidualBlock } = __M[\"mosh/codec/cavlc.js\"]();\nconst { I16_V, I16_H, I16_DC, I16_PLANE, IC_DC, IC_H, IC_V, IC_PLANE, predIntra16, predIntraChroma, dequantLumaDC, IntraResidual, reconIntra16, intraResidual, sadBlock, dcScan, acScan } = __M[\"mosh/codec/intra.js\"]();\nconst { NAL_SLICE, NAL_IDR, NAL_SPS, NAL_PPS, chooseLevel, align16, streamParams, spsNal, ppsNal, writeSliceHeader, headerForFrame, sliceHeaderBits, sliceNal, frameSelector, keptFrames, annexB, splitAnnexB, parseNal } = __M[\"mosh/codec/headers.js\"]();\nconst { rgbaToYuv420, padPlane, yuv420ToRgba } = __M[\"mosh/codec/color.js\"]();\nconst { KERNELS_WASM } = __M[\"mosh/codec/wasm-bytes.js\"]();\nconst { setWasmEnabled, compileKernels, setKernelsModule, Kernels } = __M[\"mosh/codec/wasm.js\"]();\nconst { Decoder, cropPicture } = __M[\"mosh/codec/decoder.js\"]();\nconst { REC_SKIP, REC_INTER, REC_PCM, parsePacket, recordBuffers, compose } = __M[\"mosh/splice.js\"]();\nconst { PREROLL, CP_EVERY, MoshFx } = __M[\"gpu/moshfx.js\"]();\nconst { ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, motionField, Post } = __M[\"gpu/post.js\"]();\nconst { SOUND_SOURCES, SOUND_LINKS, soundTargets, soundMax, Sound } = __M[\"gpu/sound.js\"]();\nconst { Core, Grid, Ink, Atlas, GLPaint, Compose, Path, World, Styles, Styles2, Asciify, Combos, Shared, CHARSETS, PALETTES, FONTS, MODES, EMOJI_SETS, INKS, DITHERS, SPREAD_AXES, INK_MODES, BG_MODES, SPLIT_MODES, FITS } = __M[\"ascii/neoascii.js\"]();\nconst { ORDER, GROUPS, ALL_STYLES, needs, stubTable, buildPeaks, monoOf, analyse, AsciiMode } = __M[\"ascii/ascii.js\"]();\nconst { AsciiDraw } = __M[\"gpu/asciifx.js\"]();\nconst { Engine } = __M[\"gpu/engine.js\"]();\nconst { PreviewAudio } = __M[\"app/audio.js\"]();\nconst { MOSH_SIZES, MOSH_LOOK, MOSH_DEFAULTS, moshSize, lookOf } = __M[\"mosh/look.js\"]();\nconst { DEFAULTS, clone, migrateSettings, getPath, setPath, fixSteps } = __M[\"app/settings.js\"]();\nconst { checkPlatform, gpuNotes } = __M[\"app/platform.js\"]();\nconst { makeWorker, Player } = __M[\"app/player.js\"]();\nconst { loadImageMap, videoMapSize, loadVideoMap } = __M[\"maps/mapsource.js\"]();\nconst { GpuClient } = __M[\"app/gpu-client.js\"]();\nconst { WORKING_SIZES, Preview } = __M[\"app/preview.js\"]();\nconst { formatTime, Timeline } = __M[\"app/ui/timeline.js\"]();\nconst { slider, segmented, toggle, section, select, colors } = __M[\"app/ui/widgets.js\"]();\nconst { curveEditor } = __M[\"app/ui/curve.js\"]();\nconst { rng, RANDOM_SECTIONS, randomizeSection } = __M[\"app/random.js\"]();\nconst { THUMB_W, THUMB_H, Inspector } = __M[\"app/ui/inspector.js\"]();\nconst { Analysis } = __M[\"app/analysis.js\"]();\nconst { LineHandles } = __M[\"app/ui/handles.js\"]();\nconst { probeEncoder, cleanExportStorage, saveParts, Exporter } = __M[\"app/export.js\"]();\nconst { ExportDialog } = __M[\"app/ui/exportdialog.js\"]();\nconst { History } = __M[\"app/history.js\"]();\nconst { merge, presetGroup, PRESET_GROUPS, modePresets, PRESETS, applyPreset, presetFile, parsePresetFile, dataUrlBlob } = __M[\"app/presets.js\"]();\nconst { initLayout } = __M[\"app/ui/layout.js\"]();\nconst { ZOOM_MIN, ZOOM_MAX, zoomOf, sliderOf, initZoom } = __M[\"app/ui/zoom.js\"]();\nconst { SHELL_MODES, isTouchDevice, initShell } = __M[\"app/ui/shell.js\"]();\nconst { Camera } = __M[\"app/camera.js\"]();\nconst { runBench } = __M[\"app/bench.js\"]();\nconst { MoshPass } = __M[\"app/moshpass.js\"]();\nconst { asciiTabs, renderItems } = __M[\"ascii/controls.js\"]();\nconst { decodeTrackMono, decodeTrackBuffer, FrameSamples } = __M[\"ascii/source.js\"]();\nconst { AacCodec } = __M[\"audio/aac.js\"]();\nconst { kindOf, loadAudio, mixMono, loadStill, esdsBox, exportAudio } = __M[\"app/sources.js\"]();\nconst {  } = __M[\"app/main.js\"]();";
 new Promise((r) => { requestAnimationFrame(() => setTimeout(r, 0)); setTimeout(r, 100); }).then(() => {
   if (window.__restRun) return;
   window.__restRun = true;

@@ -89,12 +89,14 @@ export class Inspector {
     const bool = (parent, key, label) => add(parent, toggle({ key, label, value: getPath(S, key), onChange: on(key) }));
 
     // Presets (plan §12.5): Randomize all, Reset to defaults, the looks, Save and Load.
-    if (this.app.presetPanel && S.mode !== 'ascii') this.app.presetPanel(sec('presets', 'Presets', false));
+    // (ASCII too: neoascii's looks as cards with thumbnails, as the other modes)
+    if (this.app.presetPanel) this.app.presetPanel(sec('presets', 'Presets', false));
 
     // ASCII (plan neofx-plan-ui-rework.md §4.4): neoascii's tabs.
     if (S.mode === 'ascii' && this.app.asciiTabs) {
       const tabs = this.app.asciiTabs();
       for (const tb of tabs) {
+        if (tb.id === 'presets' && this.app.presetPanel) continue; // (the Presets section above)
         const d = sec(`a_${tb.id}`, tb.name.charAt(0) + tb.name.slice(1).toLowerCase());
         const body = el('div', 'asciiBody');
         body.dataset.tabid = tb.id;
@@ -272,10 +274,8 @@ export class Inspector {
       b.addEventListener('click', () => this.setTab(id));
       tabs.append(b);
     }
-    this.root.append(tabs);
-    // Two rows on a narrow window: as even as they can be (4 + 3 for 7).
-    this.root.style.setProperty('--n', String(list.length));
-    this.root.style.setProperty('--n2', String(Math.ceil(list.length / 2)));
+    // One row at the top of the panel, just under the mode switch.
+    this.root.prepend(tabs);
     // (A tab that this mode does not have: the second tab, the first after Presets.)
     this.setTab(list.some(([id]) => id === this.tab) ? this.tab : list[Math.min(1, list.length - 1)][0]);
   }

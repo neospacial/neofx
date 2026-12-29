@@ -15,7 +15,7 @@ import { launch, open } from './playback.test.mjs';
 import { TEST_PAGE } from '../tools/build.mjs';
 import { History } from '../src/app/history.js';
 import { rng, randomizeSection, RANDOM_SECTIONS } from '../src/app/random.js';
-import { PRESETS, PRESET_GROUPS, presetGroup, applyPreset, parsePresetFile, presetFile, merge } from '../src/app/presets.js';
+import { PRESETS, PRESET_GROUPS, presetGroup, modePresets, applyPreset, parsePresetFile, presetFile, merge } from '../src/app/presets.js';
 import { MAPS } from '../src/maps/builtin.js';
 import { DEFAULTS, clone } from '../src/app/settings.js';
 import { monotoneCurve } from '../src/maps/curve.js';
@@ -83,7 +83,8 @@ export const tests = [
       assert(old.loopPixels === true && !('perfectLoop' in old.timemap) && old.timemap.maxDelay === 9, `migrated ${JSON.stringify(old.timemap)} ${old.loopPixels}`);
       assert(applyPreset({ ...clone(DEFAULTS), loopPixels: true }, PRESETS[0]).loopPixels === true, 'a preset keeps Loop pixels');
       // Each preset is in a group of the gallery; each preset is a different look.
-      assert(PRESETS.every((p) => PRESET_GROUPS.some(([g]) => g === presetGroup(p))) && PRESET_GROUPS.every(([g]) => PRESETS.filter((p) => presetGroup(p) === g).length >= 8), 'groups: at least 8 presets in each mode');
+      assert(PRESETS.every((p) => PRESET_GROUPS.some(([g]) => g === presetGroup(p)) && ['timemap', 'slitscan'].includes(p.s.mode)), 'each preset: a group, a mode');
+      assert(['timemap', 'slitscan'].every((m) => modePresets(m).length >= 8) && modePresets('timemap').length + modePresets('slitscan').length === PRESETS.length, 'at least 8 presets in each mode');
       const looks = PRESETS.map((p) => JSON.stringify(applyPreset(clone(DEFAULTS), p)));
       assert(new Set(looks).size === PRESETS.length, 'no two presets give the same settings');
       // The values of the presets are in the ranges of the inspector (the map params of each type).
@@ -152,13 +153,17 @@ export const tests = [
         // Wide: one row (the timeline, the view switch and the zoom in it).
         const row = await page.evaluate(() => ['#transport .strip', '#viewBar', '#zoomSlider', '[data-act=play]'].map((q) => Math.round(document.querySelector(q).getBoundingClientRect().top + document.querySelector(q).getBoundingClientRect().height / 2)));
         assert(Math.max(...row) - Math.min(...row) < 4, `one row ${row}`);
-        // The drawer is as tall as its controls (no scroll inside it); the tabs are at its end.
+        // The drawer is as tall as its controls (no scroll inside it); the tabs: one row at its top,
+        // under the mode switch, above the first section.
         const dr = await page.evaluate(() => {
-          const p = document.getElementById('panel'), t = document.querySelector('.tabBar').getBoundingClientRect(), b = p.getBoundingClientRect();
+          const p = document.getElementById('panel'), t = document.querySelector('.tabBar').getBoundingClientRect();
+          const ins = document.getElementById('inspector').getBoundingClientRect(), mb = document.getElementById('modeBar').getBoundingClientRect();
+          const first = [...document.querySelectorAll('#inspector details')].find((d) => d.offsetParent !== null).getBoundingClientRect();
           const inner = [p, document.getElementById('inspector')].some((e) => e.scrollHeight > e.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(e).overflowY));
-          return { inner, gap: b.bottom - t.bottom, sticky: getComputedStyle(document.querySelector('.tabBar')).position };
+          const rows = new Set([...document.querySelectorAll('.tabBar button')].map((b) => Math.round(b.getBoundingClientRect().top))).size;
+          return { inner, top: t.top - ins.top, under: t.top >= mb.bottom - 1, above: t.bottom <= first.top + 1, rows, sticky: getComputedStyle(document.querySelector('.tabBar')).position };
         });
-        assert(!dr.inner && dr.gap >= 0 && dr.gap < 12 && dr.sticky === 'static', `the drawer: ${JSON.stringify(dr)}`);
+        assert(!dr.inner && dr.top >= 0 && dr.top < 8 && dr.under && dr.above && dr.rows === 1 && dr.sticky === 'static', `the drawer: ${JSON.stringify(dr)}`);
         // No status line; no In / Out buttons (the keys I and O still set the range).
         assert(!(await page.$('#status')) && !(await page.$('[data-act=in]')) && !(await page.$('[data-act=out]')), 'no status line, no I / O buttons');
         // Split view: the left of the divider is the original, the right the result.
@@ -312,7 +317,7 @@ export const tests = [
     },
   },
   {
-    name: 'presets: the Presets section (all the looks, thumbnails; Randomize all, Reset to defaults), Save (a .neofx.json file with the image map), Load (and a video map asks for its file)',
+    name: 'presets: the Presets section (the looks of the mode in use, thumbnails; Randomize all, Reset to defaults), Save (a .neofx.json file with the image map), Load (and a video map asks for its file)',
     timeout: 240000,
     async fn() {
       await withApp(DESKTOP, async (page) => {
@@ -321,16 +326,48 @@ export const tests = [
         // The GPU thumbnails come one after the other.
         await page.waitForFunction(() => [...document.querySelectorAll('.presetCard canvas')].every((c) => c.getContext('2d').getImageData(0, 0, 160, 90).data.some((v, i) => i % 4 !== 3 && v > 0)), null, { timeout: 30000 }).catch(() => {});
         const g = await page.evaluate(() => [...document.querySelectorAll('.presetCard')].map((c) => ({ id: c.dataset.preset, drawn: c.querySelector('canvas').getContext('2d').getImageData(0, 0, 160, 90).data.some((v, i) => i % 4 !== 3 && v > 0) })));
-        assert(g.length === PRESETS.length && g.length >= 50 && g.every((x) => x.drawn), `gallery ${JSON.stringify(g.filter((x) => !x.drawn))}`);
-        // The groups: the mode in use first, a heading with the count.
+        // Only the presets of the mode in use (Time Map), in groups: the looks, Mosh, FX.
+        const tm = modePresets('timemap').map((p) => p.id);
+        assert(g.length === tm.length && g.length >= 30 && g.every((x) => tm.includes(x.id) && x.drawn), `gallery ${JSON.stringify(g.filter((x) => !x.drawn || !tm.includes(x.id)))}`);
         const heads = await page.evaluate(() => [...document.querySelectorAll('.presetGroup')].map((h) => h.dataset.group));
-        assert(heads.length === 4 && heads[0] === 'timemap', `groups ${heads}`);
+        assert(heads.join() === 'mosh,fx', `groups (no heading for the plain presets) ${heads}`);
+        // Randomize all and Reset to defaults above the heading of the section.
+        const order = await page.evaluate(() => {
+          const d = document.querySelector('details[data-name="presets"]');
+          const at = (q) => d.querySelector(q).getBoundingClientRect().top;
+          return { acts: at('.presetActions'), head: at('.secHead'), grid: at('.presetGrid'), summary: d.querySelector('summary').offsetParent !== null };
+        });
+        assert(order.acts < order.head && order.head < order.grid && !order.summary, `the order ${JSON.stringify(order)}`);
         // A Mosh preset: Mosh on and its Refresh; the encoder look stays.
         await page.click('.presetCard[data-preset="moshblocks"]');
         const dm = await S(page);
         assert(dm.mode === 'timemap' && dm.timemap.mosh && dm.mosh.precision === 'quarter' && dm.mosh.qp === 30 && dm.mosh.refresh === 0.05, `mosh preset ${JSON.stringify(dm.mosh)}`);
+        // Slit Scan: only its presets (their thumbnails are made when they show).
+        await page.evaluate(() => window.neofx.change('mode', 'slitscan', true));
         await page.click('.tabBar button[data-tab="presets"]');
-        assert((await page.evaluate(() => document.querySelector('.presetGroup').dataset.group)) === 'mosh', 'the group of the mode in use first');
+        const sl = await page.evaluate(() => [...document.querySelectorAll('.presetCard')].map((c) => c.dataset.preset));
+        const sm = modePresets('slitscan').map((p) => p.id);
+        assert(sl.length === sm.length && sl.every((id) => sm.includes(id)), `the Slit Scan gallery ${sl}`);
+        await page.waitForFunction(() => [...document.querySelectorAll('.presetCard canvas')].every((c) => c.getContext('2d').getImageData(0, 0, 160, 90).data.some((v, i) => i % 4 !== 3 && v > 0)), null, { timeout: 30000 });
+        // ASCII: its looks as cards too, with thumbnails (the engine draws each look on the frame shown);
+        // a card applies the look (one undo step); Reset to defaults keeps the mode.
+        await page.evaluate(() => window.neofx.change('mode', 'ascii', true));
+        await page.click('.tabBar button[data-tab="presets"]');
+        await page.waitForFunction(() => {
+          const c = [...document.querySelectorAll('.presetCard canvas')];
+          return c.length >= 8 && c.every((x) => x.getContext('2d').getImageData(0, 0, 160, 90).data.some((v, i) => i % 4 !== 3 && v > 0));
+        }, null, { timeout: 30000 });
+        const ac = await page.evaluate(() => [...document.querySelectorAll('.presetCard')].map((c) => c.dataset.preset));
+        assert(ac.every((id) => id.startsWith('ascii:')) && !(await page.$('.presetGroup')), `the ASCII cards ${ac}`);
+        const before = await page.evaluate(() => JSON.stringify(window.neofx.settings.ascii));
+        await page.click('.presetCard[data-preset="ascii:MATRIX RAIN"]');
+        const after = await page.evaluate(() => window.neofx.settings.ascii);
+        assert(JSON.stringify(after) !== before && after.shared.charset === 'katakana', `the Matrix rain look ${JSON.stringify(after.shared).slice(0, 120)}`);
+        await page.click('.tabBar button[data-tab="presets"]');
+        await page.click('#resetBtn');
+        assert((await S(page)).mode === 'ascii', 'Reset to defaults keeps the mode');
+        await page.evaluate(() => window.neofx.change('mode', 'timemap', true));
+        await page.click('.tabBar button[data-tab="presets"]');
         await page.click('.presetCard[data-preset="wave"]');
         assert(await page.isVisible('#randomizeBtn') && await page.isVisible('#resetBtn'), 'Randomize all and Reset in the Presets section');
         // Reset to defaults: one undo step; the view stays.
@@ -521,7 +558,7 @@ export const tests = [
     },
   },
   {
-    name: 'phone: the transport (the timeline on top; mute, play, loop, time, zoom; no view switch), the preview, the panel (one sheet); the mode carousel (arrows, dashes, a swipe on the selector, [ ]); tabs (one group at a time, two rows); 44 px touch targets; no pinch zoom; fine slider steps',
+    name: 'phone: the transport (the timeline on top; mute, play, loop, time, zoom; no view switch), the preview, the panel (one sheet); the mode carousel (arrows, dashes, a swipe on the selector, [ ]); tabs (one group at a time, one row at the top of the panel); 44 px touch targets (the tabs 34 px); no pinch zoom; fine slider steps',
     timeout: 180000,
     async fn() {
       await withApp(PHONE, async (page) => {
@@ -575,22 +612,27 @@ export const tests = [
         await page.click('.tabBar button[data-tab="map"]');
         const vis2 = await page.evaluate(() => [...document.querySelectorAll('#inspector details')].filter((d) => d.offsetParent !== null).map((d) => d.dataset.name));
         assert(vis2.includes('map') && !vis2.includes('composite'), `the Map tab: ${vis2}`);
-        const rows = await page.evaluate(() => new Set([...document.querySelectorAll('.tabBar button')].map((b) => Math.round(b.getBoundingClientRect().top))).size);
-        assert(rows === 2, `two rows of tabs: ${rows}`);
-        // The short second row is centred (5 tabs: 3 + 2).
-        const centre = await page.evaluate(() => {
-          const b = [...document.querySelectorAll('.tabBar button')].map((x) => x.getBoundingClientRect());
-          const bar = document.querySelector('.tabBar').getBoundingClientRect();
-          const row2 = b.slice(3);
-          return [Math.round(row2[0].left - bar.left), Math.round(bar.right - row2[row2.length - 1].right)];
-        });
-        assert(Math.abs(centre[0] - centre[1]) <= 2, `the second row is centred: ${centre}`);
+        // One row of tabs on a phone too, the labels whole (6 tabs in Slit Scan and ASCII).
+        for (const m of ['timemap', 'slitscan', 'ascii']) {
+          await page.evaluate((m) => window.neofx.change('mode', m, true), m);
+          await page.waitForTimeout(200);
+          const t = await page.evaluate(() => {
+            const b = [...document.querySelectorAll('.tabBar button')];
+            return { rows: new Set(b.map((x) => Math.round(x.getBoundingClientRect().top))).size, cut: b.filter((x) => x.scrollWidth > x.clientWidth + 1).map((x) => x.textContent), n: b.length };
+          });
+          assert(t.rows === 1 && !t.cut.length, `${m}: one row of tabs, whole labels ${JSON.stringify(t)}`);
+        }
+        await page.evaluate(() => window.neofx.change('mode', 'timemap', true));
+        await page.click('.tabBar button[data-tab="map"]');
         // The transport: SVG icons (the media symbols are emoji on iOS).
         const icons = await page.evaluate(() => [...document.querySelectorAll('#transport .controls button')].filter((b) => b.offsetParent !== null && /^(first|prev|play|next|last)$/.test(b.dataset.act)).map((b) => !!b.querySelector('svg') && !b.textContent.trim()));
         assert(icons.length >= 1 && icons.every(Boolean), `transport icons ${icons}`);
         // Touch targets.
-        const small = await page.evaluate(() => [...document.querySelectorAll('#bottomBar button, #transport button, .tabBar button, #modePrev, #modeNext')].filter((b) => b.offsetParent !== null && b.getBoundingClientRect().height < 44).map((b) => b.id || b.textContent));
+        const small = await page.evaluate(() => [...document.querySelectorAll('#bottomBar button, #transport button, #modePrev, #modeNext')].filter((b) => b.offsetParent !== null && b.getBoundingClientRect().height < 44).map((b) => b.id || b.textContent));
         assert(!small.length, `buttons under 44 px: ${small}`);
+        // The tabs are smaller (one row): 34 px.
+        const tabH = await page.evaluate(() => Math.min(...[...document.querySelectorAll('.tabBar button')].map((b) => b.getBoundingClientRect().height)));
+        assert(tabH >= 33, `the tabs: ${tabH} px`);
         // No pinch zoom: two touch pointers do not change the picture.
         await page.evaluate(() => window.scrollTo(0, 0));
         const z = await page.evaluate(() => {

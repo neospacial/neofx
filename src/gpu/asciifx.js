@@ -101,9 +101,9 @@ export class AsciiDraw {
   }
 
   // ASCII frame index into the target that bind() binds.
-  draw(index, bind) {
+  draw(index, bind, own = false) {
     const e = this.e, gl = e.gl;
-    this.load(e.settings.ascii);
+    if (!own) this.load(e.settings.ascii);
     if (this.still) this.mode.setPicture(this.still);
     else this.framePicture(index);
     const T = this.times;
@@ -123,6 +123,58 @@ export class AsciiDraw {
       gl.disable(gl.BLEND);
     }
     this.stats.paints++;
+  }
+
+  // Thumbnails of ASCII looks (the Presets tab): each look (an ASCII settings object) drawn at the
+  // preview size on frame index (or the still), the middle w:h of it scaled down. RGBA rows, top first.
+  thumbs(looks, index, w, h) {
+    const e = this.e, gl = e.gl;
+    const W = e.canvas.width, H = e.canvas.height;
+    const mk = (tw, th) => {
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, tw, th);
+      const fb = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      return { tex, fb };
+    };
+    const big = mk(W, H), small = mk(w, h);
+    // The middle of the picture at the shape of the thumbnail.
+    let sw = W, sh = Math.round((W * h) / w);
+    if (sh > H) {
+      sh = H;
+      sw = Math.round((H * w) / h);
+    }
+    const sx = (W - sw) >> 1, sy = (H - sh) >> 1;
+    const out = [];
+    const px = new Uint8Array(w * h * 4);
+    try {
+      for (const a of looks) {
+        this.load(a);
+        this.draw(index, () => {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, big.fb);
+          gl.viewport(0, 0, W, H);
+        }, true);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, big.fb);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, small.fb);
+        gl.blitFramebuffer(sx, sy, sx + sw, sy + sh, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, small.fb);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        // (GL rows are bottom first)
+        const img = new Uint8ClampedArray(w * h * 4), row = w * 4;
+        for (let y = 0; y < h; y++) img.set(px.subarray((h - 1 - y) * row, (h - y) * row), y * row);
+        out.push(img);
+      }
+    } finally {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      for (const t of [big, small]) {
+        gl.deleteTexture(t.tex);
+        gl.deleteFramebuffer(t.fb);
+      }
+      this.stats.paints -= looks.length; // (not frames of the preview)
+    }
+    return out;
   }
 
   free() {

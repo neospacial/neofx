@@ -26,10 +26,12 @@ const mt = (type, params, time, refresh, more = {}) => m1(type, params, { ...tim
 const ms = (slit, refresh, more = {}) => m2({ time: true, ...slit, mosh: true }, merge({ mosh: { refresh } }, more));
 const tint = (colors, amount = 1) => ({ look: { tint: true, tintColors: colors, tintAmount: amount } });
 
-// The group of a preset in the gallery.
+// The gallery shows the presets of the mode in use (each preset is of one mode: p.s.mode), in groups:
+// the looks, Mosh, FX.
 const fxOn = (s) => !!((s.echo && s.echo.on) || (s.smear && s.smear.on) || (s.diff && s.diff.on) || (s.rgbSplit && s.rgbSplit.on) || (s.sound && s.sound.links && s.sound.links.length));
-export const presetGroup = (p) => (p.s.timemap && p.s.timemap.mosh) || (p.s.slitscan && p.s.slitscan.mosh) ? 'mosh' : fxOn(p.s) ? 'fx' : p.s.mode;
-export const PRESET_GROUPS = [['timemap', 'Time Map'], ['slitscan', 'Slit Scan'], ['mosh', 'Mosh'], ['fx', 'FX']];
+export const presetGroup = (p) => (p.s.timemap && p.s.timemap.mosh) || (p.s.slitscan && p.s.slitscan.mosh) ? 'mosh' : fxOn(p.s) ? 'fx' : 'looks';
+export const PRESET_GROUPS = [['looks', 'Looks'], ['mosh', 'Mosh'], ['fx', 'FX']];
+export const modePresets = (mode) => PRESETS.filter((p) => p.s.mode === mode);
 // The sub-modes (FX tab).
 const echo = (o) => ({ echo: { on: true, ...o } });
 const fx = (...parts) => parts.reduce((a, b) => merge(a, b), {});

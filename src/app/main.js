@@ -22,7 +22,7 @@ import { ExportDialog } from './ui/exportdialog.js';
 import { layerCount } from '../gpu/store.js';
 import { History } from './history.js';
 import { rng, randomizeSection } from './random.js';
-import { PRESETS, PRESET_GROUPS, presetGroup, applyPreset, presetFile, parsePresetFile, dataUrlBlob, merge } from './presets.js';
+import { PRESETS, PRESET_GROUPS, presetGroup, modePresets, applyPreset, presetFile, parsePresetFile, dataUrlBlob, merge } from './presets.js';
 import { initLayout } from './ui/layout.js';
 import { initShell } from './ui/shell.js';
 import { initZoom } from './ui/zoom.js';
@@ -1089,6 +1089,7 @@ function resetSettings() {
   history.record(JSON.stringify(settings), 'reset');
   history.cut();
   const s = clone(DEFAULTS);
+  s.mode = settings.mode; // (the mode stays)
   s.view = settings.view;
   s.splitPos = settings.splitPos;
   s.map.image = clone(settings.map.image);
@@ -1116,42 +1117,57 @@ function presetPanel(sec) {
   };
   const acts = document.createElement('div');
   acts.className = 'presetActions randomBar';
-  const rand = btn('Randomize all', 'primary', () => randomize());
+  const isAscii = settings.mode === 'ascii';
+  const rand = btn('Randomize all', 'primary', () => (isAscii ? asciiApp.random() : randomize()));
   rand.id = 'randomizeBtn';
   rand.title = 'A new look for the sections that are not locked';
   const reset = btn('Reset to defaults', '', () => resetSettings());
   reset.id = 'resetBtn';
   const seed = Object.assign(document.createElement('span'), { className: 'seed', textContent: lastSeed ? `Look #${lastSeed}` : '' });
+  // Randomize and Reset above the heading of the section (its summary is hidden: the heading follows).
+  const title = Object.assign(document.createElement('div'), { className: 'secHead', textContent: 'Presets' });
   acts.append(rand, reset, seed);
   presetCanvases.clear();
-  // One group for each mode, the group of the mode in use first.
-  const cur = moshOn() ? 'mosh' : settings.mode;
-  const groups = [...PRESET_GROUPS].sort((a, b) => (b[0] === cur) - (a[0] === cur));
   const grids = [];
-  for (const [mode, title] of groups) {
-    const list = PRESETS.filter((p) => presetGroup(p) === mode);
-    if (!list.length) continue;
-    const head = Object.assign(document.createElement('div'), { className: 'presetGroup', textContent: `${title} · ${list.length}` });
-    head.dataset.group = mode;
-    const grid = document.createElement('div');
-    grid.className = 'presetGrid';
-    grid.dataset.group = mode;
-    for (const p of list) addCard(grid, p);
-    grids.push(head, grid);
+  const grid = (group) => {
+    const g = document.createElement('div');
+    g.className = 'presetGrid';
+    g.dataset.group = group;
+    grids.push(g);
+    return g;
+  };
+  if (isAscii) {
+    // ASCII: neoascii's looks, as cards with a thumbnail of the look on the frame shown.
+    const g = grid('ascii');
+    for (const [name, vals] of Shared.LOOKS) addCard(g, `ascii:${name}`, name.charAt(0) + name.slice(1).toLowerCase(), () => asciiApp.look(vals), asciiThumbs);
+  } else {
+    // The presets of the mode in use: the presets, then the Mosh and FX ones (with a heading).
+    const mine = modePresets(settings.mode);
+    for (const [group, name] of PRESET_GROUPS) {
+      const list = mine.filter((p) => presetGroup(p) === group);
+      if (!list.length) continue;
+      if (group !== 'looks') {
+        const head = Object.assign(document.createElement('div'), { className: 'presetGroup', textContent: `${name} · ${list.length}` });
+        head.dataset.group = group;
+        grids.push(head);
+      }
+      const g = grid(group);
+      for (const p of list) addCard(g, p.id, p.name, () => pickPreset(p), presetThumbs);
+    }
   }
-  function addCard(grid, p) {
+  function addCard(g, id, name, pick, thumbs) {
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'presetCard';
-    card.dataset.preset = p.id;
+    card.dataset.preset = id;
     const c = document.createElement('canvas');
     c.width = 160;
     c.height = 90;
-    card.append(c, Object.assign(document.createElement('span'), { textContent: p.name }));
-    card.addEventListener('click', () => pickPreset(p));
-    grid.append(card);
-    presetCanvases.set(p.id, c);
-    if (presetThumbs.has(p.id)) c.getContext('2d').putImageData(presetThumbs.get(p.id), 0, 0);
+    card.append(c, Object.assign(document.createElement('span'), { textContent: name }));
+    card.addEventListener('click', pick);
+    g.append(card);
+    presetCanvases.set(id, c);
+    if (thumbs.has(id)) c.getContext('2d').putImageData(thumbs.get(id), 0, 0);
   }
   const files = document.createElement('div');
   files.className = 'presetFiles';
@@ -1166,17 +1182,66 @@ function presetPanel(sec) {
   const bench = btn('Performance test…', '', openBench);
   bench.dataset.act = 'bench';
   files.append(bench);
-  sec.append(acts, ...grids, files);
+  sec.append(acts, title, ...grids, files);
   // The thumbnails are made when the Presets tab shows (inspector.onTab): the GPU work of 57 cards
   // competed with the playback when it ran at each build of the inspector.
 }
 
 // The missing thumbnails, one after the other (the GPU makes the map pictures).
+// The thumbnails of ASCII's looks: drawn by the engine on the frame shown (made again for another
+// frame, another file or another look of the other settings: the key).
+const asciiThumbs = new Map();
+let asciiThumbKey = '', asciiQueue = null;
+function makeAsciiThumbs() {
+  if (asciiQueue) return asciiQueue;
+  asciiQueue = (async () => {
+    for (;;) {
+      if (settings.mode !== 'ascii' || !gpu || !player || !player.info) return;
+      const key = `${player.current}|${JSON.stringify(settings.ascii)}|${settings.ascii && player.info.width}x${player.info.height}|${currentFile ? currentFile.name : stillSrc ? 'still' : 'clock'}`;
+      if (key !== asciiThumbKey) {
+        asciiThumbs.clear();
+        asciiThumbKey = key;
+      }
+      const todo = Shared.LOOKS.filter(([name]) => !asciiThumbs.has(`ascii:${name}`)).slice(0, 4);
+      if (!todo.length) return;
+      // Not while the video plays (or a seek or an export runs): the preview comes first.
+      while (player.playing || player.busy || exporter) await sleep(250);
+      // The settings of each look (from the settings in use, as a click on it gives).
+      const looks = todo.map(([, vals]) => {
+        ascii.load(settings.ascii);
+        Shared.applyLook(vals);
+        ascii.merge();
+        return ascii.state();
+      });
+      ascii.load(settings.ascii);
+      let r;
+      try {
+        r = await gpu.call({ cmd: 'asciiThumbs', looks, width: 160, height: 90 });
+      } catch {
+        return;
+      }
+      if (key !== asciiThumbKey) continue; // (the frame changed meanwhile: again)
+      todo.forEach(([name], i) => {
+        const img = new ImageData(r.images[i], 160, 90);
+        asciiThumbs.set(`ascii:${name}`, img);
+        const c = presetCanvases.get(`ascii:${name}`);
+        if (c) c.getContext('2d').putImageData(img, 0, 0);
+      });
+    }
+  })().finally(() => (asciiQueue = null));
+  return asciiQueue;
+}
+
 function makePresetThumbs() {
+  if (settings.mode === 'ascii') return makeAsciiThumbs();
   if (presetQueue) return presetQueue;
   presetQueue = (async () => {
-    for (const p of PRESETS) {
-      if (presetThumbs.has(p.id)) continue;
+    // The presets of the mode in use (the gallery shows only those); another mode's when it shows.
+    const tried = new Set();
+    for (;;) {
+      const p = modePresets(settings.mode).find((x) => !presetThumbs.has(x.id) && !tried.has(x.id));
+      if (!p) break;
+      tried.add(p.id);
       // Not while the video plays (or a seek or an export runs): the preview comes first.
       while (player && (player.playing || player.busy || exporter)) await sleep(250);
       const img = await presetThumb(p);
@@ -1637,7 +1702,7 @@ async function start() {
     presetPanel,
     asciiTabs: () => asciiTabs(ascii),
     asciiRender: (body, items) => renderItems(body, items, ascii, asciiApp),
-  });  inspector.onTab = (id) => id === 'presets' && settings.mode !== 'ascii' && makePresetThumbs();
+  });  inspector.onTab = (id) => id === 'presets' && makePresetThumbs();
 
   const saved = loadLocal();
   if (saved) {

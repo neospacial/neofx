@@ -108,20 +108,23 @@ only the start screen does not scroll.
 │ ▶  ▁▂▅▇▅▃▂▁▂▃▅ timeline / waveform ▁▂▃ [I][O] │  ← transport row (§9 Q4)
 ├──┬──────────────────────────────────────┬──┤
 │ ‹│  ASCII · TIME MAP · SLIT SCAN  (dots) │› │  ← mode carousel
-│  │                                      │  │
+│  ├──────────────────────────────────────┤  │
+│  │ TAB · TAB · TAB · TAB · TAB · TAB     │  │  ← tabs: one row, small buttons
+│  ├──────────────────────────────────────┤  │    (changed: they were at the bottom)
 │  │  controls of the current tab          │  │
 │  │                                      │  │
-│  ├──────┬──────┬──────┬──────┬──────┬───┤  │
-│  │ TAB  │ TAB  │ TAB  │ TAB  │ TAB  │TAB│  │  ← tabs at the bottom, tongue
-├──┴──────┴──────┴──────┴──────┴──────┴───┴──┤    pointing down (D rotated 180°)
+├──┴──────────────────────────────────────┴──┤
 │        [ OPEN ]                [ EXPORT ]  │
 └────────────────────────────────────────────┘
 ```
 
 - The preview fills the window width; the settings panel sits right under it, the same width, in
   neoascii's metal.
-- Tabs along the bottom of the panel: one row when the window is wide enough, two rows on narrow /
-  portrait windows.
+- Tabs (changed): one row at the top of the panel, just under the mode switch, between its line and
+  the first section's; small buttons (34 px on touch screens), one row on every window. The Presets
+  tab shows only the presets of the mode in use, as cards with thumbnails (ASCII's looks too, drawn by
+  the engine on the frame shown); Randomize all and Reset to defaults sit above its heading; the Mosh
+  and FX presets have headings, the others none.
 - Same layout on every device.
 
 ### 4.3 Modes carousel
@@ -214,7 +217,7 @@ Each phase is committed and tested on its own.
 4. Controls: as §5; the Result / Original / Split switch is in the transport row.
 5. The page scrolls as one sheet (only the start screen does not); on a landscape window the preview
    fills the window and the settings are below.
-6. Tabs: arranged as §4.4 (narrow windows: two rows, 4 + 3 for 7 tabs).
+6. Tabs: arranged as §4.4 (now one row at the top of the panel).
 7. ← → stay frame step; modes change with `[` `]`, Shift + scroll, swipes and the side arrows.
 8. Swipes: on the preview and the panel's title strip, not from a slider, handle or the split line.
 9. Lengths in ASCII: the video's length when there is a video, else the audio's.

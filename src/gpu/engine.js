@@ -285,6 +285,8 @@ export class Engine {
       return { cmd: 'mosh', ...this.mosh.status() };
     }
     if (m.cmd === 'thumbs') return { cmd: 'thumbs', images: this.mapgen.thumbs(m.maps, m.t, m.width, m.height) };
+    // Thumbnails of ASCII looks on the frame shown (the Presets tab of ASCII).
+    if (m.cmd === 'asciiThumbs') return { cmd: 'thumbs', images: this.asciiDraw().thumbs(m.looks, this.last.index, m.width, m.height) };
     return null;
   }
 
