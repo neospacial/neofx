@@ -1,8 +1,8 @@
 // The moshed effects in the engine (Time Map with Mosh on; the Slit Scan Mosh trail). The P-frames of
 // the video (the mosh analysis pass: the neomosh encoder at the mosh size) are applied to the picture
 // of the frame before, block by block (src/mosh/splice.js), with no I-frame:
-//   Time Map: each 16 x 16 block takes the P-frame of its own delayed time t − d (the map at the block
-//   centre). Where the delays of the blocks differ, the motion drags the picture of one time into the
+//   Time Map: each 16 x 16 block takes the P-frame of its own time t + d (the delay looks ahead; the
+//   map at the block centre). Where the delays of the blocks differ, the motion drags the picture of one time into the
 //   blocks of another: the mosh. One delay everywhere gives the plain (delayed) video.
 //   Refresh r: the picture moves a share r toward the plain effect each frame (else the errors stay).
 // The picture depends on all the frames before it: the frames are made in order. While they are,
@@ -378,11 +378,13 @@ export class MoshFx {
   // The moshed picture of frame t in tex.out. o: { key (the settings that change the picture),
   // refresh, draw(t, tex, w, h) (draws the plain effect of frame t into tex, at the mosh size),
   // step(t) (one frame: the decoder picture of t − 1 -> t), span (the largest delay: the P-frames
-  // t − span .. t are used), need (the frames of history the plain effect of a frame reads),
-  // has(f) (the frame store holds frame f) }. Returns true when it is there.
+  // t .. t + span are used), need / ahead (the frames before / after t that the plain effect of a
+  // frame reads), last (the last frame, −1: none), has(f) (the frame store holds frame f) }. Returns
+  // true when it is there.
   ensure(t, o) {
     if (!this.ready()) return false;
-    this.win = [t - (o.span || 0) - this.walkMax() - CATCHUP, t];
+    this.win = [t - this.walkMax() - CATCHUP, t + (o.span || 0)];
+    this.last = o.last ?? -1;
     const t0 = performance.now();
     const key = `${this.key}|${o.key}`;
     if (key !== this.stateKey) {
@@ -393,10 +395,10 @@ export class MoshFx {
     }
     if (this.lastT !== t) {
       // The steps a .. b read the plain effect of their frames: the store must hold its history.
-      const need = o.need || 0;
+      const need = o.need || 0, ahead = o.ahead || 0;
       const has = o.has || (() => true);
       const stored = (a, b) => {
-        for (let f = Math.max(0, a - need); f <= b; f++) if (!has(f)) return false;
+        for (let f = Math.max(0, a - need); f <= b + ahead; f++) if (!has(f)) return false;
         return true;
       };
       let from;
@@ -434,7 +436,9 @@ export class MoshFx {
         o.step(j);
         this.refresh(o.draw, j, o.refresh);
         this.stats.steps++;
-        if (!this.pkts[j] && j > 0) this.exact = false; // (its P-frame is not there yet)
+        // (a P-frame that the step reads is not there yet: up to j + span, the last frame at most)
+        const far = this.last >= 0 ? Math.min(j + (o.span || 0), this.last) : j + (o.span || 0);
+        if ((!this.pkts[j] && j > 0) || (far > j && !this.pkts[far])) this.exact = false;
         if (this.exact && j % this.cpEvery === 0 && !this.cps.has(j)) this.saveCp(j);
       }
       if (from !== this.lastT + 1 || this.lastT === null) this.stats.seekMs = performance.now() - t0;
@@ -445,18 +449,21 @@ export class MoshFx {
     return true;
   }
 
-  // One frame of the Time Map: each block takes the P-frame of t − its delay. A block whose time is
-  // before frame 1 (not online yet, or frame 0: the only I-frame) is the plain effect (draw).
+  // One frame of the Time Map: each block takes the P-frame of t + its delay. A block whose time is
+  // frame 0 (the only I-frame) or after the last frame (black) is the plain effect (draw).
   stepTimemap(t, delays, draw) {
     const D = this.dec;
+    const L = this.last;
+    const src = (i) => t + delays[i];
+    const plain = (s) => s < 1 || (L >= 0 && s > L);
     let early = false;
-    for (let i = 0; i < delays.length && !early; i++) early = t - delays[i] < 1;
+    for (let i = 0; i < delays.length && !early; i++) early = plain(src(i));
     if (early) {
       const P = this.planes;
       this.readEffect(draw, t, P);
       const W = this.w, cW = W >> 1;
       for (let i = 0; i < delays.length; i++) {
-        if (t - delays[i] >= 1) continue;
+        if (!plain(src(i))) continue;
         const mx = i % this.mbW, my = (i / this.mbW) | 0;
         for (let y = 0; y < 16; y++) {
           const o = (my * 16 + y) * W + mx * 16;
@@ -471,12 +478,12 @@ export class MoshFx {
     }
     // The records this step reads stay in the cache while it does.
     const use = new Set();
-    for (let i = 0; i < delays.length; i++) if (t - delays[i] >= 1) use.add(t - delays[i]);
+    for (let i = 0; i < delays.length; i++) if (!plain(src(i))) use.add(src(i));
     this.inUse = use;
     try {
       compose(D, D, (i) => {
-        const s = t - delays[i];
-        return s >= 1 ? this.recs(s) : null;
+        const s = src(i);
+        return plain(s) ? null : this.recs(s);
       });
     } finally {
       this.inUse = null;

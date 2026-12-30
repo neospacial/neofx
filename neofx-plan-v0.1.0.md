@@ -46,7 +46,7 @@ Hard rules:
 | D5 | Memory limit: a maximum delay that the frame store can hold, and a working resolution setting for the preview. The UI shows the limit (§6.4). |
 | D6 | Background removal without an AI model: background difference (median clean plate), chroma key, luma key, a mask brush (garbage matte), and feather/grow/shrink. Made for tripod footage. The user accepted this. |
 | D7 | Mode 1 direction: black = current frame. White = a past frame. The delay for white is a slider, in **frames**, up to the maximum that the frame store can hold. |
-| D8 | "Not online" rule: when a pixel needs a frame before frame 0, it is black. It comes online when the playhead gets to the frame that it needs. After that, it always has a reference. This rule applies to Mode 1 and Mode 2. |
+| D8 | "Not online" rule: when a pixel needs a frame that the video does not have, it is black. Mode 2: a frame before frame 0 (the pixel comes online when the playhead gets to it). Mode 1 (changed, at the user's request): the delay looks ahead (src = t + d, §7.1), so no pixel needs a frame before 0; near the end, a pixel whose frame is after the last frame is black (Loop pixels: the start of the video). |
 | D9 | Mode 1 maps: as many built-in gradients and patterns as is reasonable for time displacement (§7.3). Custom image map with Fill / Fit / Stretch. Custom video map (animated map). |
 | D10 | Mode 2 rate: any reasonable rate, and a rate that is a function of the age of the pixel (pixels move faster or slower as they get older). |
 | D11 | Mode 2 overlay: the old pixels can go on the original video. Alpha: full, or decay with age. Blend modes: Normal, Overlay, Subtract, Multiply, Exclusion, Divide, and more (§10.2). The subject cutout can also go on top with the same options. |
@@ -211,13 +211,19 @@ For each output pixel *p* at frame *t*:
 v      = map(p, t)            // 0..1, after the map adjustments (§7.5)
 d      = v × MaxDelay         // frames, a float
 d      = quantize(d)          // if Delay steps > 1
-src    = t − d
-if src < 0:  output = black (D8)   // "not online"
-else if FrameBlend on:  output = mix(frame[floor(src)], frame[ceil(src)], fract(src))
+src    = t + d                // changed: the delay looks ahead (was t − d)
+if src > last:  output = black (D8)   // past the end (Loop pixels: frame src − length)
+else if FrameBlend on:  output = mix(frame[floor(src)], frame[min(ceil(src), last)], fract(src))
 else:  output = frame[round(src)]
 ```
 
-`frame[k]` is read from the frame store at the same pixel position *p*.
+`frame[k]` is read from the frame store at the same pixel position *p*. Frame 0 uses frames 0 ..
+Max delay: nothing is black at the start. The frame store holds frames t .. t + Max delay (and the
+frames before t that the Motion map, Echo and Mosh need): the player decodes Max delay frames ahead
+of the playhead (a seek loads the window, playback draws frame t once frame t + Max delay is in the
+store), and so does the export. With Loop pixels the store indices go on into the next pass, so the
+frames after the end are the start of the loop. The moshed Time Map takes, in each block, the P-frame
+of t + d (§ Mosh).
 
 ### 7.2 Mode 1 settings
 
@@ -575,7 +581,7 @@ A drop area: "Open a video (MP4 or MOV)". Under it: short text for the two modes
 
 ### 13.2 Effect tests (Playwright + Chromium, headless with WebGL2)
 
-- Mode 1, vertical gradient, Max delay 30, Frame blend Off: the row with map value *v* shows frame *t* − round(*v*·30). Before frame round(*v*·30), the row is black (D8).
+- Mode 1, vertical gradient, Max delay 30, Frame blend Off: the row with map value *v* shows frame *t* + round(*v*·30). When that is after the last frame, the row is black (D8).
 - Mode 2 line, Time On, rate 1: the column at distance *k* shows the source column of frame *t* − *k*. Rate 0.5: distance *k* shows frame *t* − 2*k*. Accelerate: matches *A(s)*.
 - Mode 2, Time Off: each column on the effect side equals the source column of frame *t*.
 - Line at 37°: the result equals a turned 90° reference within a small error.

@@ -162,12 +162,13 @@ export const tests = [
         await set(50);
         const zin = { pv: await R('#preview'), v: await R('#view'), nav: await page.evaluate(() => document.getElementById('zoomNav').hidden) };
         assert(Math.abs(zin.pv.h - full.h) < 2 && zin.v.w > full.w * 2.5 && !zin.nav, `zoomed in ${JSON.stringify(zin)}`);
-        // The bubble shows the frame: after a seek, its thumbnail follows (testsrc2: bright colours).
+        // The bubble shows the frame: after a seek, its thumbnail follows (testsrc2: bright colours; at
+        // the last frame most of the Time Map is past the end: black).
         const lum = () => page.evaluate(() => { const c = document.querySelector('#zoomNav .thumb'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let t = 0; for (let i = 0; i < d.length; i += 4) t += d[i] + d[i + 1] + d[i + 2]; return t / (d.length / 4); });
         await page.evaluate(() => window.neofx.player.seek(40));
         await page.waitForTimeout(500);
         const t40 = await lum();
-        await page.evaluate(() => window.neofx.player.seek(2));
+        await page.evaluate(() => window.neofx.player.seek(window.neofx.player.frameCount - 1));
         await page.waitForTimeout(500);
         const t2 = await lum();
         assert(t40 > 100 && Math.abs(t40 - t2) > 20, `the thumbnail shows the frame and follows a seek: ${t40} -> ${t2}`);

@@ -177,8 +177,7 @@ export class Post {
     if (this.out.some((o) => o && o.key === key && o.f === t - 1)) return t;
     let a = Math.max(0, t - echoRunIn(s));
     // The frames of the store that the mode reads (the history of each frame of the run-in).
-    const need = this.e.historyNeed();
-    while (a < t && !this.e.storedRange(a - need, t)) a++;
+    while (a < t && !this.e.readsStored(a, t)) a++;
     return a;
   }
 

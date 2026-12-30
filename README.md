@@ -32,7 +32,7 @@ The app uses only browser APIs (WebCodecs, WebGL2, Web Audio, Workers, WebAssemb
 
 **Randomize all** sets safe random values in the sections of the mode; the lock of a section keeps it, the dice of a section changes only that section. Each look has a number (its seed). **Reset to defaults** sets every setting back to its default (the view and the loaded map files stay); it is one undo step. **Undo** / **Redo** (↶ ↷ at the bottom, Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z) go back and forward through the setting changes; a slider drag is one change.
 
-**Loop pixels** (Time Map and Slit Scan, in the Time tab; it was called Perfect loop): a pixel that needs a frame from before the start of the video shows the frame from the end of it instead of black, so the result loops without a cut. Time Map: the delayed pixels of the first frames; the Max delay is at most the loop length − 1. Slit Scan: the old part of the trail of the first frames (Sharp and Blend sampling; the history of the analysis pass holds every frame, up to 4096). It works in the preview with **Loop** on and in the export. It is off while Mosh is on. Old saved settings and preset files with Perfect loop on get Loop pixels on.
+**Loop pixels** (Time Map and Slit Scan, in the Time tab; it was called Perfect loop): a pixel that would be black at an end of the video shows a frame from the other end instead, so the result loops without a cut. Time Map: near the end, a pixel that needs a frame after the last one shows the frame from the start (frame t + d − length); the Max delay is at most the loop length − 1. Slit Scan: a pixel that needs a frame from before the start shows the frame from the end. Slit Scan: the old part of the trail of the first frames (Sharp and Blend sampling; the history of the analysis pass holds every frame, up to 4096). It works in the preview with **Loop** on and in the export. It is off while Mosh is on. Old saved settings and preset files with Perfect loop on get Loop pixels on.
 
 **Curves** (Map adjust curve, Slit Scan rate curve, decay curve): drag a point; click on the line to add one; double-click (or long press) a point to remove it; or use a preset (Linear, Ease in, Ease out, S-curve, Step).
 
@@ -48,7 +48,7 @@ The styles come unchanged from neoascii 1.2.3 (the engine is `src/ascii/neoascii
 
 ## Mode 1 — Time Map
 
-A greyscale map gives each pixel a delay. Black = the current frame. White = the Max delay. Each pixel shows the frame t − d of the source at the same position. When that frame is before the start of the video, the pixel is black ("not online"); it comes online when the playhead gets to the frame that it needs.
+A greyscale map gives each pixel a delay d. Black = the current frame. White = the Max delay. The delay looks ahead: each pixel shows the frame t + d of the source at the same position, so frame 0 already uses frames 0 to Max delay and no pixel is ever before the start. Near the end, a pixel whose frame t + d is after the last frame is black (with **Loop pixels**: the frame from the start of the video). The player keeps frames t to t + Max delay in the frame store, so it decodes ahead of the playhead.
 
 | Setting | Values | Default |
 |---|---|---|
@@ -103,7 +103,7 @@ The datamosh of [neomosh](https://github.com/neospacial/neomosh) as a part of th
 
 The first time Mosh is on, a **mosh analysis** pass encodes the video once with the neomosh H.264 encoder at the **Mosh size** (the status bar shows "Mosh analysis N %"; the mosh works on the frames that are done while it runs). A new Mosh size or encoder look (QP, search range, motion, skip bias, heal, denoise) encodes it again; the other settings do not.
 
-**Moshed Time Map** (Mosh in the Time Map): each 16 × 16 block of the picture takes the P-frame of its own delayed time t − d (the map at the block centre) and applies it to the picture of the frame before, with no I-frame. With one delay everywhere this is the plain Time Map (the delayed video). Where the delay changes across the picture, the motion drags the picture of one time into the blocks of another: the mosh. So the effect depends on the map and on the motion of the video: a radial map on a panning shot moshes much more than stripes along the direction of the pan. A block whose time is before the second frame of the video shows the plain Time Map (black, then the first frame). Loop pixels is off while Mosh is on.
+**Moshed Time Map** (Mosh in the Time Map): each 16 × 16 block of the picture takes the P-frame of its own time t + d (the map at the block centre; a block past the last frame is black) and applies it to the picture of the frame before, with no I-frame. With one delay everywhere this is the plain Time Map (the delayed video). Where the delay changes across the picture, the motion drags the picture of one time into the blocks of another: the mosh. So the effect depends on the map and on the motion of the video: a radial map on a panning shot moshes much more than stripes along the direction of the pan. A block whose time is before the second frame of the video shows the plain Time Map (black, then the first frame). Loop pixels is off while Mosh is on.
 
 **Max delay with Mosh** goes up to the length of the video (in the preview and in the export), past the frame buffer: the moshed blocks take the P-frames of the mosh analysis, which has every frame. The buffer is only for the plain Time Map: Refresh, the first frames after a seek, and the blocks whose time is before the start of the video use it with the largest delay it holds. When Mosh goes off, the Max delay goes back to the buffer limit.
 
@@ -144,7 +144,7 @@ Randomize switches these on only now and then.
 
 ## Composite and Look
 
-**Effect composite**: **Replace** (default) shows the effect as it is; pixels that are not online are black. **Blend** puts the effect on the original video with a blend mode and an alpha; pixels that are not online are transparent (the original shows).
+**Effect composite**: **Replace** (default) shows the effect as it is; pixels with no frame (Time Map: past the end; Slit Scan: before the start) are black. **Blend** puts the effect on the original video with a blend mode and an alpha; those pixels are transparent (the original shows).
 
 | Setting | Values | Default |
 |---|---|---|

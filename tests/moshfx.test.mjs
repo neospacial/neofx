@@ -264,10 +264,10 @@ export const tests = [
           const slider = () => Number(document.querySelector('#inspector [data-key="timemap.maxDelay"] input[type=range]').max);
           const limitOn = slider();
           await window.__set({ 'timemap.maxDelay': 80 });
-          const deep = await window.__luma(85);
+          const deep = await window.__luma(8); // (early: t + d reaches past the store, not past the end)
           const st = await N.gpu.call({ cmd: 'moshStatus' });
           await window.__set({ 'timemap.maxDelay': n - 1 });
-          const shallow = await window.__luma(85);
+          const shallow = await window.__luma(8);
           await window.__set({ 'timemap.maxDelay': 80 });
           const ex = await N.exportVideo({ width: 320, height: 176, quality: 'high', range: [0, 89], audio: false, name: 'deep.mp4' });
           const after = N.settings.timemap.maxDelay;

@@ -206,20 +206,20 @@ export const tests = [
         }
         assert(edges > 50 && inside > edges * 0.9, `edges: ${inside} of ${edges} block edges`);
         // The effect uses the map: Time Map with the self map (blend off). Black pixels of frame t
-        // have delay 0 (they show frame t: black); white pixels show frame t − 30.
+        // have delay 0 (they show frame t: black); white pixels show frame t + 30 (the look-ahead).
         const fx = await page.evaluate(async () => {
           const N = window.neofx;
           N.change('map.type', 'self');
           N.change('timemap.blend', false);
           N.change('view', 'result');
           await N.applySettings();
-          await N.player.seek(70);
+          await N.player.seek(40);
           const r = await N.gpu.call({ cmd: 'read' });
           return Array.from(r.pixels.filter((_, i) => i % 4 === 0));
         });
         for (let cy = 0; cy < 30; cy++) for (let cx = 0; cx < 40; cx++) {
           const v = fx[(H - 1 - (cy * 8 + 4)) * W + cx * 8 + 4];
-          const want = bit(70, cx, cy) ? 255 * bit(40, cx, cy) : 0;
+          const want = bit(40, cx, cy) ? 255 * bit(70, cx, cy) : 0;
           assert(Math.abs(v - want) < 16, `time map with the self map: block ${cx},${cy} = ${v}, want ${want}`);
         }
       });

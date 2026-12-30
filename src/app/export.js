@@ -161,12 +161,18 @@ export class Exporter {
       const wrapL = !ascii && A.wrap && A.wrap() ? total : 0;
       // (The mosh asks for some frames more than the effect needs: as many as the store holds.)
       const want = ascii ? 0 : wrapL ? Math.min(A.depth(), wrapL - 1) : A.depth();
+      // Time Map looks ahead (a pixel shows frame t + its delay): frame t is drawn once frame t +
+      // ahead is in the store (the last frame at most; with Loop pixels the start of the range again,
+      // at frame index + 2L).
+      const aheadWant = ascii || !A.ahead ? 0 : Math.min(A.ahead(), want);
       const hard = ascii ? 0 : A.hardDepth ? (wrapL ? Math.min(A.hardDepth(), wrapL - 1) : A.hardDepth()) : want;
       // Loop pixels, Slit Scan: the source frames of the trail wrap into the range (the analysis pass
       // fills the history of every frame).
       const slitLoop = A.slitLoop && A.slitLoop() ? [a, total] : null;
       if (!ascii) await A.gpu.call({ cmd: 'wrap', cap: wrapL ? wrapL - 1 : null, forget: true, loop: slitLoop });
-      const depth = Math.min(want, conf.n - 1);
+      const win = Math.min(want, conf.n - 1);
+      const ahead = Math.min(aheadWant, win);
+      const depth = win - ahead; // (the history before frame a)
       if (hard > conf.n - 1) throw new Error(`The Max delay (${hard} frames) is more than the buffer at ${Math.min(width, height)}p (${conf.n} frames). Choose a lower resolution.`);
       if (!ascii && A.settings.mode === 'slitscan') {
         onProgress({ done: 0, total, fps: 0, eta: 0, phase: 'analysis' });
@@ -214,8 +220,13 @@ export class Exporter {
       const dec = makeWorker(A.decodeSrc);
       this.workers.push(dec);
       const from = wrapL ? a : Math.max(0, a - depth);
-      // Decode jobs: 1 = the end of the range (perfect loop history), 2 = from .. b.
+      // Decode jobs: 1 = the end of the range (perfect loop history), 2 = from .. b, 3 = the start of
+      // the range again (Loop pixels with the look-ahead: the next pass).
       const firstJob = wrapL && depth > 0 ? 1 : 2;
+      const thirdJob = wrapL && ahead > 0;
+      // The frames to draw: frame s once the store index need(s) is in the store.
+      const need = (s) => (wrapL ? s + wrapL + ahead : Math.min(s + ahead, b));
+      let nextOut = a;
       let done = 0, lastKey = -Infinity;
       const t0 = performance.now();
       await new Promise((resolve, reject) => {
@@ -226,6 +237,40 @@ export class Exporter {
         dec.onmessage = (e) => {
           chain = chain.then(() => handle(e.data));
         };
+        const grabOf = (s) => ({
+          timestamp: Math.round(((pts(s) - pts(a)) * 1e6) / ts),
+          duration: Math.round(((s + 1 < info.times.length ? pts(s + 1) - pts(s) : durOf(s)) * 1e6) / ts),
+        });
+        // Frame s (drawn) to the encoder. The rendered frame is closed here when it does not get to
+        // the encoder (a cancel, an encoder error): a VideoFrame holds its memory until it is closed.
+        const encode = async (s, frame) => {
+          const us = grabOf(s).timestamp;
+          frames.add(us, s);
+          const key = us - lastKey >= opts.keyint * 1e6;
+          if (key) lastKey = us;
+          try {
+            await waitFor(() => queue <= MAX_ENCODE_QUEUE);
+            queue++;
+            enc.postMessage({ cmd: 'frame', frame, key }, [frame]);
+          } catch (err) {
+            try { frame.close(); } catch { /* closed */ }
+            throw err;
+          }
+          done++;
+          nextOut = s + 1;
+          const sec = (performance.now() - t0) / 1000;
+          const fps = done / Math.max(sec, 1e-3);
+          onProgress({ done, total, fps, eta: (total - done) / Math.max(fps, 1e-3), phase: 'encode' });
+        };
+        // Draw frame s (its store index) with no upload, and encode it.
+        const out = async (s) => {
+          if (this.cancelled) {
+            nextOut = b + 1;
+            return;
+          }
+          const r = await A.gpu.call({ cmd: 'upload', index: s + wrapL, frame: null, show: true, grab: grabOf(s) });
+          await encode(s, r.frame);
+        };
         const handle = async (m) => {
           try {
             if (m.cmd === 'info') {
@@ -234,7 +279,12 @@ export class Exporter {
             } else if (m.cmd === 'error') fail(new Error(m.message));
             else if (m.cmd === 'done') {
               if (m.job === 1) dec.postMessage({ cmd: 'play', job: 2, from, to: b });
-              else resolve();
+              else if (m.job === 2 && thirdJob) dec.postMessage({ cmd: 'play', job: 3, from: a, to: a + ahead - 1 });
+              else {
+                // (frames that the end of the file did not give: drawn with what there is)
+                while (nextOut <= b) await out(nextOut, Infinity);
+                resolve();
+              }
             } else if (m.cmd === 'frame') {
               const t = m.index;
               if (this.cancelled) {
@@ -242,31 +292,16 @@ export class Exporter {
                 return;
               }
               const history = m.job === 1;
-              const show = !history && t >= a;
-              const index = history ? t : t + wrapL;
-              const us = Math.round(((pts(t) - pts(a)) * 1e6) / ts);
-              const durUs = Math.round(((t + 1 < info.times.length ? pts(t + 1) - pts(t) : durOf(t)) * 1e6) / ts);
+              const index = history ? t : t + (m.job === 3 ? 2 : 1) * wrapL;
+              // The frame that this upload completes (look-ahead 0: this frame, drawn in the same call).
+              const now = !history && ahead === 0 && t >= a && t === nextOut;
               // (A clock, ASCII mode: no video frame; the engine draws the frame from its time.)
-              const r = await A.gpu.call({ cmd: 'upload', index, frame: m.frame || null, show, grab: show ? { timestamp: us, duration: durUs } : undefined }, m.frame ? [m.frame] : []);
-              if (show) {
-                frames.add(us, t);
-                const key = us - lastKey >= opts.keyint * 1e6;
-                if (key) lastKey = us;
-                // The rendered frame is closed here when it does not get to the encoder (a cancel,
-                // an encoder error): a VideoFrame holds its memory until it is closed.
-                try {
-                  await waitFor(() => queue <= MAX_ENCODE_QUEUE);
-                  queue++;
-                  enc.postMessage({ cmd: 'frame', frame: r.frame, key }, [r.frame]);
-                } catch (err) {
-                  try { r.frame.close(); } catch { /* closed */ }
-                  throw err;
-                }
-                done++;
-                const sec = (performance.now() - t0) / 1000;
-                const fps = done / Math.max(sec, 1e-3);
-                onProgress({ done, total, fps, eta: (total - done) / Math.max(fps, 1e-3), phase: 'encode' });
-              } else if (t % 4 === 0) onProgress({ done: 0, total, fps: 0, eta: 0, phase: 'warmup', warm: history ? (t - (b - depth)) / Math.max(1, depth) : (t - from + 1) / Math.max(1, a - from) });
+              const r = await A.gpu.call({ cmd: 'upload', index, frame: m.frame || null, show: now, grab: now ? grabOf(t) : undefined }, m.frame ? [m.frame] : []);
+              if (now) await encode(t, r.frame);
+              else if (!history) while (nextOut <= b && need(nextOut) <= index) await out(nextOut, index);
+              if (history || (index < need(a) && !now)) {
+                if (t % 4 === 0) onProgress({ done: 0, total, fps: 0, eta: 0, phase: 'warmup', warm: history ? (t - (b - depth)) / Math.max(1, depth) : (t - from + 1) / Math.max(1, need(a) - from + 1) });
+              }
               dec.postMessage({ cmd: 'ack' });
             }
           } catch (err) {

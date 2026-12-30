@@ -5016,8 +5016,8 @@ return { REC_SKIP, REC_INTER, REC_PCM, parsePacket, recordBuffers, compose };
 // The moshed effects in the engine (Time Map with Mosh on; the Slit Scan Mosh trail). The P-frames of
 // the video (the mosh analysis pass: the neomosh encoder at the mosh size) are applied to the picture
 // of the frame before, block by block (src/mosh/splice.js), with no I-frame:
-//   Time Map: each 16 x 16 block takes the P-frame of its own delayed time t − d (the map at the block
-//   centre). Where the delays of the blocks differ, the motion drags the picture of one time into the
+//   Time Map: each 16 x 16 block takes the P-frame of its own time t + d (the delay looks ahead; the
+//   map at the block centre). Where the delays of the blocks differ, the motion drags the picture of one time into the
 //   blocks of another: the mosh. One delay everywhere gives the plain (delayed) video.
 //   Refresh r: the picture moves a share r toward the plain effect each frame (else the errors stay).
 // The picture depends on all the frames before it: the frames are made in order. While they are,
@@ -5393,11 +5393,13 @@ class MoshFx {
   // The moshed picture of frame t in tex.out. o: { key (the settings that change the picture),
   // refresh, draw(t, tex, w, h) (draws the plain effect of frame t into tex, at the mosh size),
   // step(t) (one frame: the decoder picture of t − 1 -> t), span (the largest delay: the P-frames
-  // t − span .. t are used), need (the frames of history the plain effect of a frame reads),
-  // has(f) (the frame store holds frame f) }. Returns true when it is there.
+  // t .. t + span are used), need / ahead (the frames before / after t that the plain effect of a
+  // frame reads), last (the last frame, −1: none), has(f) (the frame store holds frame f) }. Returns
+  // true when it is there.
   ensure(t, o) {
     if (!this.ready()) return false;
-    this.win = [t - (o.span || 0) - this.walkMax() - CATCHUP, t];
+    this.win = [t - this.walkMax() - CATCHUP, t + (o.span || 0)];
+    this.last = o.last ?? -1;
     const t0 = performance.now();
     const key = `${this.key}|${o.key}`;
     if (key !== this.stateKey) {
@@ -5408,10 +5410,10 @@ class MoshFx {
     }
     if (this.lastT !== t) {
       // The steps a .. b read the plain effect of their frames: the store must hold its history.
-      const need = o.need || 0;
+      const need = o.need || 0, ahead = o.ahead || 0;
       const has = o.has || (() => true);
       const stored = (a, b) => {
-        for (let f = Math.max(0, a - need); f <= b; f++) if (!has(f)) return false;
+        for (let f = Math.max(0, a - need); f <= b + ahead; f++) if (!has(f)) return false;
         return true;
       };
       let from;
@@ -5449,7 +5451,9 @@ class MoshFx {
         o.step(j);
         this.refresh(o.draw, j, o.refresh);
         this.stats.steps++;
-        if (!this.pkts[j] && j > 0) this.exact = false; // (its P-frame is not there yet)
+        // (a P-frame that the step reads is not there yet: up to j + span, the last frame at most)
+        const far = this.last >= 0 ? Math.min(j + (o.span || 0), this.last) : j + (o.span || 0);
+        if ((!this.pkts[j] && j > 0) || (far > j && !this.pkts[far])) this.exact = false;
         if (this.exact && j % this.cpEvery === 0 && !this.cps.has(j)) this.saveCp(j);
       }
       if (from !== this.lastT + 1 || this.lastT === null) this.stats.seekMs = performance.now() - t0;
@@ -5460,18 +5464,21 @@ class MoshFx {
     return true;
   }
 
-  // One frame of the Time Map: each block takes the P-frame of t − its delay. A block whose time is
-  // before frame 1 (not online yet, or frame 0: the only I-frame) is the plain effect (draw).
+  // One frame of the Time Map: each block takes the P-frame of t + its delay. A block whose time is
+  // frame 0 (the only I-frame) or after the last frame (black) is the plain effect (draw).
   stepTimemap(t, delays, draw) {
     const D = this.dec;
+    const L = this.last;
+    const src = (i) => t + delays[i];
+    const plain = (s) => s < 1 || (L >= 0 && s > L);
     let early = false;
-    for (let i = 0; i < delays.length && !early; i++) early = t - delays[i] < 1;
+    for (let i = 0; i < delays.length && !early; i++) early = plain(src(i));
     if (early) {
       const P = this.planes;
       this.readEffect(draw, t, P);
       const W = this.w, cW = W >> 1;
       for (let i = 0; i < delays.length; i++) {
-        if (t - delays[i] >= 1) continue;
+        if (!plain(src(i))) continue;
         const mx = i % this.mbW, my = (i / this.mbW) | 0;
         for (let y = 0; y < 16; y++) {
           const o = (my * 16 + y) * W + mx * 16;
@@ -5486,12 +5493,12 @@ class MoshFx {
     }
     // The records this step reads stay in the cache while it does.
     const use = new Set();
-    for (let i = 0; i < delays.length; i++) if (t - delays[i] >= 1) use.add(t - delays[i]);
+    for (let i = 0; i < delays.length; i++) if (!plain(src(i))) use.add(src(i));
     this.inUse = use;
     try {
       compose(D, D, (i) => {
-        const s = t - delays[i];
-        return s >= 1 ? this.recs(s) : null;
+        const s = src(i);
+        return plain(s) ? null : this.recs(s);
       });
     } finally {
       this.inUse = null;
@@ -5729,8 +5736,7 @@ class Post {
     if (this.out.some((o) => o && o.key === key && o.f === t - 1)) return t;
     let a = Math.max(0, t - echoRunIn(s));
     // The frames of the store that the mode reads (the history of each frame of the run-in).
-    const need = this.e.historyNeed();
-    while (a < t && !this.e.storedRange(a - need, t)) a++;
+    while (a < t && !this.e.readsStored(a, t)) a++;
     return a;
   }
 
@@ -10816,7 +10822,7 @@ const QUAD_VERT = "#version 300 es\n// One triangle that covers the target. v_uv
 const UPLOAD_FRAG = "#version 300 es\n// Store upload (plan §6.3): the source frame (RGB, as the browser gives it), turned to the display\n// orientation and scaled to the working size, to BT.709 full-range Y (u_mode 0) or CbCr (u_mode 1).\nprecision highp float;\nuniform sampler2D u_src;\nuniform int u_rot;   // 0, 90, 180, 270: clockwise turn of the display picture\nuniform int u_mode;\nin vec2 v_uv;\nout vec4 o;\n\nvec2 srcUv(vec2 d) {\n  if (u_rot == 90) return vec2(d.y, 1.0 - d.x);\n  if (u_rot == 180) return vec2(1.0 - d.x, 1.0 - d.y);\n  if (u_rot == 270) return vec2(1.0 - d.y, d.x);\n  return d;\n}\n\nvoid main() {\n  vec3 c = texture(u_src, srcUv(v_uv)).rgb;\n  float y = dot(c, vec3(0.2126, 0.7152, 0.0722));\n  if (u_mode == 0) o = vec4(y, 0.0, 0.0, 1.0);\n  else o = vec4((c.b - y) / 1.8556 + 0.5, (c.r - y) / 1.5748 + 0.5, 0.0, 1.0);\n}\n";
 const STORE_GLSL = "// Read the frame store (plan §6.3): Y and CbCr layers -> RGB (BT.709 full range).\nuniform highp sampler2DArray u_storeY;\nuniform highp sampler2DArray u_storeC;\nuniform highp isampler2D u_layers; // N x 1: the frame index in each store layer\nuniform int u_n;\n\nvec3 storeRgb(vec2 uv, float layer) {\n  float y = texture(u_storeY, vec3(uv, layer)).r;\n  vec2 c = texture(u_storeC, vec3(uv, layer)).rg - 0.5;\n  return clamp(vec3(y + 1.5748 * c.y, y - 0.187324 * c.x - 0.468124 * c.y, y + 1.8556 * c.x), 0.0, 1.0);\n}\n\n// The layer of frame k, or -1 when frame k is not in the store (or k < 0).\nint layerOf(int k) {\n  if (k < 0 || u_n < 1) return -1;\n  int l = k % u_n;\n  return texelFetch(u_layers, ivec2(l, 0), 0).r == k ? l : -1;\n}\n\n// The colour of frame k at uv, and a = 1 when frame k is in the store (else black, a = 0).\nvec4 frameAt(int k, vec2 uv) {\n  int l = layerOf(k);\n  return l < 0 ? vec4(0.0) : vec4(storeRgb(uv, float(l)), 1.0);\n}\n\n// The luma of frame k at uv (0 when not in the store).\nfloat lumaAt(int k, vec2 uv) {\n  int l = layerOf(k);\n  return l < 0 ? 0.0 : texture(u_storeY, vec3(uv, float(l))).r;\n}\n";
 const SHOW_FRAG = "// Preview of one stored frame (Original view; the debug delay view of phase 3). u_layer < 0: black\n// (the frame is not in the store, or it is before frame 0: \"not online\", D8).\nuniform float u_layer;\nuniform bool u_noFlip; // into a texture (first row at the top), not the canvas\nin vec2 v_uv;\nout vec4 o;\n\nvoid main() {\n  vec2 uv = u_noFlip ? v_uv : vec2(v_uv.x, 1.0 - v_uv.y); // the canvas has its first row at the bottom\n  o = u_layer < 0.0 ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(storeRgb(uv, u_layer), 1.0);\n}\n";
-const TIMEMAP_FRAG = "// Mode 1, Time Map (plan §7.1). For each pixel: d = map value × Max delay (frames, after the delay\n// steps), src = t − d. src < 0: black (not online, D8). Frame blend: mix the two frames around src;\n// else the frame t − round(d). Each frame comes from the store at the same pixel. A frame that is not\n// in the store is black. u_view: 0 = result, 1 = original (frame t), 2 = the map.\nuniform highp sampler2D u_map;\nuniform int u_t;\nuniform float u_max;\nuniform int u_steps;\nuniform bool u_blend;\nuniform int u_view;\nuniform int u_comp;     // effect composite: 0 replace, 1 blend\nuniform vec2 u_shift;   // spatial offset at v = 1 (uv units)\n// Mosh (src/gpu/moshfx.js). u_raw: only the delayed pixels (no view, composite, look: the plain effect\n// that the mosh starts from and refreshes toward). u_mosh: the delayed pixels are the moshed picture.\nuniform bool u_raw;\nuniform bool u_mosh;\nuniform highp sampler2D u_moshTex; // RGBA, the first row at the top\n// RGB time split (plan neofx-plan-submodes.md §5.2): 0 off, 1 add (red d + amount, blue d − amount,\n// frames), 2 scale (red d × (1 + amount), blue d × (1 − amount)). Each delay within 0 .. Max delay.\nuniform int u_split;\nuniform float u_splitAmt;\nin vec2 v_uv;\nout vec4 o;\n\n// The pixel at suv of the frame t − dd (black before frame 0: not online).\nvec3 delayed(float dd, vec2 suv) {\n  float src = float(u_t) - dd;\n  if (src < -1e-3) return vec3(0.0);\n  src = max(src, 0.0);\n  if (u_blend) {\n    float k0 = floor(src);\n    float f = src - k0;\n    vec3 c = frameAt(int(k0), suv).rgb;\n    return f > 0.0 ? mix(c, frameAt(int(k0) + 1, suv).rgb, f) : c;\n  }\n  return frameAt(u_t - int(floor(dd + 0.5)), suv).rgb;\n}\n\nvoid main() {\n  vec2 uv = vec2(v_uv.x, 1.0 - v_uv.y); // the canvas has its first row at the bottom\n  vec3 base = frameAt(u_t, uv).rgb;\n  if (u_view == 1 && !u_raw) { o = vec4(base, 1.0); return; }\n  float v = texture(u_map, uv).r;\n  if (u_view == 2 && !u_raw) { o = vec4(v, v, v, 1.0); return; }\n  if (u_steps > 1) v = min(floor(v * float(u_steps)), float(u_steps - 1)) / float(u_steps - 1);\n  float d = v * u_max;\n  float src = float(u_t) - d;\n  // Not online (D8): black with Replace; transparent (the base shows) with Blend (§10.1).\n  if (src < -1e-3) { o = u_raw ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(u_comp == 0 ? vec3(0.0) : base, 1.0); return; } // the epsilon: float error of v × Max\n  src = max(src, 0.0);\n  vec2 suv = uv + v * u_shift; // spatial offset: the delayed pixel also moves\n  vec3 c = delayed(d, suv);\n  if (u_split > 0 && !u_raw && !u_mosh) {\n    float dr = u_split == 1 ? d + u_splitAmt : d * (1.0 + u_splitAmt);\n    float db = u_split == 1 ? d - u_splitAmt : d * (1.0 - u_splitAmt);\n    c.r = delayed(clamp(dr, 0.0, u_max), suv).r;\n    c.b = delayed(clamp(db, 0.0, u_max), suv).b;\n  }\n  if (u_raw) { o = vec4(c, 1.0); return; }\n  if (u_mosh) c = texture(u_moshTex, uv).rgb;\n  c = ageLook(c, d);\n  o = vec4(u_comp == 0 ? c : composite(base, c, u_opacity * decayAlpha(d)), 1.0);\n}\n";
+const TIMEMAP_FRAG = "// Mode 1, Time Map (plan §7.1). For each pixel: d = map value × Max delay (frames, after the delay\n// steps), src = t + d (changed: the delay looks ahead, so no frame before 0 is read; the player keeps\n// frames t .. t + Max delay in the store). src after the last frame (u_end): black (past the end; with\n// Loop pixels those frames are the start of the clip, in the store as the next pass, and u_end < 0).\n// Frame blend: mix the two frames around src; else the frame t + round(d). Each frame comes from the\n// store at the same pixel. A frame that is not in the store is black. u_view: 0 = result, 1 =\n// original (frame t), 2 = the map.\nuniform highp sampler2D u_map;\nuniform int u_t;\nuniform int u_end;      // the store index of the last frame (−1: none, Loop pixels)\nuniform float u_max;\nuniform int u_steps;\nuniform bool u_blend;\nuniform int u_view;\nuniform int u_comp;     // effect composite: 0 replace, 1 blend\nuniform vec2 u_shift;   // spatial offset at v = 1 (uv units)\n// Mosh (src/gpu/moshfx.js). u_raw: only the delayed pixels (no view, composite, look: the plain effect\n// that the mosh starts from and refreshes toward). u_mosh: the delayed pixels are the moshed picture.\nuniform bool u_raw;\nuniform bool u_mosh;\nuniform highp sampler2D u_moshTex; // RGBA, the first row at the top\n// RGB time split (plan neofx-plan-submodes.md §5.2): 0 off, 1 add (red d + amount, blue d − amount,\n// frames), 2 scale (red d × (1 + amount), blue d × (1 − amount)). Each delay within 0 .. Max delay.\nuniform int u_split;\nuniform float u_splitAmt;\nin vec2 v_uv;\nout vec4 o;\n\n// After the last frame (the epsilon: float error of v × Max).\nbool pastEnd(float src) { return u_end >= 0 && src > float(u_end) + 1e-3; }\n\n// The pixel at suv of the frame t + dd (black after the last frame).\nvec3 delayed(float dd, vec2 suv) {\n  float src = float(u_t) + dd;\n  if (pastEnd(src)) return vec3(0.0);\n  if (u_blend) {\n    float k0 = floor(src);\n    float f = src - k0;\n    vec3 c = frameAt(int(k0), suv).rgb;\n    int k1 = u_end >= 0 ? min(int(k0) + 1, u_end) : int(k0) + 1;\n    return f > 0.0 ? mix(c, frameAt(k1, suv).rgb, f) : c;\n  }\n  return frameAt(u_t + int(floor(dd + 0.5)), suv).rgb;\n}\n\nvoid main() {\n  vec2 uv = vec2(v_uv.x, 1.0 - v_uv.y); // the canvas has its first row at the bottom\n  vec3 base = frameAt(u_t, uv).rgb;\n  if (u_view == 1 && !u_raw) { o = vec4(base, 1.0); return; }\n  float v = texture(u_map, uv).r;\n  if (u_view == 2 && !u_raw) { o = vec4(v, v, v, 1.0); return; }\n  if (u_steps > 1) v = min(floor(v * float(u_steps)), float(u_steps - 1)) / float(u_steps - 1);\n  float d = v * u_max;\n  // Past the end: black with Replace; transparent (the base shows) with Blend (§10.1).\n  if (pastEnd(float(u_t) + d)) { o = u_raw ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(u_comp == 0 ? vec3(0.0) : base, 1.0); return; }\n  vec2 suv = uv + v * u_shift; // spatial offset: the delayed pixel also moves\n  vec3 c = delayed(d, suv);\n  if (u_split > 0 && !u_raw && !u_mosh) {\n    float dr = u_split == 1 ? d + u_splitAmt : d * (1.0 + u_splitAmt);\n    float db = u_split == 1 ? d - u_splitAmt : d * (1.0 - u_splitAmt);\n    c.r = delayed(clamp(dr, 0.0, u_max), suv).r;\n    c.b = delayed(clamp(db, 0.0, u_max), suv).b;\n  }\n  if (u_raw) { o = vec4(c, 1.0); return; }\n  if (u_mosh) c = texture(u_moshTex, uv).rgb;\n  c = ageLook(c, d);\n  o = vec4(u_comp == 0 ? c : composite(base, c, u_opacity * decayAlpha(d)), 1.0);\n}\n";
 const COMPOSITE_GLSL = "// Compositor (plan §10). The effect layer goes on the base with a blend mode (W3C Compositing and\n// Blending Level 1 formulas; Add, Subtract, Divide as in common editors) and an alpha:\n//   result = (1 − αs) · Cb + αs · B(Cb, Cs)      (the base is opaque)\n// Linear blend: the colours go to linear light (sRGB curve) for the blend and back.\nuniform int u_blendMode;\nuniform bool u_linear;\n\nvec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }\nvec3 toSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }\n\nfloat bDodge(float b, float s) { return b == 0.0 ? 0.0 : s >= 1.0 ? 1.0 : min(1.0, b / (1.0 - s)); }\nfloat bBurn(float b, float s) { return b >= 1.0 ? 1.0 : s == 0.0 ? 0.0 : 1.0 - min(1.0, (1.0 - b) / s); }\nfloat bHard(float b, float s) { return s <= 0.5 ? b * 2.0 * s : b + (2.0 * s - 1.0) - b * (2.0 * s - 1.0); }\nfloat bSoft(float b, float s) {\n  if (s <= 0.5) return b - (1.0 - 2.0 * s) * b * (1.0 - b);\n  float d = b <= 0.25 ? ((16.0 * b - 12.0) * b + 4.0) * b : sqrt(b);\n  return b + (2.0 * s - 1.0) * (d - b);\n}\nfloat bDivide(float b, float s) { return s == 0.0 ? (b == 0.0 ? 0.0 : 1.0) : min(1.0, b / s); }\n\nfloat lum(vec3 c) { return dot(c, vec3(0.3, 0.59, 0.11)); }\nvec3 clipColor(vec3 c) {\n  float l = lum(c), n = min(min(c.r, c.g), c.b), x = max(max(c.r, c.g), c.b);\n  if (n < 0.0) c = l + (c - l) * l / (l - n);\n  if (x > 1.0) c = l + (c - l) * (1.0 - l) / (x - l);\n  return c;\n}\nvec3 setLum(vec3 c, float l) { return clipColor(c + (l - lum(c))); }\nfloat sat(vec3 c) { return max(max(c.r, c.g), c.b) - min(min(c.r, c.g), c.b); }\nvec3 setSat(vec3 c, float s) {\n  float mx = max(max(c.r, c.g), c.b), mn = min(min(c.r, c.g), c.b);\n  if (mx <= mn) return vec3(0.0);\n  return (c - mn) * s / (mx - mn); // max -> s, min -> 0, mid scaled (the W3C SetSat)\n}\n\nvec3 blendColor(vec3 b, vec3 s, int m) {\n  if (m == 0) return s;\n  if (m == 1) return min(b + s, 1.0);\n  if (m == 2) return b + s - b * s;\n  if (m == 3) return max(b, s);\n  if (m == 4) return vec3(bDodge(b.r, s.r), bDodge(b.g, s.g), bDodge(b.b, s.b));\n  if (m == 5) return vec3(bHard(s.r, b.r), bHard(s.g, b.g), bHard(s.b, b.b)); // overlay = hard light, swapped\n  if (m == 6) return vec3(bSoft(b.r, s.r), bSoft(b.g, s.g), bSoft(b.b, s.b));\n  if (m == 7) return vec3(bHard(b.r, s.r), bHard(b.g, s.g), bHard(b.b, s.b));\n  if (m == 8) return b * s;\n  if (m == 9) return min(b, s);\n  if (m == 10) return vec3(bBurn(b.r, s.r), bBurn(b.g, s.g), bBurn(b.b, s.b));\n  if (m == 11) return max(b - s, 0.0);\n  if (m == 12) return abs(b - s);\n  if (m == 13) return b + s - 2.0 * b * s;\n  if (m == 14) return vec3(bDivide(b.r, s.r), bDivide(b.g, s.g), bDivide(b.b, s.b));\n  if (m == 15) return setLum(setSat(s, sat(b)), lum(b));\n  if (m == 16) return setLum(setSat(b, sat(s)), lum(b));\n  if (m == 17) return setLum(s, lum(b));\n  return setLum(b, lum(s)); // 18 luminosity\n}\n\n// A colour cs with alpha a over the opaque base cb, with blend mode `mode`.\nvec3 compositeWith(vec3 cb, vec3 cs, float a, int mode, bool lin) {\n  if (lin) {\n    cb = toLinear(cb);\n    cs = toLinear(cs);\n  }\n  vec3 r = clamp((1.0 - a) * cb + a * blendColor(cb, cs, mode), 0.0, 1.0);\n  return lin ? toSrgb(r) : r;\n}\n\n// The effect colour cs with alpha a over the opaque base cb (the effect blend mode).\nvec3 composite(vec3 cb, vec3 cs, float a) {\n  return compositeWith(cb, cs, a, u_blendMode, u_linear);\n}\n";
 const AGE_GLSL = "// Alpha and age (plan §10.3). Age: frames (Mode 1: the delay d).\nuniform float u_opacity;\nuniform int u_decay;            // 0 full, 1 linear, 2 exponential (half-life), 3 curve\nuniform float u_decayLen;       // frames\nuniform highp sampler2D u_decayCurve; // 256 x 1: alpha = 1 − curve(age / length)\nuniform float u_maxAge;         // the age at \"max age\" (tint and brightness)\nuniform bool u_tintOn;\nuniform vec3 u_tint[4];         // new -> old\nuniform int u_tintN;            // 2..4\nuniform float u_tintAmount;\nuniform float u_ageBright;      // the brightness multiplier at max age\n\nfloat decayAlpha(float age) {\n  float u = age / max(u_decayLen, 1e-3);\n  if (u_decay == 1) return clamp(1.0 - u, 0.0, 1.0);\n  if (u_decay == 2) return exp2(-u);\n  if (u_decay == 3) {\n    float x = clamp(u, 0.0, 1.0) * 255.0;\n    float i = floor(min(x, 254.0));\n    return 1.0 - mix(texelFetch(u_decayCurve, ivec2(int(i), 0), 0).r, texelFetch(u_decayCurve, ivec2(int(i) + 1, 0), 0).r, x - i);\n  }\n  return 1.0;\n}\n\n// Age tint (a ramp of 2 to 4 colours, multiplied, by amount) and age brightness.\nvec3 ageLook(vec3 c, float age) {\n  float u = clamp(age / max(u_maxAge, 1e-3), 0.0, 1.0);\n  if (u_tintOn) {\n    float x = u * float(u_tintN - 1);\n    int i = min(int(floor(x)), u_tintN - 2);\n    vec3 t = mix(u_tint[i], u_tint[i + 1], x - float(i));\n    c = mix(c, c * t, u_tintAmount);\n  }\n  return clamp(c * mix(1.0, u_ageBright, u), 0.0, 1.0);\n}\n";
 const COMPTEST_FRAG = "// Tests (plan §13.2): the compositor on given colours. u_b: base, u_s: effect (alpha in .a).\nuniform highp sampler2D u_b;\nuniform highp sampler2D u_s;\nin vec2 v_uv;\nout vec4 o;\n\nvoid main() {\n  ivec2 p = ivec2(gl_FragCoord.xy);\n  vec4 s = texelFetch(u_s, p, 0);\n  o = vec4(composite(texelFetch(u_b, p, 0).rgb, s.rgb, s.a), 1.0);\n}\n";
@@ -10925,9 +10931,21 @@ class Engine {
     return s.mode === 'timemap' && !!s.timemap.mosh;
   }
 
-  // The frame store holds frame f (frames before 0 are black: there).
+  // Time Map: the store index of the last frame; −1 with Loop pixels (the store indices go on into the
+  // next pass: the frames after the end are the start of the loop).
+  get endIndex() {
+    return this.depthCap !== Infinity ? -1 : Math.max(0, (this.frameCount || 1) - 1);
+  }
+
+  // The frame store holds frame f (frames before 0 and after the last are black: there).
   hasFrame(f) {
-    return f < 0 || this.clock || (this.layerFrame && this.n > 0 && this.layerFrame[f % this.n] === f); // (a clock: no frames, all there)
+    return f < 0 || (this.endIndex >= 0 && f > this.endIndex) || this.clock || (this.layerFrame && this.n > 0 && this.layerFrame[f % this.n] === f); // (a clock: no frames, all there)
+  }
+
+  // The store holds the frames that the mode's draws of frames a .. b read.
+  readsStored(a, b) {
+    const [back, ahead] = this.framesNeed();
+    return this.storedRange(a - back, b + ahead);
   }
 
   // The store holds every frame of a .. b.
@@ -10936,13 +10954,14 @@ class Engine {
     return true;
   }
 
-  // The frames of history that the mode's draw of a frame reads from the store.
-  historyNeed() {
+  // The frames that the mode's draw of frame t reads from the store: [back, ahead] (t − back .. t +
+  // ahead). Time Map: the delay looks ahead (t + d); the Motion map reads frames before t.
+  framesNeed() {
     const s = this.settings;
-    if (!s || s.mode !== 'timemap') return 0;
+    if (!s || s.mode !== 'timemap') return [0, 0];
     const M = s.map;
     const motion = M.source === 'builtin' && M.type === 'motion' ? M.params.motion.frames + 1 : 0;
-    return Math.max(Math.min(Math.ceil(soundMax(s, 'timemap.maxDelay')), Math.max(0, this.n - 1), this.depthCap), motion);
+    return [motion, Math.min(Math.ceil(soundMax(s, 'timemap.maxDelay')), Math.max(0, this.n - 1), this.depthCap)];
   }
 
   handle(m) {
@@ -10950,7 +10969,8 @@ class Engine {
     if (m.cmd === 'configure') return this.configure(m);
     if (m.cmd === 'upload') {
       if (m.frame) this.put(m.index, m.frame); // (none: a clock, an audio file or a still in ASCII mode)
-      if (m.show) this.render(m.index);
+      // (showIndex: another frame to draw: Time Map draws frame t after frame t + Max delay came)
+      if (m.show) this.render(m.showIndex ?? m.index);
       if (m.show && m.grab) {
         // The canvas as a VideoFrame for the encoder, at once (the drawing buffer is not kept).
         const frame = new VideoFrame(this.canvas, { timestamp: m.grab.timestamp, duration: m.grab.duration, alpha: 'discard' });
@@ -11438,6 +11458,7 @@ class Engine {
     gl.uniform1i(p.u.u_layers, 4);
     gl.uniform1i(p.u.u_n, this.n);
     gl.uniform1i(p.u.u_t, index);
+    gl.uniform1i(p.u.u_end, this.endIndex);
     // The moshed picture: delays up to the video length (the P-frames, not the store); the plain
     // effect (and Refresh toward it): what the store holds.
     const max = mosh ? this.moshMaxDelay() : Math.min(s.timemap.maxDelay, this.n - 1, this.depthCap);
@@ -11487,7 +11508,9 @@ class Engine {
     return mf.ensure(index, {
       key: this.moshKeyTimemap(),
       span: maxDelay,
-      need: Math.max(Math.min(s.timemap.maxDelay, this.n - 1, this.depthCap), motion),
+      last: this.endIndex,
+      need: motion,
+      ahead: Math.min(s.timemap.maxDelay, this.n - 1, this.depthCap),
       has: (f) => this.hasFrame(f),
       refresh: (s.mosh && s.mosh.refresh) || 0,
       draw: (t, tex, w, h) => {
@@ -12127,6 +12150,9 @@ return { checkPlatform, gpuNotes };
 // Each decoded frame goes into the frame store of the GPU engine (also the warm-up frames and the
 // frames that playback drops), so the store always holds the frames before the playhead. A seek
 // decodes only the frames of max(0, t - depth) .. t that are not in the store.
+// Time Map looks ahead (a pixel shows frame t + its delay): with ahead > 0 the store holds the frames
+// t − back .. t + ahead (back = depth − ahead); frame t is drawn once frame t + ahead is there (the
+// last frame at most; with Loop pixels the start of the loop follows as the next pass).
 
 function makeWorker(src) {
   const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
@@ -12153,7 +12179,8 @@ class Player {
     this.current = -1; // the frame index on the preview
     this.playing = false;
     this.loop = false;
-    this.depth = 0; // frames of history that the effect needs (Mode 1: Max delay)
+    this.depth = 0; // frames that the effect needs in the store, before and after the playhead
+    this.ahead = 0; // of those, the frames after the playhead (Time Map: Max delay)
     this.n = 0; // store layers
     this.have = new Int32Array(0); // the frame index in each store layer (mirror of the engine)
     this.busy = false; // a seek runs
@@ -12275,9 +12302,31 @@ class Player {
     if (this.opts.onProgress) this.opts.onProgress(f);
   }
 
-  // The history depth that the store can hold.
+  // The frames (before and after the playhead) that the store can hold.
   get usableDepth() {
     return Math.max(0, Math.min(this.depth, this.n - 1, this.wrap ? this.wrap.L - 1 : Infinity));
+  }
+
+  // The look-ahead (frames after the playhead) and the history before it, within usableDepth.
+  get aheadU() {
+    return Math.max(0, Math.min(this.ahead, this.usableDepth));
+  }
+
+  get backU() {
+    return this.usableDepth - this.aheadU;
+  }
+
+  // The last store index that the draw of store index v reads (the last frame at most; with Loop
+  // pixels the store indices go on into the next pass).
+  top(v) {
+    return this.wrap ? v + this.aheadU : Math.min(v + this.aheadU, this.frameCount - 1);
+  }
+
+  // Real frame -> its pass for a job whose store indices start at 'from' (the window is shorter than
+  // the loop: each frame once).
+  passFrom(from) {
+    const W = this.wrap, pass = this.pass;
+    return W ? (r) => Math.ceil((from - r) / W.L) : () => pass;
   }
 
   // The first frame of from..t that is not in the store, or t + 1.
@@ -12309,6 +12358,7 @@ class Player {
     this.target = p.t;
     const pass = this.pass;
     const v = this.virt(p.t);
+    if (this.aheadU > 0) return this.seekAhead(p, v);
     let from = this.firstMissing(Math.max(0, v - this.usableDepth), v);
     // (ASCII mode: the picture of frame v is on the main thread, not only in the store; when it is
     // not there, the frame is decoded again.)
@@ -12339,6 +12389,36 @@ class Player {
     this.jobPass = () => pass;
     this.renderAfter = null;
     this.wk.postMessage({ cmd: 'seek', job: ++this.job, t: p.t, from: from - (W ? pass * W.L : 0) });
+  }
+
+  // A seek with the look-ahead: the frames v − back .. top(v) that are not in the store (with Loop
+  // pixels some in the pass before or after), all as warm-up; then frame v is drawn.
+  seekAhead(p, v) {
+    const hi = this.top(v);
+    const from = this.firstMissing(Math.max(0, v - this.backU), hi);
+    if (from > hi) {
+      const job = ++this.job;
+      this.opts.render(v).then(() => {
+        if (job !== this.job) return;
+        this.current = p.t;
+        this.vcur = v;
+        this.finishSeek();
+      }, (e) => this.seekFailed(job, e));
+      return;
+    }
+    const W = this.wrap;
+    const ranges = [];
+    for (let V = from; V <= hi;) {
+      const q = W ? Math.floor((V - W.a) / W.L) : 0;
+      const end = W ? Math.min(hi, W.a + W.L - 1 + q * W.L) : hi;
+      ranges.push([V - (W ? q * W.L : 0), end - (W ? q * W.L : 0)]);
+      V = end + 1;
+    }
+    this.warm = { from, total: hi - from + 1, done: 0 };
+    this.stats.decodeJobs++;
+    this.jobPass = this.passFrom(from);
+    this.renderAfter = { t: p.t, v };
+    this.wk.postMessage({ cmd: 'seek', job: ++this.job, t: p.t, ranges, allWarm: true });
   }
 
   // The render of a seek failed (the GPU was reset): the seek ends, so the next one can run (a
@@ -12372,6 +12452,7 @@ class Player {
     const [a, b] = this.range();
     let from = this.current + 1;
     if (from > b || from < a) from = a;
+    if (this.aheadU > 0) return this.playAhead(from, a, b);
     const W = this.wrap;
     const v = this.virt(from);
     // Perfect loop: a history in the pass before that is not in the store: a seek loads it first.
@@ -12389,6 +12470,7 @@ class Player {
     this.jobPass = () => pass;
     this.renderAfter = null;
     this.playing = true;
+    this.aheadPlay = false;
     this.pendingSeek = null;
     this.busy = false;
     this.queue = [];
@@ -12401,6 +12483,50 @@ class Player {
     this.stats.decodeJobs++;
     if (this.opts.onPlay) this.opts.onPlay(this.info.times[from]);
     this.wk.postMessage({ cmd: 'play', job: ++this.job, from: Math.min(start, from), to: b });
+    this.raf = requestAnimationFrame((now) => this.tick(now));
+    this.state();
+  }
+
+  // Playback with the look-ahead: the decode starts at the first frame of the window of 'from' that
+  // is not in the store and goes on to the end (with Loop pixels: then the start of the loop again as
+  // the next pass, as far as the last frame needs; each part with its pass, phase = pass − this pass).
+  // The clock starts when the window of 'from' is there; the tick draws frame t when its time comes
+  // and frame top(t) is there.
+  playAhead(from, a, b) {
+    const W = this.wrap;
+    const v = this.virt(from);
+    const pass = this.pass;
+    const endV = W ? this.virt(W.a, pass + 1) + this.aheadU - 1 : b;
+    let V = this.firstMissing(Math.max(0, v - this.backU), this.top(v));
+    if (V > this.top(v)) V = this.top(v) + 1;
+    const parts = [];
+    while (V <= endV) {
+      const q = W ? Math.floor((V - W.a) / W.L) : pass;
+      const end = W ? Math.min(endV, W.a + W.L - 1 + q * W.L) : endV;
+      parts.push([V - (W ? q * W.L : 0), end - (W ? q * W.L : 0), q - pass]);
+      V = end + 1;
+    }
+    this.jobPass = (r, phase) => pass + (phase || 0);
+    this.renderAfter = null;
+    this.playing = true;
+    this.aheadPlay = true;
+    this.pendingSeek = null;
+    this.busy = false;
+    this.queue = [];
+    this.clock = null;
+    this.log = [];
+    this.showFrom = from;
+    this.lastOut = from - 1;
+    this.renderPending = false;
+    this.decodeDone = !parts.length;
+    this.stats = { ...this.stats, shown: 0, dropped: 0, t0: performance.now(), fps: 0 };
+    this.playTo = b;
+    if (this.opts.onPlay) this.opts.onPlay(this.info.times[from]);
+    ++this.job;
+    if (parts.length) {
+      this.stats.decodeJobs++;
+      this.wk.postMessage({ cmd: 'play', job: this.job, parts });
+    }
     this.raf = requestAnimationFrame((now) => this.tick(now));
     this.state();
   }
@@ -12426,8 +12552,8 @@ class Player {
   }
 
   // Into the store (and on the preview when show). The decode worker gets its ack after the upload.
-  deliver(t, frame, show) {
-    const index = this.virt(t, this.jobPass(t));
+  deliver(t, frame, show, phase = 0) {
+    const index = this.virt(t, this.jobPass(t, phase));
     if (this.n) this.have[index % this.n] = index;
     if (show) {
       this.current = t;
@@ -12447,8 +12573,8 @@ class Player {
     if (m.cmd === 'frame') {
       if (m.job !== this.job) return this.drop(m.frame);
       if (this.playing) {
-        if (m.index < this.showFrom) this.deliver(m.index, m.frame, false); // warm-up: no clock
-        else this.queue.push({ index: m.index, frame: m.frame });
+        if (!this.aheadPlay && m.index < this.showFrom) this.deliver(m.index, m.frame, false); // warm-up: no clock
+        else this.queue.push({ index: m.index, frame: m.frame, phase: m.phase || 0 });
         return;
       }
       if (m.warm) {
@@ -12491,6 +12617,7 @@ class Player {
   // The frames before showFrom are the warm-up (history): into the store at once.
   tick(now) {
     if (!this.playing) return;
+    if (this.aheadPlay) return this.tickAhead(now);
     const T = this.info.times;
     while (this.queue.length && this.queue[0].index < this.showFrom) {
       const q = this.queue.shift();
@@ -12526,6 +12653,72 @@ class Player {
         if (this.opts.onStop) this.opts.onStop(); // the next pass starts its own sound
         this.current = -1;
         if (this.wrap) this.pass++; // the next pass: its history is the end of this one
+        this.play();
+        return;
+      }
+      this.pause();
+      return;
+    }
+    this.raf = requestAnimationFrame((n) => this.tick(n));
+  }
+
+  // The tick of a playback with the look-ahead: the newest frame t that is due is drawn once the
+  // store holds frame top(t) (the frames up to it go in first); a draw at a time (the frames between
+  // are dropped). At the end of the decode, the last frames are drawn with what there is.
+  tickAhead(now) {
+    const T = this.info.times;
+    const vq = (q) => this.virt(q.index, this.jobPass(q.index, q.phase));
+    if (!this.clock) {
+      // The window of the first frame into the store; the clock waits for it.
+      const hi0 = this.top(this.virt(this.showFrom));
+      while (this.queue.length && vq(this.queue[0]) <= hi0) {
+        const q = this.queue.shift();
+        this.deliver(q.index, q.frame, false, q.phase);
+      }
+      if (!this.inStore(hi0) && !(this.decodeDone && !this.queue.length)) {
+        this.raf = requestAnimationFrame((n) => this.tick(n));
+        return;
+      }
+      this.clock = { wall: now, us: T[this.showFrom] };
+      if (this.opts.onClock) this.opts.onClock(this.clock);
+    }
+    const fileUs = this.clock.us + (now - this.clock.wall) * 1000;
+    let s = this.lastOut;
+    while (s + 1 <= this.playTo && T[s + 1] <= fileUs + 4000) s++;
+    if (s > this.lastOut && !this.renderPending) {
+      const v = this.virt(s), hi = this.top(v);
+      while (this.queue.length && vq(this.queue[0]) <= hi) {
+        const q = this.queue.shift();
+        this.deliver(q.index, q.frame, false, q.phase);
+      }
+      if (this.inStore(hi) || (this.decodeDone && !this.queue.length)) {
+        this.stats.dropped += s - this.lastOut - 1;
+        this.lastOut = s;
+        this.renderPending = true;
+        const job = this.job;
+        this.opts.render(v).then(() => {
+          if (job !== this.job) return;
+          this.current = s;
+          this.vcur = v;
+          this.log.push(s);
+          this.stats.shown++;
+          const sec = (now - this.stats.t0) / 1000;
+          if (sec > 0.5) this.stats.fps = this.stats.shown / sec;
+          this.state();
+        }, (e) => this.fail(e.message)).finally(() => {
+          if (job === this.job) this.renderPending = false;
+        });
+      }
+    }
+    // (the end: the last frame to play, or the last frame of the file when the decode gave no more)
+    if (this.lastOut >= Math.min(this.playTo, T.length - 1) && !this.renderPending) {
+      for (const q of this.queue) this.deliver(q.index, q.frame, false, q.phase); // (the next pass: its start)
+      this.queue = [];
+      if (this.loop) {
+        this.playing = false;
+        if (this.opts.onStop) this.opts.onStop();
+        this.current = -1;
+        if (this.wrap) this.pass++;
         this.play();
         return;
       }
@@ -14357,12 +14550,18 @@ class Exporter {
       const wrapL = !ascii && A.wrap && A.wrap() ? total : 0;
       // (The mosh asks for some frames more than the effect needs: as many as the store holds.)
       const want = ascii ? 0 : wrapL ? Math.min(A.depth(), wrapL - 1) : A.depth();
+      // Time Map looks ahead (a pixel shows frame t + its delay): frame t is drawn once frame t +
+      // ahead is in the store (the last frame at most; with Loop pixels the start of the range again,
+      // at frame index + 2L).
+      const aheadWant = ascii || !A.ahead ? 0 : Math.min(A.ahead(), want);
       const hard = ascii ? 0 : A.hardDepth ? (wrapL ? Math.min(A.hardDepth(), wrapL - 1) : A.hardDepth()) : want;
       // Loop pixels, Slit Scan: the source frames of the trail wrap into the range (the analysis pass
       // fills the history of every frame).
       const slitLoop = A.slitLoop && A.slitLoop() ? [a, total] : null;
       if (!ascii) await A.gpu.call({ cmd: 'wrap', cap: wrapL ? wrapL - 1 : null, forget: true, loop: slitLoop });
-      const depth = Math.min(want, conf.n - 1);
+      const win = Math.min(want, conf.n - 1);
+      const ahead = Math.min(aheadWant, win);
+      const depth = win - ahead; // (the history before frame a)
       if (hard > conf.n - 1) throw new Error(`The Max delay (${hard} frames) is more than the buffer at ${Math.min(width, height)}p (${conf.n} frames). Choose a lower resolution.`);
       if (!ascii && A.settings.mode === 'slitscan') {
         onProgress({ done: 0, total, fps: 0, eta: 0, phase: 'analysis' });
@@ -14410,8 +14609,13 @@ class Exporter {
       const dec = makeWorker(A.decodeSrc);
       this.workers.push(dec);
       const from = wrapL ? a : Math.max(0, a - depth);
-      // Decode jobs: 1 = the end of the range (perfect loop history), 2 = from .. b.
+      // Decode jobs: 1 = the end of the range (perfect loop history), 2 = from .. b, 3 = the start of
+      // the range again (Loop pixels with the look-ahead: the next pass).
       const firstJob = wrapL && depth > 0 ? 1 : 2;
+      const thirdJob = wrapL && ahead > 0;
+      // The frames to draw: frame s once the store index need(s) is in the store.
+      const need = (s) => (wrapL ? s + wrapL + ahead : Math.min(s + ahead, b));
+      let nextOut = a;
       let done = 0, lastKey = -Infinity;
       const t0 = performance.now();
       await new Promise((resolve, reject) => {
@@ -14422,6 +14626,40 @@ class Exporter {
         dec.onmessage = (e) => {
           chain = chain.then(() => handle(e.data));
         };
+        const grabOf = (s) => ({
+          timestamp: Math.round(((pts(s) - pts(a)) * 1e6) / ts),
+          duration: Math.round(((s + 1 < info.times.length ? pts(s + 1) - pts(s) : durOf(s)) * 1e6) / ts),
+        });
+        // Frame s (drawn) to the encoder. The rendered frame is closed here when it does not get to
+        // the encoder (a cancel, an encoder error): a VideoFrame holds its memory until it is closed.
+        const encode = async (s, frame) => {
+          const us = grabOf(s).timestamp;
+          frames.add(us, s);
+          const key = us - lastKey >= opts.keyint * 1e6;
+          if (key) lastKey = us;
+          try {
+            await waitFor(() => queue <= MAX_ENCODE_QUEUE);
+            queue++;
+            enc.postMessage({ cmd: 'frame', frame, key }, [frame]);
+          } catch (err) {
+            try { frame.close(); } catch { /* closed */ }
+            throw err;
+          }
+          done++;
+          nextOut = s + 1;
+          const sec = (performance.now() - t0) / 1000;
+          const fps = done / Math.max(sec, 1e-3);
+          onProgress({ done, total, fps, eta: (total - done) / Math.max(fps, 1e-3), phase: 'encode' });
+        };
+        // Draw frame s (its store index) with no upload, and encode it.
+        const out = async (s) => {
+          if (this.cancelled) {
+            nextOut = b + 1;
+            return;
+          }
+          const r = await A.gpu.call({ cmd: 'upload', index: s + wrapL, frame: null, show: true, grab: grabOf(s) });
+          await encode(s, r.frame);
+        };
         const handle = async (m) => {
           try {
             if (m.cmd === 'info') {
@@ -14430,7 +14668,12 @@ class Exporter {
             } else if (m.cmd === 'error') fail(new Error(m.message));
             else if (m.cmd === 'done') {
               if (m.job === 1) dec.postMessage({ cmd: 'play', job: 2, from, to: b });
-              else resolve();
+              else if (m.job === 2 && thirdJob) dec.postMessage({ cmd: 'play', job: 3, from: a, to: a + ahead - 1 });
+              else {
+                // (frames that the end of the file did not give: drawn with what there is)
+                while (nextOut <= b) await out(nextOut, Infinity);
+                resolve();
+              }
             } else if (m.cmd === 'frame') {
               const t = m.index;
               if (this.cancelled) {
@@ -14438,31 +14681,16 @@ class Exporter {
                 return;
               }
               const history = m.job === 1;
-              const show = !history && t >= a;
-              const index = history ? t : t + wrapL;
-              const us = Math.round(((pts(t) - pts(a)) * 1e6) / ts);
-              const durUs = Math.round(((t + 1 < info.times.length ? pts(t + 1) - pts(t) : durOf(t)) * 1e6) / ts);
+              const index = history ? t : t + (m.job === 3 ? 2 : 1) * wrapL;
+              // The frame that this upload completes (look-ahead 0: this frame, drawn in the same call).
+              const now = !history && ahead === 0 && t >= a && t === nextOut;
               // (A clock, ASCII mode: no video frame; the engine draws the frame from its time.)
-              const r = await A.gpu.call({ cmd: 'upload', index, frame: m.frame || null, show, grab: show ? { timestamp: us, duration: durUs } : undefined }, m.frame ? [m.frame] : []);
-              if (show) {
-                frames.add(us, t);
-                const key = us - lastKey >= opts.keyint * 1e6;
-                if (key) lastKey = us;
-                // The rendered frame is closed here when it does not get to the encoder (a cancel,
-                // an encoder error): a VideoFrame holds its memory until it is closed.
-                try {
-                  await waitFor(() => queue <= MAX_ENCODE_QUEUE);
-                  queue++;
-                  enc.postMessage({ cmd: 'frame', frame: r.frame, key }, [r.frame]);
-                } catch (err) {
-                  try { r.frame.close(); } catch { /* closed */ }
-                  throw err;
-                }
-                done++;
-                const sec = (performance.now() - t0) / 1000;
-                const fps = done / Math.max(sec, 1e-3);
-                onProgress({ done, total, fps, eta: (total - done) / Math.max(fps, 1e-3), phase: 'encode' });
-              } else if (t % 4 === 0) onProgress({ done: 0, total, fps: 0, eta: 0, phase: 'warmup', warm: history ? (t - (b - depth)) / Math.max(1, depth) : (t - from + 1) / Math.max(1, a - from) });
+              const r = await A.gpu.call({ cmd: 'upload', index, frame: m.frame || null, show: now, grab: now ? grabOf(t) : undefined }, m.frame ? [m.frame] : []);
+              if (now) await encode(t, r.frame);
+              else if (!history) while (nextOut <= b && need(nextOut) <= index) await out(nextOut, index);
+              if (history || (index < need(a) && !now)) {
+                if (t % 4 === 0) onProgress({ done: 0, total, fps: 0, eta: 0, phase: 'warmup', warm: history ? (t - (b - depth)) / Math.max(1, depth) : (t - from + 1) / Math.max(1, need(a) - from + 1) });
+              }
               dec.postMessage({ cmd: 'ack' });
             }
           } catch (err) {
@@ -17579,6 +17807,12 @@ function analysisStored(index) {
 }
 
 // The history that the effect needs: Mode 1, the Max delay (and the frames of the Motion map).
+// The frames that the effect needs in the store around the playhead: before it and after it (the
+// look-ahead of Time Map: a pixel shows frame t + its delay). effectDepth: both together.
+function effectAhead() {
+  if (settings.view === 'original' || settings.mode !== 'timemap') return 0;
+  return Math.min(Math.ceil(soundMax(settings, 'timemap.maxDelay')), Math.max(0, store.n - 1));
+}
 function effectDepth(hard = false) {
   if (settings.view === 'original') return 0;
   // Mosh: the frames before a seek, for the frames that the mosh makes first (as many as the store holds).
@@ -17586,8 +17820,9 @@ function effectDepth(hard = false) {
   if (settings.mode !== 'timemap') return Math.min(pre, Math.max(0, store.n - 1)); // (Slit Scan: else the slit history; ASCII: a frame alone)
   const m = settings.map;
   const motion = m.source === 'builtin' && m.type === 'motion' ? m.params.motion.frames + 1 : 0;
-  const need = Math.max(Math.min(Math.ceil(soundMax(settings, 'timemap.maxDelay')), Math.max(0, store.n - 1)), motion);
-  return pre ? Math.min(need + pre, Math.max(need, store.n - 1)) : need;
+  const ahead = effectAhead();
+  // (the look-ahead first; the history before the playhead as far as the store holds it)
+  return Math.min(ahead + motion + pre, Math.max(ahead, store.n - 1));
 }
 
 // The map thumbnails (plan §12.4): each built-in map with its params, at the current frame.
@@ -17648,10 +17883,18 @@ async function applySettings() {
   const r = gpu.setSettings(clone(settings));
   quiet(r); // (awaited below; a failure before that is not an unhandled one)
   await syncWrap();
-  const depth = effectDepth();
-  const more = depth > player.depth;
+  const depth = effectDepth(), ahead = effectAhead();
+  const more = depth > player.depth || ahead > player.ahead;
+  const restart = ahead > player.ahead && player.playing; // (the decode must reach further ahead)
   player.depth = depth;
-  if (more && player.info && !player.playing && player.current >= 0) await player.seek(player.current);
+  player.ahead = ahead;
+  if (more && player.info && player.current >= 0) {
+    // (playing: again from the frame on the preview, with the new window)
+    if (restart) {
+      player.pause();
+      player.play();
+    } else if (!player.playing) await player.seek(player.current);
+  }
   await r;
 }
 
@@ -18113,6 +18356,7 @@ async function exportVideo(opts, onProgress = () => {}) {
     }),
     depth: () => effectDepth(),
     hardDepth: () => effectDepth(true),
+    ahead: () => effectAhead(),
     wrap: wrapOn,
     slitLoop: slitLoopOn,
     keys: () => fileKeys(currentFile),
@@ -19373,14 +19617,14 @@ async function decodeSegments(job, segments, want, deliver) {
 }
 
 // Wait until the page has fewer than MAX_IN_FLIGHT frames, then send the frame.
-async function sendFrame(job, t, frame, warm) {
+async function sendFrame(job, t, frame, warm, phase = 0) {
   while (W.inFlight >= MAX_IN_FLIGHT && job === W.job) await wait();
   if (job !== W.job) {
     frame.close();
     return;
   }
   W.inFlight++;
-  post({ cmd: 'frame', job, index: t, warm, frame }, [frame]);
+  post({ cmd: 'frame', job, index: t, warm, phase, frame }, [frame]);
 }
 
 // The clean sync samples (IDR): seeks start only there. The first sample is always one. The head of
@@ -19454,17 +19698,24 @@ async function seek(m) {
   if (ok) post({ cmd: 'done', job: m.job });
 }
 
+// parts: [[from, to, phase], ...] decoded one after the other, each frame with its phase (Time Map with
+// Loop pixels: the start of the loop again, for the next pass); else from .. to (phase 0).
 async function play(m) {
   const n = W.tl.frames.length;
-  const from = Math.max(0, Math.min(n - 1, m.from));
-  const to = Math.max(from, Math.min(n - 1, m.to ?? n - 1));
-  // One segment: from the sync sample of 'from' to the last sample that 'to' needs.
-  const seg = planSegments(W.tl, [from])[0];
-  let end = seg.end;
-  for (let i = from; i <= to; i++) end = Math.max(end, W.tl.frames[i].sample);
-  seg.end = end;
-  const ok = await decodeSegments(m.job, [seg], (i) => i >= from && i <= to, (i, f) => sendFrame(m.job, i, f, false));
-  if (ok) post({ cmd: 'done', job: m.job });
+  const parts = m.parts || [[m.from, m.to ?? n - 1, 0]];
+  for (const [f0, t0, phase] of parts) {
+    const from = Math.max(0, Math.min(n - 1, f0));
+    const to = Math.min(n - 1, t0);
+    if (to < from) continue;
+    // One segment: from the sync sample of 'from' to the last sample that 'to' needs.
+    const seg = planSegments(W.tl, [from])[0];
+    let end = seg.end;
+    for (let i = from; i <= to; i++) end = Math.max(end, W.tl.frames[i].sample);
+    seg.end = end;
+    const ok = await decodeSegments(m.job, [seg], (i) => i >= from && i <= to, (i, f) => sendFrame(m.job, i, f, false, phase || 0));
+    if (!ok) return;
+  }
+  post({ cmd: 'done', job: m.job });
 }
 
 async function thumbs(m) {

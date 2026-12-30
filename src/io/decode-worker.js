@@ -133,14 +133,14 @@ async function decodeSegments(job, segments, want, deliver) {
 }
 
 // Wait until the page has fewer than MAX_IN_FLIGHT frames, then send the frame.
-async function sendFrame(job, t, frame, warm) {
+async function sendFrame(job, t, frame, warm, phase = 0) {
   while (W.inFlight >= MAX_IN_FLIGHT && job === W.job) await wait();
   if (job !== W.job) {
     frame.close();
     return;
   }
   W.inFlight++;
-  post({ cmd: 'frame', job, index: t, warm, frame }, [frame]);
+  post({ cmd: 'frame', job, index: t, warm, phase, frame }, [frame]);
 }
 
 // The clean sync samples (IDR): seeks start only there. The first sample is always one. The head of
@@ -214,17 +214,24 @@ async function seek(m) {
   if (ok) post({ cmd: 'done', job: m.job });
 }
 
+// parts: [[from, to, phase], ...] decoded one after the other, each frame with its phase (Time Map with
+// Loop pixels: the start of the loop again, for the next pass); else from .. to (phase 0).
 async function play(m) {
   const n = W.tl.frames.length;
-  const from = Math.max(0, Math.min(n - 1, m.from));
-  const to = Math.max(from, Math.min(n - 1, m.to ?? n - 1));
-  // One segment: from the sync sample of 'from' to the last sample that 'to' needs.
-  const seg = planSegments(W.tl, [from])[0];
-  let end = seg.end;
-  for (let i = from; i <= to; i++) end = Math.max(end, W.tl.frames[i].sample);
-  seg.end = end;
-  const ok = await decodeSegments(m.job, [seg], (i) => i >= from && i <= to, (i, f) => sendFrame(m.job, i, f, false));
-  if (ok) post({ cmd: 'done', job: m.job });
+  const parts = m.parts || [[m.from, m.to ?? n - 1, 0]];
+  for (const [f0, t0, phase] of parts) {
+    const from = Math.max(0, Math.min(n - 1, f0));
+    const to = Math.min(n - 1, t0);
+    if (to < from) continue;
+    // One segment: from the sync sample of 'from' to the last sample that 'to' needs.
+    const seg = planSegments(W.tl, [from])[0];
+    let end = seg.end;
+    for (let i = from; i <= to; i++) end = Math.max(end, W.tl.frames[i].sample);
+    seg.end = end;
+    const ok = await decodeSegments(m.job, [seg], (i) => i >= from && i <= to, (i, f) => sendFrame(m.job, i, f, false, phase || 0));
+    if (!ok) return;
+  }
+  post({ cmd: 'done', job: m.job });
 }
 
 async function thumbs(m) {

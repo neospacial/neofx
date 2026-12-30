@@ -149,9 +149,21 @@ export class Engine {
     return s.mode === 'timemap' && !!s.timemap.mosh;
   }
 
-  // The frame store holds frame f (frames before 0 are black: there).
+  // Time Map: the store index of the last frame; −1 with Loop pixels (the store indices go on into the
+  // next pass: the frames after the end are the start of the loop).
+  get endIndex() {
+    return this.depthCap !== Infinity ? -1 : Math.max(0, (this.frameCount || 1) - 1);
+  }
+
+  // The frame store holds frame f (frames before 0 and after the last are black: there).
   hasFrame(f) {
-    return f < 0 || this.clock || (this.layerFrame && this.n > 0 && this.layerFrame[f % this.n] === f); // (a clock: no frames, all there)
+    return f < 0 || (this.endIndex >= 0 && f > this.endIndex) || this.clock || (this.layerFrame && this.n > 0 && this.layerFrame[f % this.n] === f); // (a clock: no frames, all there)
+  }
+
+  // The store holds the frames that the mode's draws of frames a .. b read.
+  readsStored(a, b) {
+    const [back, ahead] = this.framesNeed();
+    return this.storedRange(a - back, b + ahead);
   }
 
   // The store holds every frame of a .. b.
@@ -160,13 +172,14 @@ export class Engine {
     return true;
   }
 
-  // The frames of history that the mode's draw of a frame reads from the store.
-  historyNeed() {
+  // The frames that the mode's draw of frame t reads from the store: [back, ahead] (t − back .. t +
+  // ahead). Time Map: the delay looks ahead (t + d); the Motion map reads frames before t.
+  framesNeed() {
     const s = this.settings;
-    if (!s || s.mode !== 'timemap') return 0;
+    if (!s || s.mode !== 'timemap') return [0, 0];
     const M = s.map;
     const motion = M.source === 'builtin' && M.type === 'motion' ? M.params.motion.frames + 1 : 0;
-    return Math.max(Math.min(Math.ceil(soundMax(s, 'timemap.maxDelay')), Math.max(0, this.n - 1), this.depthCap), motion);
+    return [motion, Math.min(Math.ceil(soundMax(s, 'timemap.maxDelay')), Math.max(0, this.n - 1), this.depthCap)];
   }
 
   handle(m) {
@@ -174,7 +187,8 @@ export class Engine {
     if (m.cmd === 'configure') return this.configure(m);
     if (m.cmd === 'upload') {
       if (m.frame) this.put(m.index, m.frame); // (none: a clock, an audio file or a still in ASCII mode)
-      if (m.show) this.render(m.index);
+      // (showIndex: another frame to draw: Time Map draws frame t after frame t + Max delay came)
+      if (m.show) this.render(m.showIndex ?? m.index);
       if (m.show && m.grab) {
         // The canvas as a VideoFrame for the encoder, at once (the drawing buffer is not kept).
         const frame = new VideoFrame(this.canvas, { timestamp: m.grab.timestamp, duration: m.grab.duration, alpha: 'discard' });
@@ -662,6 +676,7 @@ export class Engine {
     gl.uniform1i(p.u.u_layers, 4);
     gl.uniform1i(p.u.u_n, this.n);
     gl.uniform1i(p.u.u_t, index);
+    gl.uniform1i(p.u.u_end, this.endIndex);
     // The moshed picture: delays up to the video length (the P-frames, not the store); the plain
     // effect (and Refresh toward it): what the store holds.
     const max = mosh ? this.moshMaxDelay() : Math.min(s.timemap.maxDelay, this.n - 1, this.depthCap);
@@ -711,7 +726,9 @@ export class Engine {
     return mf.ensure(index, {
       key: this.moshKeyTimemap(),
       span: maxDelay,
-      need: Math.max(Math.min(s.timemap.maxDelay, this.n - 1, this.depthCap), motion),
+      last: this.endIndex,
+      need: motion,
+      ahead: Math.min(s.timemap.maxDelay, this.n - 1, this.depthCap),
       has: (f) => this.hasFrame(f),
       refresh: (s.mosh && s.mosh.refresh) || 0,
       draw: (t, tex, w, h) => {

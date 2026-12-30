@@ -209,7 +209,7 @@ export const tests = [
     },
   },
   {
-    name: '§13.3 export, Mode 1: H.264, size, frame count, frame times, audio packets byte-identical, the delays of the decoded frames',
+    name: '§13.3 export, Mode 1: H.264, size, frame count, frame times, audio packets byte-identical, the delays of the decoded frames (t + d; black past the end)',
     timeout: 240000,
     async fn() {
       await withApp('code_aac.mp4', async (page, src) => {
@@ -236,7 +236,7 @@ export const tests = [
     },
   },
   {
-    name: 'export, perfect loop (Mode 1): the first frames take their history from the end of the range; the file loops without a cut',
+    name: 'export, Loop pixels (Mode 1): the last frames look ahead into the start of the range; the file loops without a cut',
     timeout: 240000,
     async fn() {
       await withApp('code_aac.mp4', async (page, src) => {

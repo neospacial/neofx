@@ -1,9 +1,13 @@
 // Mode 1, Time Map (plan §7.1). For each pixel: d = map value × Max delay (frames, after the delay
-// steps), src = t − d. src < 0: black (not online, D8). Frame blend: mix the two frames around src;
-// else the frame t − round(d). Each frame comes from the store at the same pixel. A frame that is not
-// in the store is black. u_view: 0 = result, 1 = original (frame t), 2 = the map.
+// steps), src = t + d (changed: the delay looks ahead, so no frame before 0 is read; the player keeps
+// frames t .. t + Max delay in the store). src after the last frame (u_end): black (past the end; with
+// Loop pixels those frames are the start of the clip, in the store as the next pass, and u_end < 0).
+// Frame blend: mix the two frames around src; else the frame t + round(d). Each frame comes from the
+// store at the same pixel. A frame that is not in the store is black. u_view: 0 = result, 1 =
+// original (frame t), 2 = the map.
 uniform highp sampler2D u_map;
 uniform int u_t;
+uniform int u_end;      // the store index of the last frame (−1: none, Loop pixels)
 uniform float u_max;
 uniform int u_steps;
 uniform bool u_blend;
@@ -22,18 +26,21 @@ uniform float u_splitAmt;
 in vec2 v_uv;
 out vec4 o;
 
-// The pixel at suv of the frame t − dd (black before frame 0: not online).
+// After the last frame (the epsilon: float error of v × Max).
+bool pastEnd(float src) { return u_end >= 0 && src > float(u_end) + 1e-3; }
+
+// The pixel at suv of the frame t + dd (black after the last frame).
 vec3 delayed(float dd, vec2 suv) {
-  float src = float(u_t) - dd;
-  if (src < -1e-3) return vec3(0.0);
-  src = max(src, 0.0);
+  float src = float(u_t) + dd;
+  if (pastEnd(src)) return vec3(0.0);
   if (u_blend) {
     float k0 = floor(src);
     float f = src - k0;
     vec3 c = frameAt(int(k0), suv).rgb;
-    return f > 0.0 ? mix(c, frameAt(int(k0) + 1, suv).rgb, f) : c;
+    int k1 = u_end >= 0 ? min(int(k0) + 1, u_end) : int(k0) + 1;
+    return f > 0.0 ? mix(c, frameAt(k1, suv).rgb, f) : c;
   }
-  return frameAt(u_t - int(floor(dd + 0.5)), suv).rgb;
+  return frameAt(u_t + int(floor(dd + 0.5)), suv).rgb;
 }
 
 void main() {
@@ -44,10 +51,8 @@ void main() {
   if (u_view == 2 && !u_raw) { o = vec4(v, v, v, 1.0); return; }
   if (u_steps > 1) v = min(floor(v * float(u_steps)), float(u_steps - 1)) / float(u_steps - 1);
   float d = v * u_max;
-  float src = float(u_t) - d;
-  // Not online (D8): black with Replace; transparent (the base shows) with Blend (§10.1).
-  if (src < -1e-3) { o = u_raw ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(u_comp == 0 ? vec3(0.0) : base, 1.0); return; } // the epsilon: float error of v × Max
-  src = max(src, 0.0);
+  // Past the end: black with Replace; transparent (the base shows) with Blend (§10.1).
+  if (pastEnd(float(u_t) + d)) { o = u_raw ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(u_comp == 0 ? vec3(0.0) : base, 1.0); return; }
   vec2 suv = uv + v * u_shift; // spatial offset: the delayed pixel also moves
   vec3 c = delayed(d, suv);
   if (u_split > 0 && !u_raw && !u_mosh) {

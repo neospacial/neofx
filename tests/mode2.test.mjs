@@ -326,7 +326,12 @@ export const tests = [
           return page.evaluate((b) => window.__runs.slice(b).join(' '), before);
         };
         const preset = (id) => new Function(`return window.neofx.pickPreset(window.neofx.PRESETS.find((x) => x.id === '${id}'))`);
-        assert((await step(() => 0)) === 'slit', 'the frame pass on open, in the Time Map');
+        // (every pass since the file opened: the pass can start while the first seek still decodes the
+        // look-ahead of frame 0)
+        await page.waitForTimeout(700);
+        await idle();
+        const first = await page.evaluate(() => window.__runs.join(' '));
+        assert(first === 'slit', `the frame pass on open, in the Time Map: ${first}`);
         assert(await page.evaluate(() => window.neofx.settings.mode === 'timemap' && Array.from({ length: window.neofx.player.frameCount }, (_, t) => window.neofx.player.inStore(t)).every(Boolean)), 'every frame in the store');
         let r = '';
         r += await step(() => window.neofx.change('mode', 'slitscan'));

@@ -317,6 +317,12 @@ function analysisStored(index) {
 }
 
 // The history that the effect needs: Mode 1, the Max delay (and the frames of the Motion map).
+// The frames that the effect needs in the store around the playhead: before it and after it (the
+// look-ahead of Time Map: a pixel shows frame t + its delay). effectDepth: both together.
+function effectAhead() {
+  if (settings.view === 'original' || settings.mode !== 'timemap') return 0;
+  return Math.min(Math.ceil(soundMax(settings, 'timemap.maxDelay')), Math.max(0, store.n - 1));
+}
 function effectDepth(hard = false) {
   if (settings.view === 'original') return 0;
   // Mosh: the frames before a seek, for the frames that the mosh makes first (as many as the store holds).
@@ -324,8 +330,9 @@ function effectDepth(hard = false) {
   if (settings.mode !== 'timemap') return Math.min(pre, Math.max(0, store.n - 1)); // (Slit Scan: else the slit history; ASCII: a frame alone)
   const m = settings.map;
   const motion = m.source === 'builtin' && m.type === 'motion' ? m.params.motion.frames + 1 : 0;
-  const need = Math.max(Math.min(Math.ceil(soundMax(settings, 'timemap.maxDelay')), Math.max(0, store.n - 1)), motion);
-  return pre ? Math.min(need + pre, Math.max(need, store.n - 1)) : need;
+  const ahead = effectAhead();
+  // (the look-ahead first; the history before the playhead as far as the store holds it)
+  return Math.min(ahead + motion + pre, Math.max(ahead, store.n - 1));
 }
 
 // The map thumbnails (plan §12.4): each built-in map with its params, at the current frame.
@@ -386,10 +393,18 @@ async function applySettings() {
   const r = gpu.setSettings(clone(settings));
   quiet(r); // (awaited below; a failure before that is not an unhandled one)
   await syncWrap();
-  const depth = effectDepth();
-  const more = depth > player.depth;
+  const depth = effectDepth(), ahead = effectAhead();
+  const more = depth > player.depth || ahead > player.ahead;
+  const restart = ahead > player.ahead && player.playing; // (the decode must reach further ahead)
   player.depth = depth;
-  if (more && player.info && !player.playing && player.current >= 0) await player.seek(player.current);
+  player.ahead = ahead;
+  if (more && player.info && player.current >= 0) {
+    // (playing: again from the frame on the preview, with the new window)
+    if (restart) {
+      player.pause();
+      player.play();
+    } else if (!player.playing) await player.seek(player.current);
+  }
   await r;
 }
 
@@ -851,6 +866,7 @@ async function exportVideo(opts, onProgress = () => {}) {
     }),
     depth: () => effectDepth(),
     hardDepth: () => effectDepth(true),
+    ahead: () => effectAhead(),
     wrap: wrapOn,
     slitLoop: slitLoopOn,
     keys: () => fileKeys(currentFile),
