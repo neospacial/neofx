@@ -9,7 +9,8 @@
 import { Shared } from './neoascii.js';
 import { GROUPS } from './ascii.js';
 
-const sentence = (s) => (s ? s.charAt(0) + s.slice(1).toLowerCase() : s);
+// (the acronym ASCII stays in capitals)
+const sentence = (s) => (s ? (s.charAt(0) + s.slice(1).toLowerCase()).replace(/\bascii\b/gi, 'ASCII') : s);
 
 // The tabs for the sources of the mode (A: an AsciiMode).
 export function asciiTabs(A) {

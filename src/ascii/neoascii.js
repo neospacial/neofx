@@ -532,24 +532,18 @@ const FONTS = {
 const MODES = {
   ascii:"ASCII", braille:"Braille dots", shade:"Shade blocks",
   halftone:"Halftone dots", squares:"Solid squares", edges:"Edge lines", pixel:"Pixelate",
-  emojiApple:"Emoji: Apple", emojiGoogle:"Emoji: Android", emojiMs:"Emoji: Windows",
-  emojiSamsung:"Emoji: Samsung", emojiTwitter:"Emoji: Twitter", emojiDevice:"Emoji: this device"
+  emojiDevice:"Emoji (device)"
 };
 
-/* THE EMOJI EFFECTS ASK FOR A MAKER'S FONT BY NAME.
+/* THE EMOJI EFFECT USES THE DEVICE'S OWN EMOJI FONT.
    The fonts cannot go in the file: the page is offline and the emoji
-   fonts are not free to copy. Each effect names the font of its
-   maker, and a device that does not have it uses its own emoji font. */
-const EMOJI_FONTS = {
-  emojiApple: '"Apple Color Emoji"',
-  emojiGoogle: '"Noto Color Emoji","Android Emoji"',
-  emojiMs: '"Segoe UI Emoji","Segoe UI Symbol"',
-  emojiSamsung: '"SamsungColorEmoji","Samsung Color Emoji"',
-  emojiTwitter: '"Twemoji Mozilla","Twemoji","Twitter Color Emoji"',
-  emojiDevice: ''
-};
+   fonts are not free to copy. A device has one emoji font, so there is
+   one emoji effect (the maker effects of earlier versions drew the
+   device's emoji too; old settings with one of them get this one). */
 const EMOJI_FALLBACK = '"Apple Color Emoji","Noto Color Emoji","Segoe UI Emoji","Twemoji Mozilla",sans-serif';
 function isEmojiMode(m) { return typeof m === "string" && m.indexOf("emoji") === 0; }
+/* Old maker effects (emojiApple, emojiGoogle, ...) -> the one emoji effect. */
+function emojiModeOf(m) { return isEmojiMode(m) ? "emojiDevice" : m; }
 
 /* Order does not matter: the atlas measures each emoji and sorts dark to light.
    Single code points only, so a plain split cannot cut an emoji in half. */
@@ -1048,9 +1042,8 @@ var Atlas = (function () {
     }
     return Array.from(str);
   }
-  function emojiFont(p) {
-    var f = EMOJI_FONTS[p.mode] || "";
-    return f ? f + "," + EMOJI_FALLBACK : EMOJI_FALLBACK;
+  function emojiFont() {
+    return EMOJI_FALLBACK;
   }
   function emojiRamp(p) {
     var set = p.emojiSet === "custom" ? p.emojiCustom : (EMOJI_SETS[p.emojiSet] || EMOJI_SETS.mixed).s;
@@ -4121,7 +4114,8 @@ var Shared = (function () {
     { t: "sub", l: "GRID" },
     { t: "range", k: "cols", l: "COLUMNS", min: 12, max: 360, step: 1 },
     { t: "range", k: "aspect", l: "CELL SHAPE", min: 0.6, max: 3.2, step: 0.05, f: f2 },
-    { t: "range", k: "gap", l: "CELL GAP", min: 0, max: 6, step: 1 }
+    /* (the gap is drawn by the block, dot and square effects; characters and emoji fill their cell) */
+    { t: "range", k: "gap", l: "CELL GAP", min: 0, max: 6, step: 1, show: function () { return V.mode === "shade" || V.mode === "halftone" || V.mode === "squares"; } }
   ];
 
   /* Which quarter or half the kaleidoscope keeps. The four choices
@@ -4184,15 +4178,15 @@ var Shared = (function () {
         },
         { t: "select", k: "emojiSet", l: "EMOJI SET", o: opts(EMOJI_SETS), show: emojiMode },
         { t: "text", k: "emojiCustom", l: "YOUR OWN EMOJI", show: emojiMode, after: function () { V.emojiSet = "custom"; } },
-        { t: "note", show: emojiMode, l: "Emoji keep their own colours. The app measures each emoji and puts the set in order from dark to light. If this device does not have the emoji font of that maker, it draws its own emoji. Typing here selects your own set." },
+        { t: "note", show: emojiMode, l: "Emoji keep their own colours. The app measures each emoji and puts the set in order from dark to light. They are the emoji of this device, so the same set can look different on another device. Typing here selects your own set." },
         { t: "toggle", k: "reverse", l: "INVERT THE RAMP", show: function () { return V.mode !== "pixel" && V.mode !== "edges"; } },
         { t: "range", k: "thresh", l: "DOT THRESHOLD", min: 0.05, max: 0.95, step: 0.01, f: f2, show: function () { return V.mode === "braille"; } },
         { t: "select", k: "font", l: "FONT", o: opts(FONTS), show: glyphMode },
         { t: "seg", k: "weight", l: "WEIGHT", o: [[400, "LIGHT"], [700, "BOLD"], [900, "HEAVY"]], show: glyphMode },
         { t: "range", k: "glyphScale", l: "GLYPH SIZE", min: 0.4, max: 1.4, step: 0.02, f: f2, show: function () { return V.mode !== "pixel"; } },
-        { t: "sub", l: "SCRAMBLE", show: function () { return V.mode === "ascii"; } },
-        { t: "range", k: "scramble", l: "SCRAMBLED CELLS", min: 0, max: 1, step: 0.02, f: pcti100, show: function () { return V.mode === "ascii"; } },
-        { t: "range", k: "scrambleRate", l: "CHANGES EACH SECOND", min: 1, max: 30, step: 1, show: function () { return V.mode === "ascii" && V.scramble > 0; } },
+        { t: "sub", l: "SCRAMBLE", show: function () { return V.mode === "ascii" || emojiMode(); } },
+        { t: "range", k: "scramble", l: "SCRAMBLED CELLS", min: 0, max: 1, step: 0.02, f: pcti100, show: function () { return V.mode === "ascii" || emojiMode(); } },
+        { t: "range", k: "scrambleRate", l: "CHANGES EACH SECOND", min: 1, max: 30, step: 1, show: function () { return (V.mode === "ascii" || emojiMode()) && V.scramble > 0; } },
         { t: "sub", l: "DITHER", show: function () { return V.mode !== "edges" && V.mode !== "pixel"; } },
         { t: "select", k: "dither", l: "PATTERN", o: opts(DITHERS), show: function () { return V.mode !== "edges" && V.mode !== "pixel"; } },
         { t: "range", k: "ditherAmt", l: "STRENGTH", min: 0, max: 2, step: 0.05, f: f2, show: function () { return V.dither !== "none" && V.mode !== "edges" && V.mode !== "pixel"; } },
@@ -4204,7 +4198,7 @@ var Shared = (function () {
     },
     {
       id: "col", name: "COLOUR", items: [
-        { t: "note", show: emojiMode, l: "The effect is emoji, which keep their own colours. The ink settings have no effect on them. The background and the FX tab still work." },
+        { t: "note", show: emojiMode, l: "The effect is emoji, which keep their own colours, so the ink settings are hidden. The background and the FX tab still work." },
         { t: "select", k: "inkMode", l: "INK", o: inkModeOpts },
         { t: "color", k: "fg", l: "INK COLOUR", show: function () { return V.inkMode === "mono" || V.inkMode === "grad" || V.inkMode === "spread"; } },
         { t: "color", k: "fg2", l: "SECOND INK", show: function () { return V.inkMode === "grad"; } },
@@ -4254,6 +4248,17 @@ var Shared = (function () {
       ]
     }
   ];
+
+  /* Emoji keep their own colours: the ink controls (and SHADE BY LEVEL, which is the ink's alpha)
+     do nothing with them, so they are not offered. */
+  TABS.forEach(function (tab) {
+    if (tab.id !== "col") return;
+    tab.items.forEach(function (it) {
+      if (["inkMode", "fg", "fg2", "inkAngle", "spread", "spreadAxis", "palette", "palCustom", "inkBoost", "tone"].indexOf(it.k) < 0) return;
+      var show = it.show;
+      it.show = function () { return !isEmojiMode(V.mode) && (!show || show()); };
+    });
+  });
 
   function pcti100(v) { return Math.round(v * 100) + "%"; }
   function hasPicRef() { return hasPic(); }
@@ -4372,4 +4377,4 @@ var Shared = (function () {
   };
 })();
 
-export { Core, Grid, Ink, Atlas, GLPaint, Compose, Path, World, Styles, Styles2, Asciify, Combos, Shared, CHARSETS, PALETTES, FONTS, MODES, EMOJI_SETS, INKS, DITHERS, SPREAD_AXES, INK_MODES, BG_MODES, SPLIT_MODES, FITS };
+export { emojiModeOf, Core, Grid, Ink, Atlas, GLPaint, Compose, Path, World, Styles, Styles2, Asciify, Combos, Shared, CHARSETS, PALETTES, FONTS, MODES, EMOJI_SETS, INKS, DITHERS, SPREAD_AXES, INK_MODES, BG_MODES, SPLIT_MODES, FITS };

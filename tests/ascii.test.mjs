@@ -190,4 +190,53 @@ export const tests = [
       });
     },
   },
+  {
+    name: 'ASCII mode, Emoji: one emoji effect (the device); old maker effects load as it; Scramble shows and changes the picture; the warps change it; the ink controls and Cell gap are hidden',
+    timeout: 120000,
+    async fn() {
+      const { mute } = clips();
+      await withPage(mute, async (page) => {
+        const r = await page.evaluate(async () => {
+          const N = window.neofx;
+          N.change('mode', 'ascii');
+          await new Promise((res) => setTimeout(res, 800));
+          if (!N.settings.ascii) N.settings.ascii = N.ascii.state();
+          const keys = async () => {
+            const all = new Set();
+            for (const b of document.querySelectorAll('.tabBar button')) {
+              b.click();
+              await new Promise((res) => setTimeout(res, 60));
+              for (const e of document.querySelectorAll('#inspector [data-key^="ascii.shared."]')) all.add(e.dataset.key.slice(13));
+            }
+            return all;
+          };
+          const sel = () => { for (const b of document.querySelectorAll('.tabBar button')) if (b.dataset.tab === 'glyph') b.click(); return [...document.querySelector('#inspector [data-key="ascii.shared.mode"]').options].map((o) => [o.value, o.textContent]); };
+          const options = sel();
+          N.change('ascii.shared.mode', 'emojiDevice');
+          const k = await keys();
+          const h0 = await window.__frame(20);
+          N.change('ascii.shared.scramble', 0.6);
+          const hs = await window.__frame(21) !== h0 && (await window.__frame(20)) !== h0;
+          N.change('ascii.shared.scramble', 0);
+          N.change('ascii.shared.polar', 'tunnel');
+          const ht = await window.__frame(20);
+          N.change('ascii.shared.polar', 'dome');
+          const hd = await window.__frame(20);
+          N.change('ascii.shared.polar', 'off');
+          const s = JSON.parse(JSON.stringify(N.settings.ascii));
+          s.shared.mode = 'emojiSamsung';
+          N.ascii.load(s);
+          return { options, k: [...k], scrambled: hs, warps: [h0, ht, hd], migrated: N.ascii.V.mode };
+        });
+        const emo = r.options.filter(([v]) => v.startsWith('emoji'));
+        assert(emo.length === 1 && emo[0][0] === 'emojiDevice' && emo[0][1] === 'Emoji (device)', `the emoji effects: ${JSON.stringify(emo)}`);
+        assert(r.options[0][1] === 'ASCII', `the first effect: ${r.options[0][1]}`);
+        for (const want of ['scramble', 'emojiSet', 'polar', 'glyphScale']) assert(r.k.includes(want), `with emoji, ${want} is offered: ${r.k}`);
+        for (const not of ['inkMode', 'fg', 'tone', 'gap']) assert(!r.k.includes(not), `with emoji, ${not} is hidden`);
+        assert(r.scrambled, 'Scramble changes the emoji picture');
+        assert(new Set(r.warps).size === 3, `Into a tunnel and Into a dome change the emoji picture: ${r.warps}`);
+        assert(r.migrated === 'emojiDevice', `an old maker effect loads as ${r.migrated}`);
+      });
+    },
+  },
 ];

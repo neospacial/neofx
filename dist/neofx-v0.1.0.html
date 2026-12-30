@@ -6505,24 +6505,18 @@ const FONTS = {
 const MODES = {
   ascii:"ASCII", braille:"Braille dots", shade:"Shade blocks",
   halftone:"Halftone dots", squares:"Solid squares", edges:"Edge lines", pixel:"Pixelate",
-  emojiApple:"Emoji: Apple", emojiGoogle:"Emoji: Android", emojiMs:"Emoji: Windows",
-  emojiSamsung:"Emoji: Samsung", emojiTwitter:"Emoji: Twitter", emojiDevice:"Emoji: this device"
+  emojiDevice:"Emoji (device)"
 };
 
-/* THE EMOJI EFFECTS ASK FOR A MAKER'S FONT BY NAME.
+/* THE EMOJI EFFECT USES THE DEVICE'S OWN EMOJI FONT.
    The fonts cannot go in the file: the page is offline and the emoji
-   fonts are not free to copy. Each effect names the font of its
-   maker, and a device that does not have it uses its own emoji font. */
-const EMOJI_FONTS = {
-  emojiApple: '"Apple Color Emoji"',
-  emojiGoogle: '"Noto Color Emoji","Android Emoji"',
-  emojiMs: '"Segoe UI Emoji","Segoe UI Symbol"',
-  emojiSamsung: '"SamsungColorEmoji","Samsung Color Emoji"',
-  emojiTwitter: '"Twemoji Mozilla","Twemoji","Twitter Color Emoji"',
-  emojiDevice: ''
-};
+   fonts are not free to copy. A device has one emoji font, so there is
+   one emoji effect (the maker effects of earlier versions drew the
+   device's emoji too; old settings with one of them get this one). */
 const EMOJI_FALLBACK = '"Apple Color Emoji","Noto Color Emoji","Segoe UI Emoji","Twemoji Mozilla",sans-serif';
 function isEmojiMode(m) { return typeof m === "string" && m.indexOf("emoji") === 0; }
+/* Old maker effects (emojiApple, emojiGoogle, ...) -> the one emoji effect. */
+function emojiModeOf(m) { return isEmojiMode(m) ? "emojiDevice" : m; }
 
 /* Order does not matter: the atlas measures each emoji and sorts dark to light.
    Single code points only, so a plain split cannot cut an emoji in half. */
@@ -7021,9 +7015,8 @@ var Atlas = (function () {
     }
     return Array.from(str);
   }
-  function emojiFont(p) {
-    var f = EMOJI_FONTS[p.mode] || "";
-    return f ? f + "," + EMOJI_FALLBACK : EMOJI_FALLBACK;
+  function emojiFont() {
+    return EMOJI_FALLBACK;
   }
   function emojiRamp(p) {
     var set = p.emojiSet === "custom" ? p.emojiCustom : (EMOJI_SETS[p.emojiSet] || EMOJI_SETS.mixed).s;
@@ -10094,7 +10087,8 @@ var Shared = (function () {
     { t: "sub", l: "GRID" },
     { t: "range", k: "cols", l: "COLUMNS", min: 12, max: 360, step: 1 },
     { t: "range", k: "aspect", l: "CELL SHAPE", min: 0.6, max: 3.2, step: 0.05, f: f2 },
-    { t: "range", k: "gap", l: "CELL GAP", min: 0, max: 6, step: 1 }
+    /* (the gap is drawn by the block, dot and square effects; characters and emoji fill their cell) */
+    { t: "range", k: "gap", l: "CELL GAP", min: 0, max: 6, step: 1, show: function () { return V.mode === "shade" || V.mode === "halftone" || V.mode === "squares"; } }
   ];
 
   /* Which quarter or half the kaleidoscope keeps. The four choices
@@ -10157,15 +10151,15 @@ var Shared = (function () {
         },
         { t: "select", k: "emojiSet", l: "EMOJI SET", o: opts(EMOJI_SETS), show: emojiMode },
         { t: "text", k: "emojiCustom", l: "YOUR OWN EMOJI", show: emojiMode, after: function () { V.emojiSet = "custom"; } },
-        { t: "note", show: emojiMode, l: "Emoji keep their own colours. The app measures each emoji and puts the set in order from dark to light. If this device does not have the emoji font of that maker, it draws its own emoji. Typing here selects your own set." },
+        { t: "note", show: emojiMode, l: "Emoji keep their own colours. The app measures each emoji and puts the set in order from dark to light. They are the emoji of this device, so the same set can look different on another device. Typing here selects your own set." },
         { t: "toggle", k: "reverse", l: "INVERT THE RAMP", show: function () { return V.mode !== "pixel" && V.mode !== "edges"; } },
         { t: "range", k: "thresh", l: "DOT THRESHOLD", min: 0.05, max: 0.95, step: 0.01, f: f2, show: function () { return V.mode === "braille"; } },
         { t: "select", k: "font", l: "FONT", o: opts(FONTS), show: glyphMode },
         { t: "seg", k: "weight", l: "WEIGHT", o: [[400, "LIGHT"], [700, "BOLD"], [900, "HEAVY"]], show: glyphMode },
         { t: "range", k: "glyphScale", l: "GLYPH SIZE", min: 0.4, max: 1.4, step: 0.02, f: f2, show: function () { return V.mode !== "pixel"; } },
-        { t: "sub", l: "SCRAMBLE", show: function () { return V.mode === "ascii"; } },
-        { t: "range", k: "scramble", l: "SCRAMBLED CELLS", min: 0, max: 1, step: 0.02, f: pcti100, show: function () { return V.mode === "ascii"; } },
-        { t: "range", k: "scrambleRate", l: "CHANGES EACH SECOND", min: 1, max: 30, step: 1, show: function () { return V.mode === "ascii" && V.scramble > 0; } },
+        { t: "sub", l: "SCRAMBLE", show: function () { return V.mode === "ascii" || emojiMode(); } },
+        { t: "range", k: "scramble", l: "SCRAMBLED CELLS", min: 0, max: 1, step: 0.02, f: pcti100, show: function () { return V.mode === "ascii" || emojiMode(); } },
+        { t: "range", k: "scrambleRate", l: "CHANGES EACH SECOND", min: 1, max: 30, step: 1, show: function () { return (V.mode === "ascii" || emojiMode()) && V.scramble > 0; } },
         { t: "sub", l: "DITHER", show: function () { return V.mode !== "edges" && V.mode !== "pixel"; } },
         { t: "select", k: "dither", l: "PATTERN", o: opts(DITHERS), show: function () { return V.mode !== "edges" && V.mode !== "pixel"; } },
         { t: "range", k: "ditherAmt", l: "STRENGTH", min: 0, max: 2, step: 0.05, f: f2, show: function () { return V.dither !== "none" && V.mode !== "edges" && V.mode !== "pixel"; } },
@@ -10177,7 +10171,7 @@ var Shared = (function () {
     },
     {
       id: "col", name: "COLOUR", items: [
-        { t: "note", show: emojiMode, l: "The effect is emoji, which keep their own colours. The ink settings have no effect on them. The background and the FX tab still work." },
+        { t: "note", show: emojiMode, l: "The effect is emoji, which keep their own colours, so the ink settings are hidden. The background and the FX tab still work." },
         { t: "select", k: "inkMode", l: "INK", o: inkModeOpts },
         { t: "color", k: "fg", l: "INK COLOUR", show: function () { return V.inkMode === "mono" || V.inkMode === "grad" || V.inkMode === "spread"; } },
         { t: "color", k: "fg2", l: "SECOND INK", show: function () { return V.inkMode === "grad"; } },
@@ -10227,6 +10221,17 @@ var Shared = (function () {
       ]
     }
   ];
+
+  /* Emoji keep their own colours: the ink controls (and SHADE BY LEVEL, which is the ink's alpha)
+     do nothing with them, so they are not offered. */
+  TABS.forEach(function (tab) {
+    if (tab.id !== "col") return;
+    tab.items.forEach(function (it) {
+      if (["inkMode", "fg", "fg2", "inkAngle", "spread", "spreadAxis", "palette", "palCustom", "inkBoost", "tone"].indexOf(it.k) < 0) return;
+      var show = it.show;
+      it.show = function () { return !isEmojiMode(V.mode) && (!show || show()); };
+    });
+  });
 
   function pcti100(v) { return Math.round(v * 100) + "%"; }
   function hasPicRef() { return hasPic(); }
@@ -10347,7 +10352,7 @@ var Shared = (function () {
 
 
 
-return { Core, Grid, Ink, Atlas, GLPaint, Compose, Path, World, Styles, Styles2, Asciify, Combos, Shared, CHARSETS, PALETTES, FONTS, MODES, EMOJI_SETS, INKS, DITHERS, SPREAD_AXES, INK_MODES, BG_MODES, SPLIT_MODES, FITS };
+return { emojiModeOf, Core, Grid, Ink, Atlas, GLPaint, Compose, Path, World, Styles, Styles2, Asciify, Combos, Shared, CHARSETS, PALETTES, FONTS, MODES, EMOJI_SETS, INKS, DITHERS, SPREAD_AXES, INK_MODES, BG_MODES, SPLIT_MODES, FITS };
 },
 // ---- ascii/ascii.js
 "ascii/ascii.js": () => {
@@ -10535,6 +10540,7 @@ class AsciiMode {
   load(s) {
     if (!s) return;
     if (s.shared) for (const k of Object.keys(s.shared)) if (k in this.V) this.V[k] = s.shared[k];
+    this.V.mode = emojiModeOf(this.V.mode); // (the old emoji maker effects: one emoji effect now)
     if (s.values) this.values = JSON.parse(JSON.stringify(s.values));
     if (s.style && ALL_STYLES.some((x) => x.id === s.style)) this.style = s.style;
     if (this.T && !this.can(this.style)) this.style = this.defaultStyle();
@@ -16088,7 +16094,8 @@ return { MoshPass };
 
 
 
-const sentence = (s) => (s ? s.charAt(0) + s.slice(1).toLowerCase() : s);
+// (the acronym ASCII stays in capitals)
+const sentence = (s) => (s ? (s.charAt(0) + s.slice(1).toLowerCase()).replace(/\bascii\b/gi, 'ASCII') : s);
 
 // The tabs for the sources of the mode (A: an AsciiMode).
 function asciiTabs(A) {
@@ -17545,7 +17552,7 @@ return { kindOf, loadAudio, mixMono, loadStill, esdsBox, exportAudio };
 const $ = (id) => document.getElementById(id);
 const VERSION = '0.1.0';
 const DECODE_WORKER = __W([["io/demux.js","demuxMp4, turnedCrop"],["io/timeline.js","decoderConfig, displaySize, buildTimeline, keyBefore, planSegments, frameAtUs, thumbIndices, isCleanStart"],["io/decode-worker.js",""]]);
-const GPU_WORKER = __W([["maps/builtin.js","MAPS, MAP_INDEX, defaultParams, paramArray, isDynamic, videoMapFrame"],["maps/curve.js","CURVE_PRESETS, monotoneCurve, curveTable"],["modes/slit.js","RATE_TYPES, MAX_HISTORY, rateAt, distanceTable, ageAt, lineGeometry, historyRows"],["gpu/store.js","MAX_STORE_LAYERS, BUDGET_DESKTOP, BUDGET_ANDROID, BUDGET_IOS, workingSize, frameBytes, isIOS, defaultBudget, layerCount, bufferText"],["gpu/gl.js","createContext, program, texParams, drawQuad"],["gpu/blend.js","BLEND_MODES, BLEND_INDEX, DECAYS, DECAY_INDEX, hexRgb, splitUniforms"],["gpu/mapgen.js","MapGen"],["gpu/slit.js","Slit"],["mosh/codec/bitio.js","BitWriter, extractBits, BitReader, ueBits, seBits, rbspToEbsp, ebspToRbsp"],["mosh/codec/tables.js","ZIGZAG4x4, CBP_INTER_FROM_CODE, CBP_INTER_TO_CODE, CHROMA_QP, POS_CLASS, QUANT_MF, DEQUANT_V, COEFF_TOKEN_LEN, COEFF_TOKEN_BITS, CHROMA_DC_COEFF_TOKEN_LEN, CHROMA_DC_COEFF_TOKEN_BITS, TOTAL_ZEROS_LEN, TOTAL_ZEROS_BITS, CHROMA_DC_TOTAL_ZEROS_LEN, CHROMA_DC_TOTAL_ZEROS_BITS, RUN_BEFORE_LEN, RUN_BEFORE_BITS, makeVlcDecoder, COEFF_TOKEN_DEC, CHROMA_DC_COEFF_TOKEN_DEC, TOTAL_ZEROS_DEC, CHROMA_DC_TOTAL_ZEROS_DEC, RUN_BEFORE_DEC"],["mosh/codec/transform.js","forward4x4, quant4x4, dequant4x4, idct4x4Add, hadamard2x2, quantChromaDC, dequantChromaDC, MbResidual, reconInterMB"],["mosh/codec/inter.js","LUMA_PAD, CHROMA_PAD, makeRef, allocRef, buildRef, buildHalf, predLuma, sadLuma, predChroma"],["mosh/codec/mvpred.js","MB_SKIP, MB_INTER, MB_PCM, MB_INTRA, makeMbInfo, allocMbInfo, mvPred16x16, mvSkip, lumaNC, chromaNC"],["mosh/codec/cavlc.js","writeResidualBlock, readResidualBlock"],["mosh/codec/intra.js","I16_V, I16_H, I16_DC, I16_PLANE, IC_DC, IC_H, IC_V, IC_PLANE, predIntra16, predIntraChroma, dequantLumaDC, IntraResidual, reconIntra16, intraResidual, sadBlock, dcScan, acScan"],["mosh/codec/headers.js","NAL_SLICE, NAL_IDR, NAL_SPS, NAL_PPS, chooseLevel, align16, streamParams, spsNal, ppsNal, writeSliceHeader, headerForFrame, sliceHeaderBits, sliceNal, frameSelector, keptFrames, annexB, splitAnnexB, parseNal"],["mosh/codec/color.js","rgbaToYuv420, padPlane, yuv420ToRgba"],["mosh/codec/wasm-none.js","KERNELS_WASM"],["mosh/codec/wasm.js","setWasmEnabled, compileKernels, setKernelsModule, Kernels"],["mosh/codec/decoder.js","Decoder, cropPicture"],["mosh/splice.js","REC_SKIP, REC_INTER, REC_PCM, parsePacket, recordBuffers, compose"],["gpu/moshfx.js","PREROLL, CP_EVERY, MoshFx"],["gpu/post.js","ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, motionField, Post"],["gpu/sound.js","SOUND_SOURCES, SOUND_LINKS, soundTargets, soundMax, Sound"],["ascii/neoascii.js","Core, Grid, Ink, Atlas, GLPaint, Compose, Path, World, Styles, Styles2, Asciify, Combos, Shared, CHARSETS, PALETTES, FONTS, MODES, EMOJI_SETS, INKS, DITHERS, SPREAD_AXES, INK_MODES, BG_MODES, SPLIT_MODES, FITS"],["ascii/ascii.js","ORDER, GROUPS, ALL_STYLES, needs, stubTable, buildPeaks, monoOf, analyse, AsciiMode"],["gpu/asciifx.js","AsciiDraw"],["gpu/engine.js","Engine"],["gpu/gpu-worker.js",""]]);
+const GPU_WORKER = __W([["maps/builtin.js","MAPS, MAP_INDEX, defaultParams, paramArray, isDynamic, videoMapFrame"],["maps/curve.js","CURVE_PRESETS, monotoneCurve, curveTable"],["modes/slit.js","RATE_TYPES, MAX_HISTORY, rateAt, distanceTable, ageAt, lineGeometry, historyRows"],["gpu/store.js","MAX_STORE_LAYERS, BUDGET_DESKTOP, BUDGET_ANDROID, BUDGET_IOS, workingSize, frameBytes, isIOS, defaultBudget, layerCount, bufferText"],["gpu/gl.js","createContext, program, texParams, drawQuad"],["gpu/blend.js","BLEND_MODES, BLEND_INDEX, DECAYS, DECAY_INDEX, hexRgb, splitUniforms"],["gpu/mapgen.js","MapGen"],["gpu/slit.js","Slit"],["mosh/codec/bitio.js","BitWriter, extractBits, BitReader, ueBits, seBits, rbspToEbsp, ebspToRbsp"],["mosh/codec/tables.js","ZIGZAG4x4, CBP_INTER_FROM_CODE, CBP_INTER_TO_CODE, CHROMA_QP, POS_CLASS, QUANT_MF, DEQUANT_V, COEFF_TOKEN_LEN, COEFF_TOKEN_BITS, CHROMA_DC_COEFF_TOKEN_LEN, CHROMA_DC_COEFF_TOKEN_BITS, TOTAL_ZEROS_LEN, TOTAL_ZEROS_BITS, CHROMA_DC_TOTAL_ZEROS_LEN, CHROMA_DC_TOTAL_ZEROS_BITS, RUN_BEFORE_LEN, RUN_BEFORE_BITS, makeVlcDecoder, COEFF_TOKEN_DEC, CHROMA_DC_COEFF_TOKEN_DEC, TOTAL_ZEROS_DEC, CHROMA_DC_TOTAL_ZEROS_DEC, RUN_BEFORE_DEC"],["mosh/codec/transform.js","forward4x4, quant4x4, dequant4x4, idct4x4Add, hadamard2x2, quantChromaDC, dequantChromaDC, MbResidual, reconInterMB"],["mosh/codec/inter.js","LUMA_PAD, CHROMA_PAD, makeRef, allocRef, buildRef, buildHalf, predLuma, sadLuma, predChroma"],["mosh/codec/mvpred.js","MB_SKIP, MB_INTER, MB_PCM, MB_INTRA, makeMbInfo, allocMbInfo, mvPred16x16, mvSkip, lumaNC, chromaNC"],["mosh/codec/cavlc.js","writeResidualBlock, readResidualBlock"],["mosh/codec/intra.js","I16_V, I16_H, I16_DC, I16_PLANE, IC_DC, IC_H, IC_V, IC_PLANE, predIntra16, predIntraChroma, dequantLumaDC, IntraResidual, reconIntra16, intraResidual, sadBlock, dcScan, acScan"],["mosh/codec/headers.js","NAL_SLICE, NAL_IDR, NAL_SPS, NAL_PPS, chooseLevel, align16, streamParams, spsNal, ppsNal, writeSliceHeader, headerForFrame, sliceHeaderBits, sliceNal, frameSelector, keptFrames, annexB, splitAnnexB, parseNal"],["mosh/codec/color.js","rgbaToYuv420, padPlane, yuv420ToRgba"],["mosh/codec/wasm-none.js","KERNELS_WASM"],["mosh/codec/wasm.js","setWasmEnabled, compileKernels, setKernelsModule, Kernels"],["mosh/codec/decoder.js","Decoder, cropPicture"],["mosh/splice.js","REC_SKIP, REC_INTER, REC_PCM, parsePacket, recordBuffers, compose"],["gpu/moshfx.js","PREROLL, CP_EVERY, MoshFx"],["gpu/post.js","ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, motionField, Post"],["gpu/sound.js","SOUND_SOURCES, SOUND_LINKS, soundTargets, soundMax, Sound"],["ascii/neoascii.js","emojiModeOf, Core, Grid, Ink, Atlas, GLPaint, Compose, Path, World, Styles, Styles2, Asciify, Combos, Shared, CHARSETS, PALETTES, FONTS, MODES, EMOJI_SETS, INKS, DITHERS, SPREAD_AXES, INK_MODES, BG_MODES, SPLIT_MODES, FITS"],["ascii/ascii.js","ORDER, GROUPS, ALL_STYLES, needs, stubTable, buildPeaks, monoOf, analyse, AsciiMode"],["gpu/asciifx.js","AsciiDraw"],["gpu/engine.js","Engine"],["gpu/gpu-worker.js",""]]);
 const ENCODE_WORKER = __W([["io/encode-worker.js",""]]);
 // The clock of a source with no video frames (an audio file or a still): ASCII mode only.
 const CLOCK_WORKER = __W([["io/clock-worker.js",""]]);
@@ -20949,7 +20956,7 @@ return {  };
 const __W = (list) => list.map(([f, names]) => `const { ${names} } = (${__M[f]})();\n`).join("\n");
 const { Idle } = __M["app/ui/idle.js"]();
 const { early } = __M["app/boot.js"]();
-const __REST = "const { demuxMp4, turnedCrop } = __M[\"io/demux.js\"]();\nconst { avcC, DataPacker, muxMp4, readPackets } = __M[\"io/mp4.js\"]();\nconst { h264Level, codecCandidates, QUALITY, bitrateFor, exportSizes, exportName, chunkSamples, FrameMatcher, checkSamples } = __M[\"io/encoder-config.js\"]();\nconst { MAPS, MAP_INDEX, defaultParams, paramArray, isDynamic, videoMapFrame } = __M[\"maps/builtin.js\"]();\nconst { CURVE_PRESETS, monotoneCurve, curveTable } = __M[\"maps/curve.js\"]();\nconst { RATE_TYPES, MAX_HISTORY, rateAt, distanceTable, ageAt, lineGeometry, historyRows } = __M[\"modes/slit.js\"]();\nconst { MAX_STORE_LAYERS, BUDGET_DESKTOP, BUDGET_ANDROID, BUDGET_IOS, workingSize, frameBytes, isIOS, defaultBudget, layerCount, bufferText } = __M[\"gpu/store.js\"]();\nconst { createContext, program, texParams, drawQuad } = __M[\"gpu/gl.js\"]();\nconst { BLEND_MODES, BLEND_INDEX, DECAYS, DECAY_INDEX, hexRgb, splitUniforms } = __M[\"gpu/blend.js\"]();\nconst { MapGen } = __M[\"gpu/mapgen.js\"]();\nconst { Slit } = __M[\"gpu/slit.js\"]();\nconst { BitWriter, extractBits, BitReader, ueBits, seBits, rbspToEbsp, ebspToRbsp } = __M[\"mosh/codec/bitio.js\"]();\nconst { ZIGZAG4x4, CBP_INTER_FROM_CODE, CBP_INTER_TO_CODE, CHROMA_QP, POS_CLASS, QUANT_MF, DEQUANT_V, COEFF_TOKEN_LEN, COEFF_TOKEN_BITS, CHROMA_DC_COEFF_TOKEN_LEN, CHROMA_DC_COEFF_TOKEN_BITS, TOTAL_ZEROS_LEN, TOTAL_ZEROS_BITS, CHROMA_DC_TOTAL_ZEROS_LEN, CHROMA_DC_TOTAL_ZEROS_BITS, RUN_BEFORE_LEN, RUN_BEFORE_BITS, makeVlcDecoder, COEFF_TOKEN_DEC, CHROMA_DC_COEFF_TOKEN_DEC, TOTAL_ZEROS_DEC, CHROMA_DC_TOTAL_ZEROS_DEC, RUN_BEFORE_DEC } = __M[\"mosh/codec/tables.js\"]();\nconst { forward4x4, quant4x4, dequant4x4, idct4x4Add, hadamard2x2, quantChromaDC, dequantChromaDC, MbResidual, reconInterMB } = __M[\"mosh/codec/transform.js\"]();\nconst { LUMA_PAD, CHROMA_PAD, makeRef, allocRef, buildRef, buildHalf, predLuma, sadLuma, predChroma } = __M[\"mosh/codec/inter.js\"]();\nconst { MB_SKIP, MB_INTER, MB_PCM, MB_INTRA, makeMbInfo, allocMbInfo, mvPred16x16, mvSkip, lumaNC, chromaNC } = __M[\"mosh/codec/mvpred.js\"]();\nconst { writeResidualBlock, readResidualBlock } = __M[\"mosh/codec/cavlc.js\"]();\nconst { I16_V, I16_H, I16_DC, I16_PLANE, IC_DC, IC_H, IC_V, IC_PLANE, predIntra16, predIntraChroma, dequantLumaDC, IntraResidual, reconIntra16, intraResidual, sadBlock, dcScan, acScan } = __M[\"mosh/codec/intra.js\"]();\nconst { NAL_SLICE, NAL_IDR, NAL_SPS, NAL_PPS, chooseLevel, align16, streamParams, spsNal, ppsNal, writeSliceHeader, headerForFrame, sliceHeaderBits, sliceNal, frameSelector, keptFrames, annexB, splitAnnexB, parseNal } = __M[\"mosh/codec/headers.js\"]();\nconst { rgbaToYuv420, padPlane, yuv420ToRgba } = __M[\"mosh/codec/color.js\"]();\nconst { KERNELS_WASM } = __M[\"mosh/codec/wasm-bytes.js\"]();\nconst { setWasmEnabled, compileKernels, setKernelsModule, Kernels } = __M[\"mosh/codec/wasm.js\"]();\nconst { Decoder, cropPicture } = __M[\"mosh/codec/decoder.js\"]();\nconst { REC_SKIP, REC_INTER, REC_PCM, parsePacket, recordBuffers, compose } = __M[\"mosh/splice.js\"]();\nconst { PREROLL, CP_EVERY, MoshFx } = __M[\"gpu/moshfx.js\"]();\nconst { ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, motionField, Post } = __M[\"gpu/post.js\"]();\nconst { SOUND_SOURCES, SOUND_LINKS, soundTargets, soundMax, Sound } = __M[\"gpu/sound.js\"]();\nconst { Core, Grid, Ink, Atlas, GLPaint, Compose, Path, World, Styles, Styles2, Asciify, Combos, Shared, CHARSETS, PALETTES, FONTS, MODES, EMOJI_SETS, INKS, DITHERS, SPREAD_AXES, INK_MODES, BG_MODES, SPLIT_MODES, FITS } = __M[\"ascii/neoascii.js\"]();\nconst { ORDER, GROUPS, ALL_STYLES, needs, stubTable, buildPeaks, monoOf, analyse, AsciiMode } = __M[\"ascii/ascii.js\"]();\nconst { AsciiDraw } = __M[\"gpu/asciifx.js\"]();\nconst { Engine } = __M[\"gpu/engine.js\"]();\nconst { PreviewAudio } = __M[\"app/audio.js\"]();\nconst { MOSH_SIZES, MOSH_LOOK, MOSH_DEFAULTS, moshSize, lookOf } = __M[\"mosh/look.js\"]();\nconst { DEFAULTS, clone, migrateSettings, getPath, setPath, fixSteps } = __M[\"app/settings.js\"]();\nconst { checkPlatform, gpuNotes } = __M[\"app/platform.js\"]();\nconst { makeWorker, Player } = __M[\"app/player.js\"]();\nconst { loadImageMap, videoMapSize, loadVideoMap } = __M[\"maps/mapsource.js\"]();\nconst { GpuClient } = __M[\"app/gpu-client.js\"]();\nconst { WORKING_SIZES, Preview } = __M[\"app/preview.js\"]();\nconst { formatTime, Timeline } = __M[\"app/ui/timeline.js\"]();\nconst { slider, segmented, toggle, section, select, colors } = __M[\"app/ui/widgets.js\"]();\nconst { curveEditor } = __M[\"app/ui/curve.js\"]();\nconst { rng, RANDOM_SECTIONS, randomizeSection } = __M[\"app/random.js\"]();\nconst { THUMB_W, THUMB_H, Inspector } = __M[\"app/ui/inspector.js\"]();\nconst { Analysis } = __M[\"app/analysis.js\"]();\nconst { LineHandles } = __M[\"app/ui/handles.js\"]();\nconst { probeEncoder, cleanExportStorage, saveParts, Exporter } = __M[\"app/export.js\"]();\nconst { ExportDialog } = __M[\"app/ui/exportdialog.js\"]();\nconst { History } = __M[\"app/history.js\"]();\nconst { merge, presetGroup, PRESET_GROUPS, modePresets, PRESETS, applyPreset, presetFile, parsePresetFile, dataUrlBlob } = __M[\"app/presets.js\"]();\nconst { initLayout } = __M[\"app/ui/layout.js\"]();\nconst { ZOOM_MIN, ZOOM_MAX, zoomOf, sliderOf, initZoom } = __M[\"app/ui/zoom.js\"]();\nconst { SHELL_MODES, isTouchDevice, initShell } = __M[\"app/ui/shell.js\"]();\nconst { Camera } = __M[\"app/camera.js\"]();\nconst { runBench } = __M[\"app/bench.js\"]();\nconst { MoshPass } = __M[\"app/moshpass.js\"]();\nconst { asciiTabs, renderItems } = __M[\"ascii/controls.js\"]();\nconst { decodeTrackMono, decodeTrackBuffer, FrameSamples } = __M[\"ascii/source.js\"]();\nconst { AacCodec } = __M[\"audio/aac.js\"]();\nconst { kindOf, loadAudio, mixMono, loadStill, esdsBox, exportAudio } = __M[\"app/sources.js\"]();\nconst {  } = __M[\"app/main.js\"]();";
+const __REST = "const { demuxMp4, turnedCrop } = __M[\"io/demux.js\"]();\nconst { avcC, DataPacker, muxMp4, readPackets } = __M[\"io/mp4.js\"]();\nconst { h264Level, codecCandidates, QUALITY, bitrateFor, exportSizes, exportName, chunkSamples, FrameMatcher, checkSamples } = __M[\"io/encoder-config.js\"]();\nconst { MAPS, MAP_INDEX, defaultParams, paramArray, isDynamic, videoMapFrame } = __M[\"maps/builtin.js\"]();\nconst { CURVE_PRESETS, monotoneCurve, curveTable } = __M[\"maps/curve.js\"]();\nconst { RATE_TYPES, MAX_HISTORY, rateAt, distanceTable, ageAt, lineGeometry, historyRows } = __M[\"modes/slit.js\"]();\nconst { MAX_STORE_LAYERS, BUDGET_DESKTOP, BUDGET_ANDROID, BUDGET_IOS, workingSize, frameBytes, isIOS, defaultBudget, layerCount, bufferText } = __M[\"gpu/store.js\"]();\nconst { createContext, program, texParams, drawQuad } = __M[\"gpu/gl.js\"]();\nconst { BLEND_MODES, BLEND_INDEX, DECAYS, DECAY_INDEX, hexRgb, splitUniforms } = __M[\"gpu/blend.js\"]();\nconst { MapGen } = __M[\"gpu/mapgen.js\"]();\nconst { Slit } = __M[\"gpu/slit.js\"]();\nconst { BitWriter, extractBits, BitReader, ueBits, seBits, rbspToEbsp, ebspToRbsp } = __M[\"mosh/codec/bitio.js\"]();\nconst { ZIGZAG4x4, CBP_INTER_FROM_CODE, CBP_INTER_TO_CODE, CHROMA_QP, POS_CLASS, QUANT_MF, DEQUANT_V, COEFF_TOKEN_LEN, COEFF_TOKEN_BITS, CHROMA_DC_COEFF_TOKEN_LEN, CHROMA_DC_COEFF_TOKEN_BITS, TOTAL_ZEROS_LEN, TOTAL_ZEROS_BITS, CHROMA_DC_TOTAL_ZEROS_LEN, CHROMA_DC_TOTAL_ZEROS_BITS, RUN_BEFORE_LEN, RUN_BEFORE_BITS, makeVlcDecoder, COEFF_TOKEN_DEC, CHROMA_DC_COEFF_TOKEN_DEC, TOTAL_ZEROS_DEC, CHROMA_DC_TOTAL_ZEROS_DEC, RUN_BEFORE_DEC } = __M[\"mosh/codec/tables.js\"]();\nconst { forward4x4, quant4x4, dequant4x4, idct4x4Add, hadamard2x2, quantChromaDC, dequantChromaDC, MbResidual, reconInterMB } = __M[\"mosh/codec/transform.js\"]();\nconst { LUMA_PAD, CHROMA_PAD, makeRef, allocRef, buildRef, buildHalf, predLuma, sadLuma, predChroma } = __M[\"mosh/codec/inter.js\"]();\nconst { MB_SKIP, MB_INTER, MB_PCM, MB_INTRA, makeMbInfo, allocMbInfo, mvPred16x16, mvSkip, lumaNC, chromaNC } = __M[\"mosh/codec/mvpred.js\"]();\nconst { writeResidualBlock, readResidualBlock } = __M[\"mosh/codec/cavlc.js\"]();\nconst { I16_V, I16_H, I16_DC, I16_PLANE, IC_DC, IC_H, IC_V, IC_PLANE, predIntra16, predIntraChroma, dequantLumaDC, IntraResidual, reconIntra16, intraResidual, sadBlock, dcScan, acScan } = __M[\"mosh/codec/intra.js\"]();\nconst { NAL_SLICE, NAL_IDR, NAL_SPS, NAL_PPS, chooseLevel, align16, streamParams, spsNal, ppsNal, writeSliceHeader, headerForFrame, sliceHeaderBits, sliceNal, frameSelector, keptFrames, annexB, splitAnnexB, parseNal } = __M[\"mosh/codec/headers.js\"]();\nconst { rgbaToYuv420, padPlane, yuv420ToRgba } = __M[\"mosh/codec/color.js\"]();\nconst { KERNELS_WASM } = __M[\"mosh/codec/wasm-bytes.js\"]();\nconst { setWasmEnabled, compileKernels, setKernelsModule, Kernels } = __M[\"mosh/codec/wasm.js\"]();\nconst { Decoder, cropPicture } = __M[\"mosh/codec/decoder.js\"]();\nconst { REC_SKIP, REC_INTER, REC_PCM, parsePacket, recordBuffers, compose } = __M[\"mosh/splice.js\"]();\nconst { PREROLL, CP_EVERY, MoshFx } = __M[\"gpu/moshfx.js\"]();\nconst { ECHO_BLENDS, RUN_IN_MAX, echoRunIn, postOn, motionField, Post } = __M[\"gpu/post.js\"]();\nconst { SOUND_SOURCES, SOUND_LINKS, soundTargets, soundMax, Sound } = __M[\"gpu/sound.js\"]();\nconst { emojiModeOf, Core, Grid, Ink, Atlas, GLPaint, Compose, Path, World, Styles, Styles2, Asciify, Combos, Shared, CHARSETS, PALETTES, FONTS, MODES, EMOJI_SETS, INKS, DITHERS, SPREAD_AXES, INK_MODES, BG_MODES, SPLIT_MODES, FITS } = __M[\"ascii/neoascii.js\"]();\nconst { ORDER, GROUPS, ALL_STYLES, needs, stubTable, buildPeaks, monoOf, analyse, AsciiMode } = __M[\"ascii/ascii.js\"]();\nconst { AsciiDraw } = __M[\"gpu/asciifx.js\"]();\nconst { Engine } = __M[\"gpu/engine.js\"]();\nconst { PreviewAudio } = __M[\"app/audio.js\"]();\nconst { MOSH_SIZES, MOSH_LOOK, MOSH_DEFAULTS, moshSize, lookOf } = __M[\"mosh/look.js\"]();\nconst { DEFAULTS, clone, migrateSettings, getPath, setPath, fixSteps } = __M[\"app/settings.js\"]();\nconst { checkPlatform, gpuNotes } = __M[\"app/platform.js\"]();\nconst { makeWorker, Player } = __M[\"app/player.js\"]();\nconst { loadImageMap, videoMapSize, loadVideoMap } = __M[\"maps/mapsource.js\"]();\nconst { GpuClient } = __M[\"app/gpu-client.js\"]();\nconst { WORKING_SIZES, Preview } = __M[\"app/preview.js\"]();\nconst { formatTime, Timeline } = __M[\"app/ui/timeline.js\"]();\nconst { slider, segmented, toggle, section, select, colors } = __M[\"app/ui/widgets.js\"]();\nconst { curveEditor } = __M[\"app/ui/curve.js\"]();\nconst { rng, RANDOM_SECTIONS, randomizeSection } = __M[\"app/random.js\"]();\nconst { THUMB_W, THUMB_H, Inspector } = __M[\"app/ui/inspector.js\"]();\nconst { Analysis } = __M[\"app/analysis.js\"]();\nconst { LineHandles } = __M[\"app/ui/handles.js\"]();\nconst { probeEncoder, cleanExportStorage, saveParts, Exporter } = __M[\"app/export.js\"]();\nconst { ExportDialog } = __M[\"app/ui/exportdialog.js\"]();\nconst { History } = __M[\"app/history.js\"]();\nconst { merge, presetGroup, PRESET_GROUPS, modePresets, PRESETS, applyPreset, presetFile, parsePresetFile, dataUrlBlob } = __M[\"app/presets.js\"]();\nconst { initLayout } = __M[\"app/ui/layout.js\"]();\nconst { ZOOM_MIN, ZOOM_MAX, zoomOf, sliderOf, initZoom } = __M[\"app/ui/zoom.js\"]();\nconst { SHELL_MODES, isTouchDevice, initShell } = __M[\"app/ui/shell.js\"]();\nconst { Camera } = __M[\"app/camera.js\"]();\nconst { runBench } = __M[\"app/bench.js\"]();\nconst { MoshPass } = __M[\"app/moshpass.js\"]();\nconst { asciiTabs, renderItems } = __M[\"ascii/controls.js\"]();\nconst { decodeTrackMono, decodeTrackBuffer, FrameSamples } = __M[\"ascii/source.js\"]();\nconst { AacCodec } = __M[\"audio/aac.js\"]();\nconst { kindOf, loadAudio, mixMono, loadStill, esdsBox, exportAudio } = __M[\"app/sources.js\"]();\nconst {  } = __M[\"app/main.js\"]();";
 new Promise((r) => { requestAnimationFrame(() => setTimeout(r, 0)); setTimeout(r, 100); }).then(() => {
   if (window.__restRun) return;
   window.__restRun = true;

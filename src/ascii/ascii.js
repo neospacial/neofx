@@ -2,7 +2,7 @@
 // The audio table, the style list and the values of each style, the merged parameters, and the frame
 // build (App.build, unchanged in its maths: a frame is a function of its time only).
 
-import { Core, Grid, Compose, World, Styles, Styles2, Asciify, Combos, Shared } from './neoascii.js';
+import { Core, Grid, Compose, World, Styles, Styles2, Asciify, Combos, Shared, emojiModeOf } from './neoascii.js';
 
 // The order of the styles (neoascii App.ORDER): the picture, the picture moved by the sound, the sound.
 export const ORDER = [
@@ -182,6 +182,7 @@ export class AsciiMode {
   load(s) {
     if (!s) return;
     if (s.shared) for (const k of Object.keys(s.shared)) if (k in this.V) this.V[k] = s.shared[k];
+    this.V.mode = emojiModeOf(this.V.mode); // (the old emoji maker effects: one emoji effect now)
     if (s.values) this.values = JSON.parse(JSON.stringify(s.values));
     if (s.style && ALL_STYLES.some((x) => x.id === s.style)) this.style = s.style;
     if (this.T && !this.can(this.style)) this.style = this.defaultStyle();

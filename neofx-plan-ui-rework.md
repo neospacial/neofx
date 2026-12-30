@@ -22,7 +22,7 @@ All of it, as a mode:
 | Grid: columns, cell shape, gap; the style's own World / Source sliders | GRID tab |
 | Warp: symmetry, kaleidoscope + keep, bend, twist | GRID tab |
 | Image stage: brightness, contrast, gamma, saturation, hue, invert, posterize | IMAGE tab (video only) |
-| 13 effect modes, 43 character sets + your own, 7 emoji sets + your own, 5 fonts, weight, glyph size, scramble, dither (3), Sobel edges | GLYPH tab |
+| 8 effect modes (one Emoji effect: the device's emoji; the maker effects are gone), 43 character sets + your own, 7 emoji sets + your own, 5 fonts, weight, glyph size, scramble (ASCII and Emoji), dither (3), Sobel edges | GLYPH tab |
 | Ink (5 modes, spread axes incl. depth), 32 palettes + your own, boost, shade by level, background, ghost | COLOUR tab |
 | Glow, scanlines, colour split, grain, vignette, beat pulse | FX tab |
 | 12 looks, Surprise me, Reset | PRESETS tab |
