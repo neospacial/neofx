@@ -334,7 +334,10 @@ function effectDepth(hard = false) {
   // Mosh: the frames before a seek, for the frames that the mosh makes first (as many as the store holds).
   const pre = hard ? 0 : Math.max(moshOn() ? PREROLL : 0, echoRunIn(settings));
   if (settings.mode !== 'timemap') return Math.min(pre, Math.max(0, store.n - 1)); // (Slit Scan: else the slit history; ASCII: a frame alone)
-  const motion = motionBack();
+  // (the Motion map's thumbnail reads the frames before t too, also with another map: kept when the
+  // store has room; only the map in use takes room from the look-ahead)
+  const m = settings.map;
+  const motion = Math.max(motionBack(), m.source === 'builtin' ? m.params.motion.frames + 1 : 0);
   const ahead = effectAhead();
   // (the look-ahead first; the history before the playhead as far as the store holds it)
   return Math.min(ahead + motion + pre, Math.max(ahead, store.n - 1));
