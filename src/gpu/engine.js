@@ -177,9 +177,19 @@ export class Engine {
   framesNeed() {
     const s = this.settings;
     if (!s || s.mode !== 'timemap') return [0, 0];
-    const M = s.map;
-    const motion = M.source === 'builtin' && M.type === 'motion' ? M.params.motion.frames + 1 : 0;
-    return [motion, Math.min(Math.ceil(soundMax(s, 'timemap.maxDelay')), Math.max(0, this.n - 1), this.depthCap)];
+    const motion = this.motionBack();
+    return [motion, Math.min(Math.ceil(soundMax(s, 'timemap.maxDelay')), this.aheadMax())];
+  }
+
+  // Time Map, the Motion map: the frames before t that the map reads.
+  motionBack() {
+    const M = this.settings && this.settings.map;
+    return M && this.settings.mode === 'timemap' && M.source === 'builtin' && M.type === 'motion' ? M.params.motion.frames + 1 : 0;
+  }
+
+  // The largest look-ahead the store can hold: the store (or the loop) less the Motion map's frames.
+  aheadMax() {
+    return Math.max(0, Math.min(this.n - 1, this.depthCap) - this.motionBack());
   }
 
   handle(m) {
@@ -679,7 +689,7 @@ export class Engine {
     gl.uniform1i(p.u.u_end, this.endIndex);
     // The moshed picture: delays up to the video length (the P-frames, not the store); the plain
     // effect (and Refresh toward it): what the store holds.
-    const max = mosh ? this.moshMaxDelay() : Math.min(s.timemap.maxDelay, this.n - 1, this.depthCap);
+    const max = mosh ? this.moshMaxDelay() : Math.min(s.timemap.maxDelay, this.aheadMax());
     gl.uniform1f(p.u.u_max, max);
     gl.uniform1i(p.u.u_steps, s.timemap.steps);
     gl.uniform1i(p.u.u_blend, s.timemap.blend ? 1 : 0);
@@ -721,14 +731,13 @@ export class Engine {
     const s = this.settings;
     const mf = this.mosh;
     const maxDelay = this.moshMaxDelay();
-    const M = s.map;
-    const motion = M.source === 'builtin' && M.type === 'motion' ? M.params.motion.frames + 1 : 0;
+    const motion = this.motionBack();
     return mf.ensure(index, {
       key: this.moshKeyTimemap(),
       span: maxDelay,
       last: this.endIndex,
       need: motion,
-      ahead: Math.min(s.timemap.maxDelay, this.n - 1, this.depthCap),
+      ahead: Math.min(s.timemap.maxDelay, this.aheadMax()),
       has: (f) => this.hasFrame(f),
       refresh: (s.mosh && s.mosh.refresh) || 0,
       draw: (t, tex, w, h) => {

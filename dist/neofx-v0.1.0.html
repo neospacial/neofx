@@ -10959,9 +10959,19 @@ class Engine {
   framesNeed() {
     const s = this.settings;
     if (!s || s.mode !== 'timemap') return [0, 0];
-    const M = s.map;
-    const motion = M.source === 'builtin' && M.type === 'motion' ? M.params.motion.frames + 1 : 0;
-    return [motion, Math.min(Math.ceil(soundMax(s, 'timemap.maxDelay')), Math.max(0, this.n - 1), this.depthCap)];
+    const motion = this.motionBack();
+    return [motion, Math.min(Math.ceil(soundMax(s, 'timemap.maxDelay')), this.aheadMax())];
+  }
+
+  // Time Map, the Motion map: the frames before t that the map reads.
+  motionBack() {
+    const M = this.settings && this.settings.map;
+    return M && this.settings.mode === 'timemap' && M.source === 'builtin' && M.type === 'motion' ? M.params.motion.frames + 1 : 0;
+  }
+
+  // The largest look-ahead the store can hold: the store (or the loop) less the Motion map's frames.
+  aheadMax() {
+    return Math.max(0, Math.min(this.n - 1, this.depthCap) - this.motionBack());
   }
 
   handle(m) {
@@ -11461,7 +11471,7 @@ class Engine {
     gl.uniform1i(p.u.u_end, this.endIndex);
     // The moshed picture: delays up to the video length (the P-frames, not the store); the plain
     // effect (and Refresh toward it): what the store holds.
-    const max = mosh ? this.moshMaxDelay() : Math.min(s.timemap.maxDelay, this.n - 1, this.depthCap);
+    const max = mosh ? this.moshMaxDelay() : Math.min(s.timemap.maxDelay, this.aheadMax());
     gl.uniform1f(p.u.u_max, max);
     gl.uniform1i(p.u.u_steps, s.timemap.steps);
     gl.uniform1i(p.u.u_blend, s.timemap.blend ? 1 : 0);
@@ -11503,14 +11513,13 @@ class Engine {
     const s = this.settings;
     const mf = this.mosh;
     const maxDelay = this.moshMaxDelay();
-    const M = s.map;
-    const motion = M.source === 'builtin' && M.type === 'motion' ? M.params.motion.frames + 1 : 0;
+    const motion = this.motionBack();
     return mf.ensure(index, {
       key: this.moshKeyTimemap(),
       span: maxDelay,
       last: this.endIndex,
       need: motion,
-      ahead: Math.min(s.timemap.maxDelay, this.n - 1, this.depthCap),
+      ahead: Math.min(s.timemap.maxDelay, this.aheadMax()),
       has: (f) => this.hasFrame(f),
       refresh: (s.mosh && s.mosh.refresh) || 0,
       draw: (t, tex, w, h) => {
@@ -12181,6 +12190,7 @@ class Player {
     this.loop = false;
     this.depth = 0; // frames that the effect needs in the store, before and after the playhead
     this.ahead = 0; // of those, the frames after the playhead (Time Map: Max delay)
+    this.need = 0; // the frames before the playhead that the draw must keep (the Motion map)
     this.n = 0; // store layers
     this.have = new Int32Array(0); // the frame index in each store layer (mirror of the engine)
     this.busy = false; // a seek runs
@@ -12309,7 +12319,7 @@ class Player {
 
   // The look-ahead (frames after the playhead) and the history before it, within usableDepth.
   get aheadU() {
-    return Math.max(0, Math.min(this.ahead, this.usableDepth));
+    return Math.max(0, Math.min(this.ahead, this.usableDepth - this.need));
   }
 
   get backU() {
@@ -14560,7 +14570,7 @@ class Exporter {
       const slitLoop = A.slitLoop && A.slitLoop() ? [a, total] : null;
       if (!ascii) await A.gpu.call({ cmd: 'wrap', cap: wrapL ? wrapL - 1 : null, forget: true, loop: slitLoop });
       const win = Math.min(want, conf.n - 1);
-      const ahead = Math.min(aheadWant, win);
+      const ahead = Math.min(aheadWant, Math.max(0, win - (A.back ? A.back() : 0))); // (room for the Motion map's frames)
       const depth = win - ahead; // (the history before frame a)
       if (hard > conf.n - 1) throw new Error(`The Max delay (${hard} frames) is more than the buffer at ${Math.min(width, height)}p (${conf.n} frames). Choose a lower resolution.`);
       if (!ascii && A.settings.mode === 'slitscan') {
@@ -17809,17 +17819,22 @@ function analysisStored(index) {
 // The history that the effect needs: Mode 1, the Max delay (and the frames of the Motion map).
 // The frames that the effect needs in the store around the playhead: before it and after it (the
 // look-ahead of Time Map: a pixel shows frame t + its delay). effectDepth: both together.
+// Time Map, the Motion map: the frames before the playhead that the map reads (t − frames .. t). The
+// look-ahead leaves room for them in the store.
+function motionBack() {
+  const m = settings.map;
+  return settings.mode === 'timemap' && m.source === 'builtin' && m.type === 'motion' ? m.params.motion.frames + 1 : 0;
+}
 function effectAhead() {
   if (settings.view === 'original' || settings.mode !== 'timemap') return 0;
-  return Math.min(Math.ceil(soundMax(settings, 'timemap.maxDelay')), Math.max(0, store.n - 1));
+  return Math.min(Math.ceil(soundMax(settings, 'timemap.maxDelay')), Math.max(0, store.n - 1 - motionBack()));
 }
 function effectDepth(hard = false) {
   if (settings.view === 'original') return 0;
   // Mosh: the frames before a seek, for the frames that the mosh makes first (as many as the store holds).
   const pre = hard ? 0 : Math.max(moshOn() ? PREROLL : 0, echoRunIn(settings));
   if (settings.mode !== 'timemap') return Math.min(pre, Math.max(0, store.n - 1)); // (Slit Scan: else the slit history; ASCII: a frame alone)
-  const m = settings.map;
-  const motion = m.source === 'builtin' && m.type === 'motion' ? m.params.motion.frames + 1 : 0;
+  const motion = motionBack();
   const ahead = effectAhead();
   // (the look-ahead first; the history before the playhead as far as the store holds it)
   return Math.min(ahead + motion + pre, Math.max(ahead, store.n - 1));
@@ -17888,6 +17903,7 @@ async function applySettings() {
   const restart = ahead > player.ahead && player.playing; // (the decode must reach further ahead)
   player.depth = depth;
   player.ahead = ahead;
+  player.need = motionBack();
   if (more && player.info && player.current >= 0) {
     // (playing: again from the frame on the preview, with the new window)
     if (restart) {
@@ -18357,6 +18373,7 @@ async function exportVideo(opts, onProgress = () => {}) {
     depth: () => effectDepth(),
     hardDepth: () => effectDepth(true),
     ahead: () => effectAhead(),
+    back: () => motionBack(),
     wrap: wrapOn,
     slitLoop: slitLoopOn,
     keys: () => fileKeys(currentFile),

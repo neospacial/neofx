@@ -171,7 +171,7 @@ export class Exporter {
       const slitLoop = A.slitLoop && A.slitLoop() ? [a, total] : null;
       if (!ascii) await A.gpu.call({ cmd: 'wrap', cap: wrapL ? wrapL - 1 : null, forget: true, loop: slitLoop });
       const win = Math.min(want, conf.n - 1);
-      const ahead = Math.min(aheadWant, win);
+      const ahead = Math.min(aheadWant, Math.max(0, win - (A.back ? A.back() : 0))); // (room for the Motion map's frames)
       const depth = win - ahead; // (the history before frame a)
       if (hard > conf.n - 1) throw new Error(`The Max delay (${hard} frames) is more than the buffer at ${Math.min(width, height)}p (${conf.n} frames). Choose a lower resolution.`);
       if (!ascii && A.settings.mode === 'slitscan') {

@@ -219,7 +219,8 @@ else:  output = frame[round(src)]
 
 `frame[k]` is read from the frame store at the same pixel position *p*. Frame 0 uses frames 0 ..
 Max delay: nothing is black at the start. The frame store holds frames t .. t + Max delay (and the
-frames before t that the Motion map, Echo and Mosh need): the player decodes Max delay frames ahead
+frames before t that the Motion map, Echo and Mosh need; the look-ahead always leaves room for the
+Motion map's frames, so at the store limit the largest delay is the store less those frames): the player decodes Max delay frames ahead
 of the playhead (a seek loads the window, playback draws frame t once frame t + Max delay is in the
 store), and so does the export. With Loop pixels the store indices go on into the next pass, so the
 frames after the end are the start of the loop. The moshed Time Map takes, in each block, the P-frame

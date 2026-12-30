@@ -319,17 +319,22 @@ function analysisStored(index) {
 // The history that the effect needs: Mode 1, the Max delay (and the frames of the Motion map).
 // The frames that the effect needs in the store around the playhead: before it and after it (the
 // look-ahead of Time Map: a pixel shows frame t + its delay). effectDepth: both together.
+// Time Map, the Motion map: the frames before the playhead that the map reads (t − frames .. t). The
+// look-ahead leaves room for them in the store.
+function motionBack() {
+  const m = settings.map;
+  return settings.mode === 'timemap' && m.source === 'builtin' && m.type === 'motion' ? m.params.motion.frames + 1 : 0;
+}
 function effectAhead() {
   if (settings.view === 'original' || settings.mode !== 'timemap') return 0;
-  return Math.min(Math.ceil(soundMax(settings, 'timemap.maxDelay')), Math.max(0, store.n - 1));
+  return Math.min(Math.ceil(soundMax(settings, 'timemap.maxDelay')), Math.max(0, store.n - 1 - motionBack()));
 }
 function effectDepth(hard = false) {
   if (settings.view === 'original') return 0;
   // Mosh: the frames before a seek, for the frames that the mosh makes first (as many as the store holds).
   const pre = hard ? 0 : Math.max(moshOn() ? PREROLL : 0, echoRunIn(settings));
   if (settings.mode !== 'timemap') return Math.min(pre, Math.max(0, store.n - 1)); // (Slit Scan: else the slit history; ASCII: a frame alone)
-  const m = settings.map;
-  const motion = m.source === 'builtin' && m.type === 'motion' ? m.params.motion.frames + 1 : 0;
+  const motion = motionBack();
   const ahead = effectAhead();
   // (the look-ahead first; the history before the playhead as far as the store holds it)
   return Math.min(ahead + motion + pre, Math.max(ahead, store.n - 1));
@@ -398,6 +403,7 @@ async function applySettings() {
   const restart = ahead > player.ahead && player.playing; // (the decode must reach further ahead)
   player.depth = depth;
   player.ahead = ahead;
+  player.need = motionBack();
   if (more && player.info && player.current >= 0) {
     // (playing: again from the frame on the preview, with the new window)
     if (restart) {
@@ -867,6 +873,7 @@ async function exportVideo(opts, onProgress = () => {}) {
     depth: () => effectDepth(),
     hardDepth: () => effectDepth(true),
     ahead: () => effectAhead(),
+    back: () => motionBack(),
     wrap: wrapOn,
     slitLoop: slitLoopOn,
     keys: () => fileKeys(currentFile),

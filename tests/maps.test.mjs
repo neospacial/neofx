@@ -181,6 +181,34 @@ export const tests = [
     },
   },
   {
+    name: 'Motion map with a small frame store: the look-ahead leaves the map its frames before t (the Max delay at the store limit)',
+    timeout: 120000,
+    async fn() {
+      await withApp(async (page, codes) => {
+        const bit = (t, cx, cy) => (codes[t] >> ((cx + 3 * cy) % 16)) & 1;
+        // A store of 16 frames: the Max delay is at most 15.
+        const n = await page.evaluate(async () => {
+          const N = window.neofx;
+          N.store.budget = 16 * (N.store.bytes / N.store.n);
+          await N.configureStore();
+          return N.store.n;
+        });
+        assert(n >= 12 && n <= 20, `store ${n}`);
+        for (const [md, t] of [[4, 61], [n - 1, 66]]) {
+          // (a new frame each time: mapView seeks, so the draw is the new window's)
+          const mo = await mapView(page, { 'timemap.maxDelay': md, 'map.type': 'motion', 'map.params.motion.frames': 1, 'map.params.motion.gain': 1 }, t);
+          let bad = 0;
+          for (let cy = 0; cy < 30; cy++) for (let cx = 0; cx < 40; cx++) {
+            const want = bit(t, cx, cy) !== bit(t - 1, cx, cy) ? 255 : 0;
+            if (Math.abs(mo[(cy * 8 + 4) * W + cx * 8 + 4] - want) >= 16) bad++;
+          }
+          const s = await page.evaluate(() => [window.neofx.player.aheadU, window.neofx.player.backU]);
+          assert(bad === 0, `Max delay ${md} (store ${n}, ahead/back ${s}): ${bad} motion blocks wrong`);
+        }
+      });
+    },
+  },
+  {
     name: 'frame maps: Video luminance is the luma of frame t; Motion is the change from frame t − 1',
     timeout: 120000,
     async fn() {

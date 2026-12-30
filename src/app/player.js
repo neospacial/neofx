@@ -33,6 +33,7 @@ export class Player {
     this.loop = false;
     this.depth = 0; // frames that the effect needs in the store, before and after the playhead
     this.ahead = 0; // of those, the frames after the playhead (Time Map: Max delay)
+    this.need = 0; // the frames before the playhead that the draw must keep (the Motion map)
     this.n = 0; // store layers
     this.have = new Int32Array(0); // the frame index in each store layer (mirror of the engine)
     this.busy = false; // a seek runs
@@ -161,7 +162,7 @@ export class Player {
 
   // The look-ahead (frames after the playhead) and the history before it, within usableDepth.
   get aheadU() {
-    return Math.max(0, Math.min(this.ahead, this.usableDepth));
+    return Math.max(0, Math.min(this.ahead, this.usableDepth - this.need));
   }
 
   get backU() {

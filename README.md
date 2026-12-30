@@ -48,7 +48,7 @@ The styles come unchanged from neoascii 1.2.3 (the engine is `src/ascii/neoascii
 
 ## Mode 1 — Time Map
 
-A greyscale map gives each pixel a delay d. Black = the current frame. White = the Max delay. The delay looks ahead: each pixel shows the frame t + d of the source at the same position, so frame 0 already uses frames 0 to Max delay and no pixel is ever before the start. Near the end, a pixel whose frame t + d is after the last frame is black (with **Loop pixels**: the frame from the start of the video). The player keeps frames t to t + Max delay in the frame store, so it decodes ahead of the playhead.
+A greyscale map gives each pixel a delay d. Black = the current frame. White = the Max delay. The delay looks ahead: each pixel shows the frame t + d of the source at the same position, so frame 0 already uses frames 0 to Max delay and no pixel is ever before the start. Near the end, a pixel whose frame t + d is after the last frame is black (with **Loop pixels**: the frame from the start of the video). The player keeps frames t to t + Max delay in the frame store, so it decodes ahead of the playhead. With the Motion map, the store also keeps the frames before t that the map reads, so at the store limit the largest delay is a few frames less.
 
 | Setting | Values | Default |
 |---|---|---|
